@@ -84,9 +84,9 @@ const command: Command = {
       if (!has(a, "no-log")) logEvent(person, kind, message);
     };
     const number = (name: string) => {
-      const v = flag(a, name);
-      if (v === undefined) return undefined;
-      const n = Number(v.replace(/[,$]/g, ""));
+      if (!has(a, name)) return undefined;
+      const value = flag(a, name)?.replace(/[,$]/g, "").trim();
+      const n = value ? Number(value) : NaN;
       if (!Number.isFinite(n)) throw new Error(`--${name} takes a number`);
       return n;
     };
