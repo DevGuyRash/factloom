@@ -15,7 +15,7 @@ Each application gets `people/<person>/applications/<YYYY-MM-DD>_<company-slug>_
   company: "<Company>"
   role: "<Role as posted>"
   url: <employer posting link>
-  source: <where the posting was found, when different>
+  source: <job-board link or source label, when different>
   site: <applicant system or job site, e.g. Greenhouse, Workday, Indeed>
   status: drafted
   applied: <YYYY-MM-DD, once submitted>
@@ -91,7 +91,7 @@ Older records need no migration. Their dates, prose, unknown frontmatter, answer
 
 ### Duplicates
 
-`./resumes app new` compares the posting with the person's records. The same link (employer or job board) or the same requisition at that employer is the same job: it is already covered, so move on. The same employer with a similar title is only possibly the same job: the tool shows the earlier record (its status, date, requisition, and links) for you to compare with the posting in hand. A different team, level, location, or requisition makes it a different job: proceed with `--distinct-from <dir> --because "<what differs>"`. Nearly the same posting text under another firm's name (one client's role posted by several staffing firms) is shown the same way, by posting text: apply through one firm, and skip the other as the same opening, naming the first. A skipped posting never blocks another, and a skipped or held application comes back with `./resumes app reopen <dir> --reason "…"` when what ruled it out has changed.
+`./resumes app new` compares the posting with the person's records. The same link (employer or job board) or the same requisition at that employer is the same job: it is already covered, so move on. A text source label describes how you found it; it does not identify a posting or link it to a queue entry. The same employer with a similar title is only possibly the same job: the tool shows the earlier record (its status, date, requisition, and links) for you to compare with the posting in hand. A different team, level, location, or requisition makes it a different job: proceed with `--distinct-from <dir> --because "<what differs>"`. Nearly the same posting text under another firm's name (one client's role posted by several staffing firms) is shown the same way, by posting text: apply through one firm, and skip the other as the same opening, naming the first. A skipped posting never blocks another, and a skipped or held application comes back with `./resumes app reopen <dir> --reason "…"` when what ruled it out has changed.
 
 ## Scam-review evidence
 

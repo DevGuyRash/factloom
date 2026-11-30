@@ -77,6 +77,37 @@ test("CLI validates a full skip batch before mutating the queue or run log", wit
   assert.equal(readDoc<{ counts: { skipped: number } }>(log).data.counts.skipped, 5);
 }));
 
+test("CLI queue actions associate and risk-hold only matching posting URLs, not a shared source label", withFixture({}, (fx) => {
+  const cli = (args: string[]) => {
+    const result = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), ...args, "--person", "pat-lee"],
+      { cwd: fx.root, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    return result.stdout;
+  };
+  const aster = "https://aster.example/jobs/17";
+  const birch = "https://birch.example/jobs/29";
+  const label = "Referral: Community fair";
+  for (const [company, url] of [["Aster Fictional", aster], ["Birch Fictional", birch]]) {
+    const out = cli(["queue", "add", "--url", url, "--company", company, "--role", "Analyst", "--source", label]);
+    assert.equal(out, `queued ${url}\n`);
+  }
+  cli(["app", "new", "--company", "Aster Fictional", "--role", "Analyst", "--url", aster, "--source", label]);
+  const queuePath = join(fx.root, "people", "pat-lee", "queue.md");
+  const items = () => readDoc<{ items: QueueItem[] }>(queuePath).data.items.map(({ url, status, source }) => [url, status, source]);
+  assert.deepEqual(items(), [[aster, "in-progress", label], [birch, "queued", label]]);
+  const next = cli(["queue", "next", "--count", "5"]);
+  assert.ok(next.includes(birch), next);
+  assert.ok(!next.includes(aster), "the actual posting remains suppressed pending scam review");
+  assert.deepEqual(items(), [[aster, "in-progress", label], [birch, "queued", label]]);
+
+  const board = "https://board.example/jobs/81";
+  assert.equal(cli(["queue", "add", "--url", board, "--company", "Cedar Fictional", "--role", "Analyst"]), `queued ${board}\n`);
+  cli(["app", "new", "--company", "Cedar Fictional", "--role", "Analyst", "--url", "https://cedar.example/jobs/50",
+    "--source", `${board}?utm_source=feed`]);
+  assert.deepEqual(items().at(-1), [board, "in-progress", undefined]);
+  assert.ok(!cli(["queue", "next", "--count", "5"]).includes(board), "the real board link also remains held");
+}));
+
 test(
   "queue add refuses a blocked employer; start/done update the matched item",
   withFixture({ "people/pat-lee/employers.md": "---\ntype: employers\nperson: pat-lee\nitems:\n  - company: Blocked Co\n    blocked: true\n---\n" }, async (fx) => {

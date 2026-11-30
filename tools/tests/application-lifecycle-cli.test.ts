@@ -254,6 +254,29 @@ test("CLI app new records source text as written, through export and stats", fix
   assert.match(stats, /^board\.example\s+n=1/m);
 }));
 
+test("CLI treats a shared source label as provenance, not as the same posting link", fixture((_fx, cli) => {
+  const source = 'Referral: Community fair, "West"';
+  const primary = "https://aster.example/jobs/17";
+  const add = (company: string, url: string, from: string, status = 0) =>
+    cli(["app", "new", "--company", company, "--role", "Analyst", "--url", url, "--source", from], status, status ? /has the same link/ : undefined).trim();
+  const first = add("Aster Fictional", primary, source);
+  const second = add("Birch Fictional", "https://birch.example/jobs/29", source);
+  assert.notEqual(first, second);
+  for (const dir of [first, second]) cli(["outcome", dir, "interviewing"]);
+  const json = JSON.parse(cli(["export", "--format", "json"])) as { company: string; source: string }[];
+  assert.deepEqual(json.map(({ company, source }) => [company, source]), [["Aster Fictional", source], ["Birch Fictional", source]]);
+  assert.equal(cli(["export", "--format", "csv"]).split('"Referral: Community fair, ""West"""').length, 3);
+  assert.match(cli(["stats"]), /^Referral: Community fair, "West"\s+n=2 /m);
+
+  add("Duplicate Primary", `${primary}?utm_source=feed`, "Career fair", 1);
+  for (const scheme of ["http", "https"]) {
+    const link = `${scheme}://board.example/jobs/81`;
+    add(`Board Original ${scheme}`, `https://${scheme}.example/jobs/32`, `${link}?utm_source=feed&ref=sample`);
+    add(`Duplicate Board ${scheme}`, "https://alt.example/jobs/44", link, 1);
+    add(`Duplicate Board as Primary ${scheme}`, link, "Career fair", 1);
+  }
+}));
+
 test("CLI stats preserves source labels with colons without changing URL grouping or exports", fixture((fx, cli) => {
   const fixtures = [
     { source: "Referral: Engineering group", status: "submitted" },
