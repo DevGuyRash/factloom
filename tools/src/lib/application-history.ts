@@ -24,9 +24,8 @@ export function appendEvent(data: Record_, event: Omit<ApplicationEvent, "record
   data.events = [...(data.events ?? []), { ...event, recorded_at: stamp() }];
 }
 
-/** Locate the shared Notes boundary, or an unfinished literal at the append point. */
-function notesRange(body: string): { start?: number; end: number; unclosed?: string } {
-  let start: number | undefined;
+/** Share literal-block handling between Notes boundaries and read-side prose summaries. */
+function* visibleApplicationLines(body: string): Generator<{ text: string; index: number; end: number }, string | undefined> {
   let fence: string | undefined;
   let inComment = false;
   for (const line of body.matchAll(/[^\n]*\n|[^\n]+$/g)) {
@@ -45,14 +44,30 @@ function notesRange(body: string): { start?: number; end: number; unclosed?: str
       fence = marker[1];
       continue;
     }
+    yield { text, index: line.index, end: line.index + line[0].length };
+  }
+  return fence ? `Markdown code fence (closing line: ${fence})` : inComment ? "HTML comment (closing marker: -->)" : undefined;
+}
+
+/** Prose outside the existing fenced and commented blocks; keep authored indentation. */
+export function applicationRecordProseLines(body: string): string[] {
+  return Array.from(visibleApplicationLines(body), ({ text }) => text);
+}
+
+/** Locate the shared Notes boundary, or an unfinished literal at the append point. */
+function notesRange(body: string): { start?: number; end: number; unclosed?: string } {
+  let start: number | undefined;
+  const scan = visibleApplicationLines(body);
+  let line = scan.next();
+  for (; !line.done; line = scan.next()) {
+    const { text, index, end } = line.value;
     const heading = /^ {0,3}(#{1,2})(?:[ \t]+(.*))?$/.exec(text);
     if (!heading) continue;
-    if (start !== undefined) return { start, end: line.index };
+    if (start !== undefined) return { start, end: index };
     const title = heading[2]?.replace(/[ \t]+#+[ \t]*$/, "").trim();
-    if (heading[1] === "##" && title === "Notes") start = line.index + line[0].length;
+    if (heading[1] === "##" && title === "Notes") start = end;
   }
-  const unclosed = fence ? `Markdown code fence (closing line: ${fence})` : inComment ? "HTML comment (closing marker: -->)" : undefined;
-  return { start, end: body.length, unclosed };
+  return { start, end: body.length, unclosed: line.value };
 }
 
 /** The authored Notes prose, excluding Markdown template comments. */

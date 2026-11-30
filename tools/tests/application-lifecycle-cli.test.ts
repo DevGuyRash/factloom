@@ -414,3 +414,51 @@ test("CLI refuses to mark a submit click when an explicit artifact cannot be cap
   assert.deepEqual(readFileSync(queue), queueBefore);
   assert.match(cli(["status"]), /SUBMIT CLICKED, NOT RECORDED/);
 }));
+
+test("CLI held reasons use authored prose, not quoted page content, in status and dashboard", fixture((fx, cli) => {
+  const files: string[] = [];
+  const addHold = (company: string, reason: string, excerpt: string) => {
+    const dir = cli(["app", "new", "--company", company, "--role", "Analyst"]).trim();
+    cli(["app", "hold", dir, "--kind", "site", "--reason", "Previous fictional hold", "--no-log"]);
+    cli(["app", "hold", dir, "--kind", "site", "--reason", reason, "--due", "2099-03-02", "--no-log"]);
+    const path = join(fx.root, dir, "record.md");
+    files.push(fx.write(`${dir}/record.md`, readFileSync(path, "utf8") + excerpt));
+  };
+  addHold("Aster Fictional", "Wait for the confirmed interview address", [
+    "", "~~~~page-content", "A fictional quote includes a shorter fence:",
+    "~~~", "- 2025-07-08: held — Quoted page sample inside Notes", "~~~~", "",
+    "<!--", "- 2025-07-09: held — Comment sample", "-->", "",
+  ].join("\n"));
+  addHold("Birch Fictional", "Wait for the expected time slot", [
+    "", "## Captured page", "", "~~~page-content",
+    "- 2025-07-08: held — Quoted page sample after Notes", "~~~", "",
+  ].join("\n"));
+
+  const legacy = (company: string, prose: string) => stringify({
+    type: "application", person: "pat-lee", company, role: "Analyst", status: "blocked", updated: "2025-07-08",
+  }, [
+    "# Legacy application", "", "~~~page-content", "- 2025-07-08: held — Legacy quoted sample", "~~~", "", prose, "",
+  ].join("\n"));
+  files.push(fx.write("people/pat-lee/applications/2025-07-08_cedar_analyst/record.md",
+    legacy("Cedar Fictional", "Legacy reason written by hand")));
+  files.push(fx.write("people/pat-lee/applications/2025-07-08_dogwood_analyst/record.md",
+    legacy("Dogwood Fictional", "- 2025-07-08: held — Legacy dated reason")));
+  files.push(fx.write("people/pat-lee/applications/2025-07-08_elm_analyst/record.md",
+    legacy("Elm Fictional", "- Open handoff notes:\n    - 2025-07-08: held — Confirm the legacy nested reference")));
+  const original = files.map((path) => readFileSync(path));
+
+  const status = cli(["status"]);
+  cli(["dashboard"]);
+  const dashboard = readFileSync(join(fx.root, "people/pat-lee/dashboard.md"), "utf8");
+  for (const output of [status, dashboard]) {
+    assert.match(output, /Wait for the confirmed interview address \(since \d{4}-\d{2}-\d{2}\)/);
+    assert.match(output, /Wait for the expected time slot \(since \d{4}-\d{2}-\d{2}\)/);
+    assert.match(output, /Legacy reason written by hand/);
+    assert.match(output, /Legacy dated reason \(since 2025-07-08\)/);
+    assert.match(output, /Confirm the legacy nested reference \(since 2025-07-08\)/);
+    assert.doesNotMatch(output, /Quoted page sample|Legacy quoted sample|Comment sample|Previous fictional hold/);
+  }
+  assert.match(status, /site \(2\)/);
+  assert.match(status, /\[due 2099-03-02/);
+  assert.deepEqual(files.map((path) => readFileSync(path)), original);
+}));
