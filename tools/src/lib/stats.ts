@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { applicationRecordProseLines } from "./application-history.ts";
 import { listApplications, type Record_ } from "./applications.ts";
 import { peek, readDoc } from "./frontmatter.ts";
 import { dropWaiting, factsWithoutExperience, importedNotes } from "./intake.ts";
@@ -147,12 +148,12 @@ function daysSince(dateStr: string): number {
 const HELD_LINE = /^- (\d{4}-\d{2}-\d{2}): held — (.*)$/;
 
 /**
- * Why a held application waits: the last `- <date>: held — <reason>` line that `app hold` appends to the record,
- * else the first line of prose in a record held by hand (headings and template comments skipped).
+ * Why a held application waits: the last authored `- <date>: held — <reason>` line, or the first prose
+ * line of a record held by hand. Page excerpts and other literal Markdown are not hold notes.
  */
 export function heldReason(recordPath: string | null): string {
   if (!recordPath) return "";
-  const lines = readDoc(recordPath).body.split("\n").map((l) => l.trim());
+  const lines = applicationRecordProseLines(readDoc(recordPath).body).map((l) => l.trim());
   const held = lines.map((l) => l.match(HELD_LINE)).filter((m) => m !== null).pop();
   // The due time is shown as its own field; the note line keeps it for whoever reads the record.
   if (held) return `${held[2].replace(/ \(due [^)]*\)$/, "")} (since ${held[1]})`;
