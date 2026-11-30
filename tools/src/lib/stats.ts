@@ -40,11 +40,13 @@ const SENT = new Set(["submitted", "rejected", "interviewing", "offer", "closed"
 export const wasSent = (r: Pick<Record_, "status" | "applied" | "events">) => SENT.has(r.status) || !!r.applied ||
   (Array.isArray(r.events) && r.events.some((e) => e && (e.kind === "submitted" || e.kind === "interview-attended" || SENT.has(e.status ?? ""))));
 
-/** Where a posting was found, as a site: the host of a link, or the text as given. */
+/** Where a posting was found: a link's host, or the source label as given. */
 const sourceKey = (source: unknown) => {
   const s = String(source ?? "").trim();
   try {
-    return new URL(s).host.replace(/^www\./, "");
+    // A label with a colon can parse as a URL scheme without having a host.
+    const { host } = new URL(s);
+    return host ? host.replace(/^www\./, "") : s;
   } catch {
     return s || "(unknown)";
   }
