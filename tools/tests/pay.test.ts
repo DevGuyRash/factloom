@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import command from "../src/commands/pay.ts";
+import { readDoc } from "../src/lib/frontmatter.ts";
 import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
 
 function withFixture(files: Record<string, string>, fn: (fx: ReturnType<typeof makeFixture>) => Promise<void> | void) {
@@ -67,4 +69,64 @@ test("app new preserves zero pay endpoints without inventing missing ones", with
     "Stipend min=0 median=5000 max=10000 (n=2)",
     "Unpaid min=0 median=0 max=0 (n=2)",
   ]);
+}));
+
+const runCli = (...args: string[]) => spawnSync(process.execPath,
+  [join(REAL_ROOT, "tools/src/cli.ts"), ...args, "--person", "pat-lee"], { encoding: "utf8" });
+
+test("app new rejects an unsupported or missing pay period before creating an application", withFixture({}, (fx) => {
+  for (const args of [["--pay-period", "fortnightly"], ["--pay-period="], ["--pay-period"]]) {
+    const run = runCli("app", "new", "--company", "Acme", "--role", "Engineer", "--pay-min", "50", ...args);
+    assert.equal(run.status, 1, run.stdout || run.stderr);
+    assert.match(run.stderr, /--pay-period must be hour\|week\|month\|year/);
+    assert.equal(existsSync(join(fx.root, "people", "pat-lee", "applications")), false);
+  }
+}));
+
+test("app new stores canonical pay periods and reports annual pay for all recognized units", withFixture({}, (fx) => {
+  const cases = [
+    ["Annual", "annual", "year", 50],
+    ["Default", undefined, undefined, 50],
+    ["Hourly", "Hourly", "hour", 104000],
+    ["Month", "month", "month", 600],
+    ["Monthly", "monthly", "month", 600],
+    ["Week", "week", "week", 2600],
+    ["Weekly", "weekly", "week", 2600],
+    ["Yearly", "yearly", "year", 50],
+  ] as const;
+  for (const [role, period, canonical] of cases) {
+    const run = runCli("app", "new", "--company", role, "--role", role, "--pay-min", "50",
+      ...(period === undefined ? [] : ["--pay-period", period]));
+    assert.equal(run.status, 0, run.stderr);
+    const posting = readDoc(join(fx.root, run.stdout.trim(), "posting.md")).data;
+    assert.equal(posting.pay_period ?? undefined, canonical, role);
+  }
+  const pay = runCli("pay", "--by", "role");
+  assert.equal(pay.status, 0, pay.stderr);
+  assert.equal(pay.stderr, "");
+  assert.deepEqual(pay.stdout.trimEnd().split(/\r?\n/).map((line) => line.replace(/ +/g, " ")), [
+    "by role:",
+    ...cases.map(([role, , , amount]) => `${role} min=${amount} median=${amount} max=${amount} (n=1)`),
+  ]);
+}));
+
+test("pay diagnoses unsupported historical periods without counting them as yearly", withFixture({}, (fx) => {
+  const dirs = [
+    ["legacy-alias", "pay_period: hourly\n", 50],
+    ["legacy-bad-text", "pay_period: fortnightly\n", 7],
+    ["legacy-bad-number", "pay_period: 52\n", 9],
+    ["legacy-omitted", "", 90000],
+  ] as const;
+  for (const [dir, unit, value] of dirs) {
+    const app = join("people", "pat-lee", "applications", dir);
+    const common = "person: pat-lee\ncompany: Example\nrole: Engineer\n";
+    fx.write(join(app, "record.md"), `---\ntype: application\n${common}status: drafted\nupdated: "2026-01-01"\n---\n`);
+    fx.write(join(app, "posting.md"), `---\ntype: posting\n${common}pay_min: ${value}\n${unit}---\n`);
+  }
+  const pay = runCli("pay", "--by", "role");
+  assert.equal(pay.status, 0, pay.stderr);
+  assert.match(pay.stderr, /legacy-bad-text[\\/]posting\.md:.*unsupported pay_period "fortnightly"/);
+  assert.match(pay.stderr, /legacy-bad-number[\\/]posting\.md:.*unsupported pay_period \(expected text\)/);
+  assert.equal(pay.stderr.trimEnd().split(/\r?\n/).length, 2);
+  assert.equal(pay.stdout.trimEnd().replace(/ +/g, " "), "by role:\nEngineer min=90000 median=97000 max=104000 (n=2)");
 }));

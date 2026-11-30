@@ -5,6 +5,7 @@ import { createApplication, describeApplication, findApplication, findDuplicate,
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
 import { writeDoc } from "../lib/frontmatter.ts";
+import { normalizePayPeriod, PAY_PERIOD_USAGE } from "../lib/pay-period.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { updateFor } from "../lib/queue.ts";
 import { rel, repoRoot, resolvePerson, stamp, today } from "../lib/repo.ts";
@@ -63,7 +64,7 @@ const command: Command = {
   name: "app",
   summary: "Record applications, employer details, contacts, milestones, and notes",
   usage: [
-    "resumes app new --company <name> --role <title> [--url U] [--source S] [--site Z] [--requisition R] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N] [--pay-max N] [--pay-period hour|year] [--distinct-from <dir> --because TEXT] [--person p] " + DETAILS_USAGE,
+    `resumes app new --company <name> --role <title> [--url U] [--source S] [--site Z] [--requisition R] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N] [--pay-max N] [--pay-period ${PAY_PERIOD_USAGE}] [--distinct-from <dir> --because TEXT] [--person p] ${DETAILS_USAGE}`,
     "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--person p]",
     "resumes app submit <dir> [--confirmation TEXT] [--proof <file>] [--answers <file|->] [--follow-up <days|YYYY-MM-DD>] [--on <date>] [--no-log] [--person p]",
     "resumes app hold <dir> --reason TEXT [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--person p]",
@@ -94,6 +95,8 @@ const command: Command = {
       const company = flag(a, "company");
       const role = flag(a, "role");
       if (!company || !role) throw new Error("app new needs --company and --role");
+      const payPeriod = normalizePayPeriod(flag(a, "pay-period"));
+      if (has(a, "pay-period") && payPeriod === undefined) throw new Error(`--pay-period must be ${PAY_PERIOD_USAGE}`);
       const employer = findEmployer(person, company);
       if (employer?.blocked) {
         console.error(`${company} is blocked (employers list entry "${employer.company}"${employer.reason ? `: ${employer.reason}` : ""})`);
@@ -127,7 +130,7 @@ const command: Command = {
       const details = detailsFromArgs(a);
       const app = createApplication(person, {
         ...job, ...details, site: flag(a, "site"), posted, description, location: flag(a, "location"), arrangement: flag(a, "arrangement"),
-        pay_min: number("pay-min"), pay_max: number("pay-max"), pay_period: flag(a, "pay-period"),
+        pay_min: number("pay-min"), pay_max: number("pay-max"), pay_period: payPeriod,
       }, undefined, { distinct: true });
       if (dup) {
         note(app, `a different job from ${dup.app.name}: ${because}`);

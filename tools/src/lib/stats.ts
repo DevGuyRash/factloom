@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { listApplications, type Record_ } from "./applications.ts";
 import { peek, readDoc } from "./frontmatter.ts";
 import { dropWaiting, factsWithoutExperience, importedNotes } from "./intake.ts";
+import { normalizePayPeriod, PAY_PERIOD_USAGE, type PayPeriod } from "./pay-period.ts";
 import { loadPipelineConfig } from "./pipeline-config.ts";
 import { loadQueue } from "./queue.ts";
-import { findByType, personDir, repoRoot, today } from "./repo.ts";
+import { findByType, personDir, rel, repoRoot, today } from "./repo.ts";
 import { dueSearches } from "./searches.ts";
 import { FILE_NAMES, INTERVIEW_STATUS, RESPONDED_STATUS, TERMINAL_APPLICATION_STATUS } from "./schema.ts";
 import { scamBlocked, scamState, scamReasons } from "./scam.ts";
@@ -68,28 +69,35 @@ export function computeStats(person: string, root = repoRoot()): StatsReport {
 
 export type PayRow = { key: string; min: number; median: number; max: number; n: number };
 
-function annualize(value: number, period: string | undefined, hoursPerYear: number): number {
-  switch ((period ?? "year").toLowerCase()) {
+function annualize(value: number, period: PayPeriod, hoursPerYear: number): number {
+  switch (period) {
     case "hour": return value * hoursPerYear;
     case "month": return value * 12;
     case "week": return value * 52;
-    default: return value;
+    case "year": return value;
   }
 }
 
 /** Pay ranges from posting snapshots, normalized to annual (shared/pipeline.yaml's hours_per_year), grouped by variant, role, or site. */
-export function aggregatePay(person: string, by: "variant" | "role" | "site" = "variant", root = repoRoot()): PayRow[] {
+export function aggregatePay(person: string, by: "variant" | "role" | "site" = "variant", root = repoRoot()): { rows: PayRow[]; warnings: string[] } {
+  const warnings: string[] = [];
   const { hours_per_year } = loadPipelineConfig(root);
   const groups = new Map<string, number[]>();
   for (const app of listApplications(person, root)) {
     const r = app.record;
     const p = app.posting as Record<string, unknown> | null;
     if (!p) continue;
-    const period = p.pay_period as string | undefined;
-    const vals: number[] = [];
-    if (typeof p.pay_min === "number") vals.push(annualize(p.pay_min, period, hours_per_year));
-    if (typeof p.pay_max === "number") vals.push(annualize(p.pay_max, period, hours_per_year));
-    if (!vals.length) continue;
+    const endpoints = [p.pay_min, p.pay_max].filter((v) => typeof v === "number");
+    if (!endpoints.length) continue;
+    // Older posting snapshots use a blank YAML field (null) for an omitted unit.
+    const rawPeriod = p.pay_period;
+    const period = rawPeriod == null ? "year" : normalizePayPeriod(rawPeriod);
+    if (period === undefined) {
+      const detail = typeof rawPeriod === "string" ? ` ${JSON.stringify(rawPeriod)}` : " (expected text)";
+      warnings.push(`${rel(app.postingPath ?? app.dir, root)}: skipped pay with unsupported pay_period${detail}; expected ${PAY_PERIOD_USAGE}`);
+      continue;
+    }
+    const vals = endpoints.map((amount) => annualize(amount, period, hours_per_year));
     const key = String(by === "variant" ? r?.resume ?? "(none)" : by === "role" ? r?.role ?? "(unknown)" : r?.site ?? "(unknown)");
     let arr = groups.get(key);
     if (!arr) { arr = []; groups.set(key, arr); }
@@ -102,7 +110,7 @@ export function aggregatePay(person: string, by: "variant" | "role" | "site" = "
     const mid = sorted.length % 2 === 0 ? sorted[center - 1] / 2 + sorted[center] / 2 : sorted[center];
     rows.push({ key, min: Math.round(sorted[0]), median: Math.round(mid), max: Math.round(sorted[sorted.length - 1]), n: vals.length });
   }
-  return rows.sort((a, b) => a.key.localeCompare(b.key));
+  return { rows: rows.sort((a, b) => a.key.localeCompare(b.key)), warnings };
 }
 
 export type PendingSnapshot = {
