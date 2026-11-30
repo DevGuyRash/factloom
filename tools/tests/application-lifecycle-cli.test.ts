@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { stringify } from "../src/lib/frontmatter.ts";
 import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
 
 function fixture(fn: (fx: ReturnType<typeof makeFixture>, cli: (args: string[], expected?: number) => string) => void) {
@@ -44,6 +45,43 @@ test("CLI retains known interaction counts after hired and custom outcomes witho
   cli(["outcome", other, "work-not-available"]);
   assert.equal(cli(["stats"]), before, "a closed posting alone is not evidence of submission");
   assert.ok(existsSync(join(fx.root, dir, "record.md")));
+}));
+
+test("CLI stats preserves source labels with colons without changing URL grouping or exports", fixture((fx, cli) => {
+  const fixtures = [
+    { source: "Referral: Engineering group", status: "submitted" },
+    { source: "Newsletter: Careers", status: "interviewing" },
+    { source: "Career fair", status: "rejected" },
+    { source: "https://www.board.example/jobs/10", status: "submitted" },
+    { source: "http://board.example/jobs/11", status: "interviewing" },
+    { source: "", status: "submitted" },
+    { source: "", url: "https://www.direct.example/jobs/1", status: "submitted" },
+  ];
+  const records = fixtures.map((fields, i) => {
+    const contents = stringify({
+      type: "application", person: "pat-lee", company: `Synthetic Example ${i}`,
+      role: "Analyst", updated: "2026-01-01", ...fields,
+    }, "## Notes\nFictional application fixture.\n");
+    const path = fx.write(`people/pat-lee/applications/2026-01-01_example-${i}_analyst/record.md`, contents);
+    return { path, contents };
+  });
+  const exportRows = () => [cli(["export", "--format", "json"]), cli(["export", "--format", "csv"])];
+  const before = exportRows();
+  const stats = cli(["stats"]);
+  assert.deepEqual(exportRows(), before);
+  assert.deepEqual(JSON.parse(before[0]).map((row: { source: string }) => row.source), fixtures.map((fields) => fields.source));
+  for (const { path, contents } of records) assert.equal(readFileSync(path, "utf8"), contents);
+
+  const section = stats.match(/-- by source --\r?\n([\s\S]*?)\r?\n-- by site --/)?.[1];
+  assert.ok(section, stats);
+  assert.deepEqual(section.split(/\r?\n/).map((row) => row.replace(/\s+n=/, " n=")).sort(), [
+    "(unknown) n=1 responded=0 (0%) interview=0 (0%)",
+    "Career fair n=1 responded=1 (100%) interview=0 (0%)",
+    "Newsletter: Careers n=1 responded=1 (100%) interview=1 (100%)",
+    "Referral: Engineering group n=1 responded=0 (0%) interview=0 (0%)",
+    "board.example n=2 responded=1 (50%) interview=1 (50%)",
+    "direct.example n=1 responded=0 (0%) interview=0 (0%)",
+  ].sort());
 }));
 
 test("CLI suppresses terminal pending reminders while retaining the pending information and event history", fixture((_fx, cli) => {
