@@ -8,7 +8,7 @@ import { extname, join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { peek } from "../lib/frontmatter.ts";
-import { dataPathsIn, ENGINE_OWNED_DATA, git, githubDestination, PRIVATE_REMOTE_KEY, privateCopies, remotes, repoSlug, sameRepo, upstreamUrl, visibility } from "../lib/git.ts";
+import { dataPathsIn, ENGINE_OWNED_DATA, git, githubDestination, PRIVATE_REMOTE_KEY, privateCopies, pushGuardReadiness, remotes, repoSlug, sameRepo, upstreamUrl, visibility } from "../lib/git.ts";
 import { extractDocumentText } from "../lib/pii.ts";
 import { findByType, listPeople, personDir, repoRoot } from "../lib/repo.ts";
 
@@ -176,8 +176,8 @@ function status(root: string): number {
   for (const r of remotes(root)) console.log(`remote ${r.name}: fetch ${r.fetch}${r.push !== r.fetch ? `, push ${r.push}` : ""}`);
   const copies = privateCopies(root);
   if (copies.length) console.log(`engine pushes are also checked against the profiles in: ${copies.join(", ")}`);
-  const hook = git(["config", "--get", "core.hooksPath"], root).out;
-  console.log(`pre-push hook: ${hook === ".githooks" ? "on" : "off (run ./resumes setup)"}`);
+  const hook = pushGuardReadiness(root);
+  console.log(`pre-push hook: ${hook.detail}${hook.fix ? ` — fix: ${hook.fix}` : ""}`);
   return 0;
 }
 

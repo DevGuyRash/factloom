@@ -85,6 +85,10 @@ the text of Word and PDF files (images are not read, so examples and screenshots
 A push the guard cannot read is refused. Without the
 tools installed the pre-push hook refuses, since a privacy check must not be skipped silently.
 
+`resumes doctor` and `resumes guard status` check whether the standard checkout hook file is present
+and executable where POSIX permissions apply. They do not run it or inspect other hook locations.
+On Windows, a present file is reported as configured but its execution is not verified.
+
 ## CI
 
 `.github/workflows/ci.yml` runs only through an explicitly requested manual dispatch, on Node 22.x and 24.x: `npm ci`, then
