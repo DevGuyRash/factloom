@@ -130,3 +130,25 @@ test("pay diagnoses unsupported historical periods without counting them as year
   assert.equal(pay.stderr.trimEnd().split(/\r?\n/).length, 2);
   assert.equal(pay.stdout.trimEnd().replace(/ +/g, " "), "by role:\nEngineer min=90000 median=97000 max=104000 (n=2)");
 }));
+
+test("app new rejects blank or missing amounts without recording a zero or a posting", withFixture({}, (fx) => {
+  for (const field of ["pay-min", "pay-max"]) {
+    for (const value of [undefined, "", " \t ", "$, ,$"]) {
+      const args = value === undefined ? [`--${field}`] : [`--${field}`, value];
+      const run = runCli("app", "new", "--company", "Acme", "--role", "Engineer", ...args);
+      assert.equal(run.status, 1, `${JSON.stringify(args)}: ${run.stdout || run.stderr}`);
+      assert.equal(run.stderr.trim(), `--${field} takes a number`);
+      assert.equal(existsSync(join(fx.root, "people", "pat-lee", "applications")), false);
+    }
+  }
+  for (const [role, args, min, max] of [
+    ["Stipend", ["--pay-min", "0", "--pay-max", "$10,000"], 0, 10000],
+    ["Unpaid", ["--pay-max", "$0"], undefined, 0],
+    ["Unlisted", [], undefined, undefined],
+  ] as const) {
+    const run = runCli("app", "new", "--company", role, "--role", role, ...args);
+    assert.equal(run.status, 0, run.stderr);
+    const { data } = readDoc(join(fx.root, run.stdout.trim(), "posting.md"));
+    assert.deepEqual([data.pay_min ?? undefined, data.pay_max ?? undefined], [min, max], role);
+  }
+}));
