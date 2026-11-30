@@ -85,6 +85,8 @@ These commands only record facts. They do not submit applications, contact emplo
 
 Scheduled interviews remain in `interviews` for existing reminders. `--cancel <datetime>` removes that reminder but preserves its cancellation event; rescheduling preserves both the old and new times. Attendance uses a separate event, optionally linked by `--at`. More interviews append rather than replace earlier rounds. Events can be read as JSON with `app history --format json`; exports include structured fields/events and the Notes section. Custom statuses with an existing applied date still count as sent; historical responses/interviews survive later status changes, including when the submission date is unknown. The dashboard keeps undated submissions out of weekly buckets rather than treating the directory creation date as an applied date. Terminal outcomes suppress obsolete pending/interview reminders while retaining their details and history.
 
+If a recognized application record is unreadable, both export formats name the records to repair and stop without emitting a partial export. Use `resumes status` for more detail.
+
 Older records need no migration. Their dates, prose, unknown frontmatter, answers, and custom templates remain intact. New commands begin history from the facts being recorded now; they do not backfill events from prose or assume a scheduled interview happened. Check existing dated prose as well as structured history when reviewing a legacy record. Correct factual errors explicitly in the record with a dated explanation; ordinary updates never silently erase earlier events.
 
 ### Duplicates
