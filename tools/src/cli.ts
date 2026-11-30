@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Entry point: `node tools/src/cli.ts <command> [args]`. Commands are discovered from src/commands/*.ts,
 // so adding a command never touches this file.
-import { pathToFileURL } from "node:url";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { loadCommands } from "./lib/commands.ts";
 
 async function main(argv: string[]): Promise<number> {
@@ -20,7 +21,19 @@ async function main(argv: string[]): Promise<number> {
   return await cmd.run(rest);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+function isEntryPoint(): boolean {
+  if (typeof import.meta.main === "boolean") return import.meta.main;
+  // Other supported Node versions lack the entry flag. Compare filesystem paths, not alias spellings.
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
   // Let queued writes to stdout and stderr drain before exiting, including when they are pipes.
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (err) => {
     console.error(err instanceof Error ? err.message : err);
