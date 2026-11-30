@@ -182,7 +182,7 @@ export function freezeSubmissionArtifact(dir: string, record: Record<string, unk
     const frozen = readSubmissionArtifact(dir, record);
     if (frozen.state !== "pending" && frozen.state !== "unknown") throw new Error("this application already has a submitted artifact association");
     requireResearchScope(record, submissionRestriction(dir, record, frozen.identity));
-    if (selected) {
+    if (selected !== undefined) {
       const path = safeArtifactPath(dir, resolve(selected));
       if (dirname(path) !== resolve(dir) || !frozen.selected_file || basename(frozen.selected_file) !== basename(path) || hash(readFileSync(path)) !== hash(readFileSync(frozen.selected_file))) {
         throw new Error("the pending submit click has immutable or unknown upload selection; the selected artifact must match its exact owner, path and bytes");
@@ -194,6 +194,7 @@ export function freezeSubmissionArtifact(dir: string, record: Record<string, unk
   if (!existsSync(specPath)) {
     const restriction = legacyRestrictionIdentity(dir, record, undefined);
     requireResearchScope(record, restriction);
+    if (selected !== undefined) throw new Error("cannot capture --artifact: this application has no tailored spec; restore the selected tailored files before recording the click");
     return unknownAssociation("no exact tailored artifact was recorded before this submit click", restriction);
   }
   const raw: unknown = YAML.parse(readFileSync(specPath, "utf8"));
@@ -204,7 +205,10 @@ export function freezeSubmissionArtifact(dir: string, record: Record<string, unk
   const id = build?.identity ?? legacyRestrictionIdentity(dir, record, raw);
   requireResearchScope(record, id);
   const files = build?.files ?? ["docx", "pdf"].map((ext) => ({ name: `${raw.output}.${ext}`, sha256: "" })).filter((f) => existsSync(join(dir, f.name))).map((f) => ({ ...f, sha256: hash(readFileSync(safeArtifactPath(dir, join(dir, f.name)))) }));
-  if (!files.length) return unknownAssociation("no exact tailored document bytes were recorded before this submit click", id);
+  if (!files.length) {
+    if (selected !== undefined) throw new Error("cannot capture --artifact: this application has no matching built DOCX/PDF; restore the exact selected file before recording the click");
+    return unknownAssociation("no exact tailored document bytes were recorded before this submit click", id);
+  }
   let selected_file: string | null = null;
   if (selected !== undefined) {
     const path = safeArtifactPath(dir, resolve(selected));

@@ -158,10 +158,11 @@ const command: Command = {
       if (data.person !== person) throw new Error("application record owner does not match this person");
       requireScamClear(data, "Marking a submit click");
       if (wasSent(data)) throw new Error("this application already has sent history; never record another submit click");
-      if (has(a, "artifact") && flag(a, "artifact") === undefined) throw new Error("--artifact needs the selected uploaded DOCX/PDF file");
+      const artifact = flag(a, "artifact");
+      if (has(a, "artifact") && !artifact?.trim()) throw new Error("--artifact needs the selected uploaded DOCX/PDF file");
       const release = lockArtifact(app.dir);
       try {
-        const submission_artifact = freezeSubmissionArtifact(app.dir, data, flag(a, "artifact"));
+        const submission_artifact = freezeSubmissionArtifact(app.dir, data, artifact);
         writeDoc(app.recordPath!, { ...data, submission_artifact, submit_clicked: data.submit_clicked ?? stamp(), updated: today() }, body);
       } finally { release(); }
       log("note", `submitting ${label(app)}`);
