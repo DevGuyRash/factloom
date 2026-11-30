@@ -46,3 +46,25 @@ test(
     },
   ),
 );
+
+test("app new preserves zero pay endpoints without inventing missing ones", withFixture({}, () => {
+  const cli = (...args: string[]) => execFileSync(process.execPath,
+    [join(REAL_ROOT, "tools/src/cli.ts"), ...args, "--person", "pat-lee"], { encoding: "utf8" });
+  for (const [role, min, max] of [
+    ["Stipend", "0", "10000"], ["Unpaid", "0", "0"],
+    ["Minimum", "0", undefined], ["Maximum", undefined, "0"],
+    ["Unlisted", undefined, undefined], ["Salaried", "40000", "60000"],
+  ] as const) {
+    cli("app", "new", "--company", role, "--role", role, "--pay-period", "year",
+      ...(min === undefined ? [] : ["--pay-min", min]), ...(max === undefined ? [] : ["--pay-max", max]));
+  }
+  const rows = cli("pay", "--by", "role").trimEnd().split(/\r?\n/).map((line) => line.replace(/ +/g, " "));
+  assert.deepEqual(rows, [
+    "by role:",
+    "Maximum min=0 median=0 max=0 (n=1)",
+    "Minimum min=0 median=0 max=0 (n=1)",
+    "Salaried min=40000 median=50000 max=60000 (n=2)",
+    "Stipend min=0 median=5000 max=10000 (n=2)",
+    "Unpaid min=0 median=0 max=0 (n=2)",
+  ]);
+}));
