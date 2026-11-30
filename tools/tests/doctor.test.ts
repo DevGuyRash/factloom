@@ -1,7 +1,10 @@
 import assert from "node:assert";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import test from "node:test";
 import doctorCmd from "../src/commands/doctor.ts";
-import { REAL_ROOT } from "./helpers/fixture.ts";
+import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
 
 function withRoot<T>(root: string, fn: () => T): T {
   const prev = process.env.RESUMES_ROOT;
@@ -33,4 +36,72 @@ test("doctor reports every check and exits 0 on a machine with a current Node", 
   }
   assert.ok(lines.every((l) => /^\[(OK|MISSING|NOTE|DANGER)\]/.test(l)), "every line has a status");
   assert.ok(!lines.some((l) => l.startsWith("[DANGER]")), "the engine itself never holds real people's data");
+});
+
+test("doctor and guard status share actual local push-hook readiness", { skip: process.platform === "win32" }, () => {
+  const fixture = makeFixture();
+  try {
+    const shim = fixture.write("bin/gh", "#!/bin/sh\nexit 1\n");
+    chmodSync(shim, 0o700);
+    const env = { ...process.env, RESUMES_ROOT: fixture.root, HOME: fixture.root, USERPROFILE: fixture.root,
+      PATH: join(fixture.root, "bin") + delimiter + (process.env.PATH ?? ""), GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    const git = (...args: string[]) => {
+      const child = spawnSync("git", args, { cwd: fixture.root, env, encoding: "utf8" });
+      assert.equal(child.status, 0, child.stderr);
+    };
+    const cli = (...args: string[]) => {
+      const child = spawnSync(process.execPath, [join(REAL_ROOT, "tools", "src", "cli.ts"), ...args],
+        { cwd: fixture.root, env, encoding: "utf8" });
+      assert.equal(child.status, 0, child.stdout + child.stderr);
+      assert.equal(child.stderr, "");
+      return child.stdout;
+    };
+    git("init", "-q");
+    git("config", "core.hooksPath", ".githooks");
+    // The check must never execute this file, even after it becomes executable.
+    const hook = fixture.write(".githooks/pre-push", "#!/bin/sh\nexit 99\n");
+    const config = join(fixture.root, ".git", "config");
+    const report = (state: "OK" | "MISSING" | "NOTE", expected: RegExp, repair?: RegExp) => {
+      const before = readFileSync(config);
+      const output = cli("doctor");
+      const doctor = output.split("\n").find((l) => l.includes(" push guard:"));
+      const status = cli("guard", "status").split("\n").find((l) => l.startsWith("pre-push hook:"));
+      assert.ok(doctor && status);
+      assert.ok(doctor.startsWith(`[${state}]`), doctor);
+      for (const line of [doctor, status]) {
+        assert.match(line, expected);
+        if (repair) assert.match(line, repair);
+      }
+      assert.deepEqual(readFileSync(config), before);
+      return output;
+    };
+
+    chmodSync(hook, 0o644);
+    report("MISSING", /off: .*not executable/, /chmod \+x \.githooks\/pre-push/);
+    chmodSync(hook, 0o755);
+    report("OK", /on: .*configured and executable.*not run/);
+    unlinkSync(hook);
+    report("MISSING", /off: .*missing/, /restore the tracked \.githooks\/pre-push/);
+    mkdirSync(hook);
+    report("MISSING", /off: .*not a regular file/, /restore the tracked \.githooks\/pre-push/);
+    git("config", "core.hooksPath", ".other-hooks");
+    report("MISSING", /off: .*not \.githooks/, /other hooks were not inspected/);
+    rmdirSync(hook);
+    fixture.write(".githooks/pre-push", "#!/bin/sh\nexit 99\n");
+    chmodSync(hook, 0o755);
+    for (const setting of [".githooks ", " .githooks"]) {
+      git("config", "core.hooksPath", setting);
+      const output = report("MISSING", /off: .*not \.githooks/, /other hooks were not inspected/);
+      assert.ok(output.includes(`core.hooksPath=${JSON.stringify(setting)}`), output);
+    }
+
+    git("config", "core.hooksPath", ".githooks");
+    const standard = join(fixture.root, ".githooks");
+    const redirected = join(fixture.root, "redirected-hooks");
+    renameSync(standard, redirected);
+    symlinkSync(redirected, standard, "dir");
+    report("NOTE", /configured: \.githooks is a symlink; the standard directory was not verified/);
+  } finally {
+    fixture.cleanup();
+  }
 });

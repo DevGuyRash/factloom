@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import type { Command } from "../lib/command.ts";
 import { peek } from "../lib/frontmatter.ts";
-import { githubDestination, PRIVATE_REMOTE_KEY, remotes, repoSlug, ROLE_KEY, sameRepo, upstreamRemote, upstreamUrl, visibility } from "../lib/git.ts";
+import { githubDestination, PRIVATE_REMOTE_KEY, pushGuardReadiness, remotes, repoSlug, ROLE_KEY, sameRepo, upstreamRemote, upstreamUrl, visibility } from "../lib/git.ts";
 import { engineRoot } from "../lib/layers.ts";
 import { dropWaiting } from "../lib/intake.ts";
 import { findByType, listPeople, personDir, rel, repoRoot } from "../lib/repo.ts";
@@ -66,10 +66,11 @@ const command: Command = {
     const pdftotextOk = which("pdftotext");
     checks.push({ name: "pdftotext", ok: pdftotextOk, detail: pdftotextOk ? "found" : "not found", fix: "install poppler-utils" });
 
-    const hooks = run("git", ["config", "--get", "core.hooksPath"], root);
+    const guard = pushGuardReadiness(root);
+    const hookLabel = guard.hooksPath === ".githooks" ? guard.hooksPath : JSON.stringify(guard.hooksPath);
     checks.push({
       name: "git hooks path", ok: which("git"),
-      detail: hooks.stdout ? `core.hooksPath=${hooks.stdout}` : "not set (using .git/hooks)",
+      detail: hookLabel !== undefined ? `core.hooksPath=${hookLabel}` : "not set (using .git/hooks)",
       fix: "install git",
     });
 
@@ -89,8 +90,7 @@ const command: Command = {
       if (run("git", ["config", "--get", ROLE_KEY], root).stdout === "engine") {
         checks.push({ name: "checkout", ok: true, note: true, detail: "for working on factloom itself (AGENTS.md, \"Working on the engine\")" });
       }
-      const hookOn = hooks.stdout === ".githooks" && existsSync(join(root, ".githooks", "pre-push"));
-      checks.push({ name: "push guard", ok: hookOn, detail: hookOn ? "on: people/ and custom/ go only to your private repository" : "off", fix: "run ./resumes setup" });
+      checks.push({ name: "push guard", ok: guard.state === "on", note: guard.state === "unverified", detail: guard.detail, fix: guard.fix });
       const up = upstreamRemote(root);
       checks.push(up
         ? { name: "engine remote", ok: true, note: true, detail: `${up.name} → ${repoSlug(up.fetch)} (updates: ./resumes update)` }

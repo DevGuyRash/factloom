@@ -1,8 +1,8 @@
 // Git and GitHub helpers for setup, update, and the push guard. Every call is local except the `gh`
 // ones, which only read a repository's visibility.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { accessSync, constants, existsSync, lstatSync, readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { engineRoot } from "./layers.ts";
 
 export type Run = { ok: boolean; out: string; err: string };
@@ -63,6 +63,59 @@ export function upstreamUrl(): string {
   const url = typeof pkg.repository === "string" ? pkg.repository : pkg.repository?.url;
   if (!url) throw new Error("tools/package.json has no repository.url");
   return url;
+}
+
+export type PushGuardReadiness = { state: "on" | "off" | "unverified"; detail: string; fix?: string; hooksPath?: string };
+
+/** Check only the standard checkout hook. Never execute it or infer protection from external configuration. */
+export function pushGuardReadiness(root: string): PushGuardReadiness {
+  // The general Git helper trims output, but whitespace can identify a different directory.
+  const raw = (args: string[]) => {
+    const r = spawnSync("git", args, { cwd: root, stdio: ["ignore", "pipe", "pipe"] });
+    return r.status === 0 && !r.error ? r.stdout : undefined;
+  };
+  const configured = raw(["config", "--null", "--get", "core.hooksPath"]);
+  const hooksPath = configured?.at(-1) === 0 ? configured.subarray(0, -1).toString("utf8") : undefined;
+  const report = (state: PushGuardReadiness["state"], detail: string, fix?: string): PushGuardReadiness =>
+    ({ state, detail, fix, hooksPath });
+  const off = (detail: string, fix: string) => report("off", `off: ${detail}`, fix);
+  if (!configured?.equals(Buffer.from(".githooks\0"))) {
+    return off("core.hooksPath is not .githooks; other hooks were not inspected", "run ./resumes setup for the standard checkout hook");
+  }
+  const top = raw(["rev-parse", "--show-toplevel"]);
+  const noWorktree = () => off("Git did not report a worktree for .githooks", "run from the Git checkout");
+  if (top?.at(-1) !== 0x0a) return noWorktree();
+  const pathBytes = top.subarray(0, process.platform === "win32" && top.at(-2) === 0x0d ? -2 : -1);
+  const worktree = pathBytes.toString("utf8");
+  if (!isAbsolute(worktree) || !pathBytes.equals(Buffer.from(worktree))) return noWorktree();
+
+  const name = ".githooks/pre-push";
+  const directory = join(worktree, ".githooks");
+  const path = join(directory, "pre-push");
+  const restore = `restore the tracked ${name} file from your checkout`;
+  const missing = () => off(`${name} is missing`, restore);
+  try {
+    if (lstatSync(directory).isSymbolicLink()) {
+      return report("unverified", "configured: .githooks is a symlink; the standard directory was not verified", "restore the standard .githooks directory from your checkout");
+    }
+    const hook = lstatSync(path);
+    if (hook.isSymbolicLink()) return report("unverified", `configured: ${name} is a symlink; the standard file was not verified`, restore);
+    if (!hook.isFile()) return off(`${name} is not a regular file`, restore);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return missing();
+    return off(`could not inspect ${name}`, `check file access to ${name} before pushing`);
+  }
+  // POSIX execute-bit checks cannot establish Git for Windows hook readiness.
+  if (process.platform === "win32") return report("unverified", `configured: ${name} exists; execution was not verified on Windows`);
+  try {
+    accessSync(path, constants.X_OK);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    if (code === "ENOENT") return missing();
+    if (code === "EACCES" || code === "EPERM") return off(`${name} is not executable`, `run chmod +x ${name}`);
+    return off(`could not verify executable access to ${name}`, `check file access to ${name} before pushing`);
+  }
+  return report("on", `on: ${name} is configured and executable (not run)`);
 }
 
 export type Remote = { name: string; fetch: string; push: string };
