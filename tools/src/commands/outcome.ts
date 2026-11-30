@@ -1,10 +1,9 @@
 import { flag, has, parseArgs } from "../lib/args.ts";
 import { listApplications, loadRecord } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
-import { writeDoc } from "../lib/frontmatter.ts";
 import { rel, resolvePerson, today } from "../lib/repo.ts";
 import { APPLICATION_LABEL, OUTCOME_STATUS, OUTCOME_FEEDBACK_RECONCILIATION, type ApplicationStatus, type OutcomeFeedback } from "../lib/schema.ts";
-import { appendEvent, calendarDate, onFromArgs } from "../lib/application-history.ts";
+import { appendEvent, calendarDate, onFromArgs, writeApplicationNote } from "../lib/application-history.ts";
 import { normalizeAt } from "../lib/when.ts";
 
 const OUTCOMES: readonly ApplicationStatus[] = OUTCOME_STATUS;
@@ -98,8 +97,8 @@ const command: Command = {
     appendEvent(data, { kind, on, status, ...(note ? { note } : {}), ...(at ? { at: at.text } : {}), ...(cancelArg ? { at: moment("--cancel", cancelArg).text } : {}), ...(replacesArg ? { replaces: moment("--replaces", replacesArg).text } : {}), ...(round ? { round } : {}), ...(feedback ? { feedback } : {}) });
     if (start) appendEvent(data, { kind: "start-scheduled", on, start_date: start });
     const feedbackDetail = feedback ? `; feedback ${feedback.kind}, cause unknown, reconciliation ${feedback.reconciliation}${feedback.text ? `; ${feedback.text}` : ""}${feedback.source ? `; source: ${feedback.source}` : ""}${feedback.evidence_refs?.length ? `; supplied evidence: ${feedback.evidence_refs.join("; ")}` : ""}` : "";
-    const line = `- ${on}: ${status}${detail ? ` (${detail})` : ""}${start ? ` (start ${start})` : ""}${note ? ` — ${note}` : ""}${feedbackDetail}\n`;
-    writeDoc(app.recordPath!, data, `${body.trimEnd()}\n\n${line}`);
+    const line = `- ${on}: ${status}${detail ? ` (${detail})` : ""}${start ? ` (start ${start})` : ""}${note ? ` — ${note}` : ""}${feedbackDetail}`;
+    writeApplicationNote(app.recordPath!, data, body, line);
     console.log(`${rel(app.dir)}: ${status}`);
     if (feedback) {
       console.log(`Feedback: ${feedback.kind}; cause unknown.`);

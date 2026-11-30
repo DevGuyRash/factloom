@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { peek, readDoc, writeDoc } from "./frontmatter.ts";
+import { parse, peek, readDoc, stringify } from "./frontmatter.ts";
 import { assessScam } from "./scam.ts";
-import { appendEvent } from "./application-history.ts";
+import { applicationNotePlacement, appendEvent } from "./application-history.ts";
 import { personDir, repoRoot, stamp, today, walkMarkdown } from "./repo.ts";
 import { APPLICATION_DIR, FILE_NAMES, type ApplicationStatus, type ApplicationDetails, type ApplicationEvent, type ScamReview } from "./schema.ts";
 import { normalizeCompany, normalizeUrl, similarity, slugify } from "./text.ts";
@@ -164,28 +164,33 @@ export type NewApplication = ApplicationDetails & {
  * Creates an application directory with record and posting snapshot rendered from the templates. A directory of the
  * same name refuses, unless `distinct` says the caller knows this is another job (then the name gets -2, -3, ...).
  */
-export function createApplication(person: string, job: NewApplication, root = repoRoot(), opts: { distinct?: boolean } = {}): Application {
+export function createApplication(person: string, job: NewApplication, root = repoRoot(),
+                                  opts: { distinct?: boolean; requireWritableNotes?: boolean } = {}): Application {
   const date = job.date ?? today();
   const name = applicationDirName(date, job.company, job.role);
   let dir = join(applicationsDir(person, root), name);
   for (let n = 2; existsSync(dir) && opts.distinct; n++) dir = join(applicationsDir(person, root), `${name}-${n}`);
   if (existsSync(dir)) throw new Error(`${dir} already exists`);
-  mkdirSync(dir, { recursive: true });
   const status = job.status ?? "drafted";
   const events = [{ kind: "created", on: date, status, recorded_at: stamp() }];
   const scam_review = assessScam({ text: job.description ?? "", context: "posting", source: job.url ?? "new application record", url: job.url });
   const ctx = { person, date, status, ...job, events, scam_review };
-  writeFileSync(join(dir, FILE_NAMES.record), renderTemplate("application-record", ctx, person, root));
   const recordPath = join(dir, FILE_NAMES.record);
-  const { data, body } = readDoc<Record_>(recordPath);
+  const rendered = renderTemplate("application-record", ctx, person, root);
+  const { data: frontmatter, body } = parse(rendered);
+  if (!frontmatter) throw new Error(`${recordPath}: missing frontmatter`);
+  if (opts.requireWritableNotes) applicationNotePlacement(recordPath, body);
+  const data = frontmatter as Record_;
   let changed = false;
   for (const key of ["address_of_record", "alternate_location", "contact", "contact_method", "date_contacted"] as const) {
     if (job[key] !== undefined && JSON.stringify(data[key]) !== JSON.stringify(job[key])) { Object.assign(data, { [key]: job[key] }); changed = true; }
   }
   if (!data.events) { appendEvent(data, { kind: "created", on: date, status: data.status }); changed = true; }
   if (!data.scam_review) { data.scam_review = scam_review; changed = true; }
-  if (changed) writeDoc(recordPath, data, body);
-  writeFileSync(join(dir, FILE_NAMES.posting), renderTemplate("posting", ctx, person, root));
+  const posting = renderTemplate("posting", ctx, person, root);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(recordPath, changed ? stringify(data, body) : rendered);
+  writeFileSync(join(dir, FILE_NAMES.posting), posting);
   return listApplications(person, root).find((a) => a.dir === dir)!;
 }
 

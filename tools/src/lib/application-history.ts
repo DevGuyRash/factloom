@@ -1,7 +1,9 @@
 // The existing application record is the only store. History is additive: legacy prose is never
 // parsed into guessed events, and existing fields remain available to older readers/templates.
+import { writeFileSync } from "node:fs";
 import { flag, has, type Args } from "./args.ts";
 import type { Record_ } from "./applications.ts";
+import { stringify } from "./frontmatter.ts";
 import { stamp, today } from "./repo.ts";
 import { APPLICATION_CONTACT_FIELDS, APPLICATION_LABEL, APPLICATION_LOCATION_FIELDS, OUTCOME_FEEDBACK_RECONCILIATION, type ApplicationDetails, type ApplicationEvent } from "./schema.ts";
 import { scamReviewErrors } from "./scam.ts";
@@ -20,6 +22,64 @@ export function appendEvent(data: Record_, event: Omit<ApplicationEvent, "record
   if (!APPLICATION_LABEL.test(event.kind)) throw new Error("event kind must be a lowercase hyphenated slug");
   eventDate(event.on);
   data.events = [...(data.events ?? []), { ...event, recorded_at: stamp() }];
+}
+
+/** Locate the shared Notes boundary, or an unfinished literal at the append point. */
+function notesRange(body: string): { start?: number; end: number; unclosed?: string } {
+  let start: number | undefined;
+  let fence: string | undefined;
+  let inComment = false;
+  for (const line of body.matchAll(/[^\n]*\n|[^\n]+$/g)) {
+    const text = line[0].replace(/\r?\n$/, "");
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(text);
+    // A literal heading is not a section boundary. A shorter or different fence doesn't close a block.
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = undefined;
+      continue;
+    }
+    if (inComment || /^ {0,3}<!--/.test(text)) {
+      inComment = !text.includes("-->");
+      continue;
+    }
+    if (marker && (marker[1][0] === "~" || !marker[2].includes("`"))) {
+      fence = marker[1];
+      continue;
+    }
+    const heading = /^ {0,3}(#{1,2})(?:[ \t]+(.*))?$/.exec(text);
+    if (!heading) continue;
+    if (start !== undefined) return { start, end: line.index };
+    const title = heading[2]?.replace(/[ \t]+#+[ \t]*$/, "").trim();
+    if (heading[1] === "##" && title === "Notes") start = line.index + line[0].length;
+  }
+  const unclosed = fence ? `Markdown code fence (closing line: ${fence})` : inComment ? "HTML comment (closing marker: -->)" : undefined;
+  return { start, end: body.length, unclosed };
+}
+
+/** The authored Notes prose, excluding Markdown template comments. */
+export function applicationRecordNotes(body: string): string {
+  const { start, end } = notesRange(body);
+  return start === undefined ? "" : body.slice(start, end).replace(/<!--[\s\S]*?-->/g, "").trim();
+}
+
+/** Validate a Notes update before callers create any associated records or queue changes. */
+export function applicationNotePlacement(path: string, body: string): { start?: number; end: number } {
+  const range = notesRange(body);
+  if (range.unclosed) {
+    throw new Error(`${path}: close the unclosed ${range.unclosed} in the record or its template, then retry. No changes were written.`);
+  }
+  return range;
+}
+
+/** Write one new dated list entry, without trimming or reformatting existing Markdown. */
+export function writeApplicationNote(path: string, data: Record<string, unknown>, body: string, entry: string): void {
+  const { start, end } = applicationNotePlacement(path, body);
+  const before = body.slice(0, end), after = body.slice(end);
+  const eol = body.match(/\r?\n/)?.[0] ?? "\n";
+  const gap = !before || /(?:\r?\n){2}$/.test(before) ? "" : /\n$/.test(before) ? eol : eol + eol;
+  const heading = start === undefined ? `## Notes${eol}${eol}` : "";
+  // Continuation lines stay in the dated list item, even when a note quotes Markdown headings.
+  const note = entry.replace(/\r?\n/g, eol + "    ");
+  writeFileSync(path, stringify(data) + before + gap + heading + note + eol + (after ? eol : "") + after);
 }
 
 /** Merge only explicitly supplied flags, including partial nested contacts/addresses. */
