@@ -193,6 +193,31 @@ test("CLI still writes to bounded Notes before a later unfinished example", fixt
   assert.equal(row.record_notes, "Existing note.\n\n- 2025-07-16: A visible dated entry");
 }));
 
+test("CLI app new records source text as written, through export and stats", fixture((_fx, cli) => {
+  const sources = [
+    'Referral: Engineering group "Platform", East',
+    "Community & projects #1",
+    "00123",
+    "Career fair",
+    "https://board.example/jobs/analyst?group=a&campaign=b",
+  ];
+  const dirs = sources.map((source, i) => cli([
+    "app", "new", "--company", `Source fixture ${i}`, "--role", "Analyst", "--source", source,
+  ]).trim());
+  const rows = JSON.parse(cli(["export", "--format", "json"])) as { company: string; source: string }[];
+  const csv = cli(["export", "--format", "csv"]).split(/\r?\n/);
+  for (const [i, source] of sources.entries()) {
+    const company = `Source fixture ${i}`;
+    assert.equal(rows.find((row) => row.company === company)?.source, source);
+    const field = /[",]/.test(source) ? `"${source.replace(/"/g, '""')}"` : source;
+    assert.ok(csv.find((row) => row.startsWith(`${company},`))?.includes(`,${field},`), csv.join("\n"));
+  }
+  for (const dir of [dirs[0], dirs[4]]) cli(["outcome", dir, "interviewing", "--on", "2026-01-03"]);
+  const stats = cli(["stats"]);
+  assert.match(stats, /^Referral: Engineering group "Platform", East\s+n=1/m);
+  assert.match(stats, /^board\.example\s+n=1/m);
+}));
+
 test("CLI stats preserves source labels with colons without changing URL grouping or exports", fixture((fx, cli) => {
   const fixtures = [
     { source: "Referral: Engineering group", status: "submitted" },
