@@ -365,3 +365,52 @@ test("CLI missing answers leave record, proof, queue and run log untouched; corr
   cli(args, 1);
   assert.equal(readFileSync(recordPath, "utf8"), after, "successful submission cannot be silently re-dated or duplicated");
 }));
+
+test("CLI refuses to mark a submit click when an explicit artifact cannot be captured", fixture((fx, cli) => {
+  const route = "https://aster.example/jobs/19";
+  cli(["queue", "add", "--url", route, "--company", "Aster Fictional", "--role", "Analyst"]);
+  const dir = cli(["app", "new", "--company", "Aster Fictional", "--role", "Analyst", "--url", route]).trim();
+  cli(["risk", "resolve", dir, "cleared", "--official-url", "https://aster.example/careers",
+    "--trusted-domains", "aster.example", "--source", "Offline fictional fixture", "--reason", "Route verified in fictional fixture"]);
+  const record = join(fx.root, dir, "record.md");
+  const queue = join(fx.root, "people/pat-lee/queue.md");
+  const [recordBefore, queueBefore] = [readFileSync(record), readFileSync(queue)];
+  const selected = join(fx.root, dir, "Recovery_Resume.docx");
+  const mark = ["app", "submitting", dir];
+  const checkNothingRecorded = () => {
+    assert.deepEqual(readFileSync(record), recordBefore);
+    assert.deepEqual(readFileSync(queue), queueBefore);
+    assert.equal(existsSync(join(fx.root, dir, "sent-artifacts")), false);
+    assert.equal(existsSync(join(fx.root, dir, ".tailored-artifact.lock")), false);
+    assert.equal(existsSync(join(fx.root, "people/pat-lee/runs")), false);
+  };
+
+  assert.equal(cli([...mark, "--artifact", selected], 1, /--artifact.*tailored spec/), "");
+  checkNothingRecorded();
+  assert.equal(cli([...mark, "--artifact="], 1, /--artifact needs/), "");
+  checkNothingRecorded();
+
+  const spec = "type: tailored-resume\nperson: pat-lee\noutput: Recovery_Resume\n";
+  fx.write(`${dir}/resume-tailored.yaml`, spec);
+  assert.equal(cli([...mark, "--artifact", selected], 1, /--artifact.*no matching built DOCX\/PDF/), "");
+  checkNothingRecorded();
+
+  assert.equal(fx.write(`${dir}/Recovery_Resume.docx`, "Fictional exact document bytes."), selected);
+  const unmatched = fx.write(`${dir}/Unmatched.docx`, "Fictional other document bytes.");
+  assert.equal(cli([...mark, "--artifact", unmatched], 1, /selected artifact must be one of this application's/), "");
+  checkNothingRecorded();
+  assert.doesNotMatch(cli(["status"]), /SUBMIT CLICKED, NOT RECORDED/);
+
+  assert.match(cli([...mark, "--artifact", selected]), /submit marked/);
+  const [{ submission_artifact: association }] = JSON.parse(cli(["export", "--format", "json"]));
+  assert.equal(association.state, "pending");
+  const snapshot = join(fx.root, dir, association.snapshot);
+  const manifest = JSON.parse(readFileSync(snapshot, "utf8"));
+  assert.equal(manifest.selected_file, "Recovery_Resume.docx");
+  assert.deepEqual(readFileSync(join(snapshot, "..", "files", manifest.selected_file)), readFileSync(selected));
+  const recorded = readFileSync(record);
+  assert.equal(cli([...mark, "--artifact", unmatched], 1, /immutable or unknown upload selection/), "");
+  assert.deepEqual(readFileSync(record), recorded);
+  assert.deepEqual(readFileSync(queue), queueBefore);
+  assert.match(cli(["status"]), /SUBMIT CLICKED, NOT RECORDED/);
+}));
