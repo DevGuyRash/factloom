@@ -98,7 +98,8 @@ export function aggregatePay(person: string, by: "variant" | "role" | "site" = "
   const rows: PayRow[] = [];
   for (const [key, vals] of groups) {
     const sorted = [...vals].sort((a, b) => a - b);
-    const mid = sorted[Math.floor(sorted.length / 2)];
+    const center = Math.floor(sorted.length / 2);
+    const mid = sorted.length % 2 === 0 ? sorted[center - 1] / 2 + sorted[center] / 2 : sorted[center];
     rows.push({ key, min: Math.round(sorted[0]), median: Math.round(mid), max: Math.round(sorted[sorted.length - 1]), n: vals.length });
   }
   return rows.sort((a, b) => a.key.localeCompare(b.key));
