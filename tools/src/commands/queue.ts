@@ -99,14 +99,19 @@ const command: Command = {
       if (from !== undefined) {
         // One posting per line: url, company, role, reason, and optionally the catalog id that ruled it out,
         // separated by tabs (company and role may be empty).
-        const lines = readFileSync(from === "-" ? 0 : from, "utf8").split("\n").map((l) => l.trim()).filter(Boolean);
-        for (const line of lines) {
-          const [url, company, role, ...why] = line.split("\t");
+        // Validate every row before saving any of them, so correcting a malformed file won't log earlier rows twice.
+        const skips = readFileSync(from === "-" ? 0 : from, "utf8").split("\n").flatMap((raw, index) => {
+          if (!raw.trim()) return [];
+          // Split before trimming so an empty first cell can't move the company into the URL.
+          const [rawUrl, company, role, ...why] = raw.split("\t");
+          const url = rawUrl.trim();
+          while (why.length && !why[why.length - 1].trim()) why.pop(); // Ignore padding after the last populated column.
           const rule = why.length > 1 && CATALOG_ID.test(why[why.length - 1].trim()) ? why.pop()!.trim() : undefined;
           const reason = why.join(" ").trim();
-          if (!url || !reason) throw new Error(`queue skip --from: each line is url<TAB>company<TAB>role<TAB>reason[<TAB>catalog-id], not: ${line}`);
-          skipOne({ url, company: company || undefined, role: role || undefined, reason, rule });
-        }
+          if (!url || !reason) throw new Error(`queue skip --from line ${index + 1}: missing ${url ? "reason" : "URL"}; expected url<TAB>company<TAB>role<TAB>reason[<TAB>catalog-id]`);
+          return [{ url, company: company || undefined, role: role || undefined, reason, rule }];
+        });
+        for (const skip of skips) skipOne(skip);
         return 0;
       }
       const url = flag(a, "url");

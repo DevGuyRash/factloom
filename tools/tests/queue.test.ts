@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import test from "node:test";
 import command from "../src/commands/queue.ts";
 import { readDoc } from "../src/lib/frontmatter.ts";
-import { makeFixture } from "./helpers/fixture.ts";
+import type { QueueItem } from "../src/lib/queue.ts";
+import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
 
 function withFixture(files: Record<string, string>, fn: (fx: ReturnType<typeof makeFixture>) => Promise<void> | void) {
   return async () => {
@@ -18,6 +22,60 @@ function withFixture(files: Record<string, string>, fn: (fx: ReturnType<typeof m
     }
   };
 }
+
+test("CLI validates a full skip batch before mutating the queue or run log", withFixture({}, (fx) => {
+  const cli = (args: string[], input?: string) => spawnSync(process.execPath, [
+    join(REAL_ROOT, "tools/src/cli.ts"), "queue", ...args, "--person", "pat-lee",
+  ], { cwd: fx.root, input, encoding: "utf8" });
+  const url = "https://board.example/jobs/";
+  const archived = cli(["skip", "--url", url + "archived", "--reason", "Old fixture skip"]);
+  assert.equal(archived.status, 0, archived.stderr);
+  const added = cli(["add", "--url", url + "pending", "--company", "Existing Fixture", "--role", "Analyst"]);
+  assert.equal(added.status, 0, added.stderr);
+  const person = join(fx.root, "people", "pat-lee");
+  const queue = join(person, "queue.md");
+  const runs = join(person, "runs");
+  const runFiles = readdirSync(runs);
+  assert.equal(runFiles.length, 1);
+  const log = join(runs, runFiles[0]);
+  const currentBytes = () => [readFileSync(queue, "utf8"), readFileSync(log, "utf8")];
+  const before = currentBytes();
+
+  const rows = [
+    "  " + url + "pending  \tFixture\tAnalyst\tTravel required\tprefs.travel\t",
+    url + "new\t\t\tOn-site only",
+    "",
+    url + "incomplete\tFixture\tAnalyst\tNot remote\tprefs.remote",
+    url + "last\tFixture\tResearcher\tDifferent\tfocus\t",
+  ];
+  for (const [row, missing] of [
+    ["\tFixture\tAnalyst\tNot remote\tprefs.remote", "URL"],
+    [url + "incomplete\tFixture\tAnalyst\t \tprefs.remote", "reason"],
+  ]) {
+    const broken = [...rows.slice(0, 3), row, ...rows.slice(4)].join("\r\n");
+    for (const from of [fx.write("batch.tsv", broken), "-"]) {
+      const result = cli(["skip", "--from", from], from === "-" ? broken : undefined);
+      assert.equal(result.status, 1, result.stdout + result.stderr);
+      assert.deepEqual(currentBytes(), before, "input validation failure must not save earlier rows");
+      assert.deepEqual(readdirSync(runs), runFiles);
+      assert.equal(result.stdout, "");
+      assert.ok(result.stderr.includes(`queue skip --from line 4: missing ${missing}`), result.stderr);
+    }
+  }
+
+  const retry = cli(["skip", "--from", "-"], rows.join("\r\n"));
+  assert.equal(retry.status, 0, retry.stderr);
+  assert.equal(retry.stdout.trim().split(/\r?\n/).length, 4);
+  const items = readDoc<{ items: QueueItem[] }>(queue).data.items;
+  assert.deepEqual(items.map((i) => [i.url.slice(url.length), i.outcome, i.rule]), [
+    ["archived", "skipped", undefined], ["pending", "skipped", "prefs.travel"],
+    ["new", "skipped", undefined], ["incomplete", "skipped", "prefs.remote"], ["last", "skipped", undefined],
+  ]);
+  assert.equal(items[1].url, url + "pending");
+  assert.deepEqual([items[2].company, items[2].role, items[2].note], [undefined, undefined, "On-site only"]);
+  assert.deepEqual([items[4].company, items[4].role, items[4].note], ["Fixture", "Researcher", "Different focus"]);
+  assert.equal(readDoc<{ counts: { skipped: number } }>(log).data.counts.skipped, 5);
+}));
 
 test(
   "queue add refuses a blocked employer; start/done update the matched item",
