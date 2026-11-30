@@ -5,7 +5,7 @@ import { assessScam } from "./scam.ts";
 import { applicationNotePlacement, appendEvent } from "./application-history.ts";
 import { personDir, repoRoot, stamp, today, walkMarkdown } from "./repo.ts";
 import { APPLICATION_DIR, FILE_NAMES, type ApplicationStatus, type ApplicationDetails, type ApplicationEvent, type ScamReview } from "./schema.ts";
-import { normalizeCompany, normalizeUrl, similarity, slugify } from "./text.ts";
+import { normalizeCompany, normalizeUrl, postingLinkKeys, similarity, slugify } from "./text.ts";
 import { renderTemplate } from "./templates.ts";
 
 export type Record_ = ApplicationDetails & {
@@ -117,14 +117,14 @@ const hostOf = (u: string) => {
  * record that was skipped, since screening one posting out says nothing about another.
  */
 export function findDuplicate(person: string, job: { company?: string; role?: string; url?: string; source?: string; requisition?: string; description?: string }, root = repoRoot()): DuplicateMatch | null {
-  const links = [job.url, job.source].filter((u): u is string => !!u).map(normalizeUrl);
+  const links = postingLinkKeys(job);
   const company = job.company ? normalizeCompany(job.company) : null;
   let possible: DuplicateMatch | null = null;
   let reposted: DuplicateMatch | null = null;
   for (const app of listApplications(person, root)) {
     const r = app.record;
     if (!r) continue;
-    const recordLinks = [r.url, r.source].filter(Boolean).map((u) => normalizeUrl(String(u)));
+    const recordLinks = postingLinkKeys(r);
     if (links.some((l) => recordLinks.includes(l))) return { app, by: "link" };
     const sameCompany = company !== null && normalizeCompany(String(r.company)) === company;
     if (job.requisition && r.requisition && String(r.requisition) === job.requisition && (sameCompany || company === null)) return { app, by: "requisition" };

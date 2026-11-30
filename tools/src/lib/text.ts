@@ -68,3 +68,10 @@ export function normalizeUrl(url: string): string {
     return url.trim();
   }
 }
+
+/** Posting identity: the primary link plus a hosted source URL, never a free-form source label. */
+export function postingLinkKeys({ url, source }: { url?: string; source?: string }): string[] {
+  const keys = url ? [normalizeUrl(String(url))] : [];
+  if (typeof source === "string" && URL.parse(source)?.hostname) keys.push(normalizeUrl(source));
+  return keys;
+}

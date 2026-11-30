@@ -7,7 +7,7 @@ import { loadPipelineConfig } from "./pipeline-config.ts";
 import { findOne, personDir, repoRoot, today } from "./repo.ts";
 import { FILE_NAMES, QUEUE_STATUS } from "./schema.ts";
 import { scamBlocked } from "./scam.ts";
-import { normalizeUrl } from "./text.ts";
+import { normalizeUrl, postingLinkKeys } from "./text.ts";
 
 export type QueueStatus = (typeof QUEUE_STATUS)[number];
 export type QueueItem = {
@@ -46,8 +46,8 @@ export type AddResult = { added: boolean; reason?: "queued" | "applied"; item?: 
  */
 export function enqueue(person: string, item: Omit<QueueItem, "found" | "status"> & Partial<Pick<QueueItem, "found" | "status">>, root = repoRoot()): AddResult {
   const { items } = loadQueue(person, root);
-  const keys = [item.url, item.source].filter((u): u is string => !!u).map(normalizeUrl);
-  const existing = items.find((i) => [i.url, i.source].some((u) => u && keys.includes(normalizeUrl(u))));
+  const keys = postingLinkKeys(item);
+  const existing = items.find((i) => postingLinkKeys(i).some((key) => keys.includes(key)));
   if (existing) return { added: false, reason: "queued", item: existing };
   const match = findDuplicate(person, { company: item.company, role: item.role, url: item.url, source: item.source }, root);
   if (match && match.by !== "title") return { added: false, reason: "applied", match };
@@ -61,8 +61,8 @@ const outcomeOf = (r: Record_) => (r.status === "blocked" ? "held" : r.applied |
 
 /** The open queue items for one application record: those whose link is the record's employer link or its job-board link. */
 function itemsFor(items: QueueItem[], record: Pick<Record_, "url" | "source">): number[] {
-  const keys = [record.url, record.source].filter(Boolean).map((u) => normalizeUrl(String(u)));
-  return items.flatMap((q, i) => (q.status !== "done" && [q.url, q.source].some((u) => u && keys.includes(normalizeUrl(u))) ? [i] : []));
+  const keys = postingLinkKeys(record);
+  return items.flatMap((q, i) => (q.status !== "done" && postingLinkKeys(q).some((key) => keys.includes(key)) ? [i] : []));
 }
 
 /** Updates the queue items for an application record (submit, hold, skip, or a new score); returns how many changed. */
@@ -118,8 +118,8 @@ export function rankQueue(person: string, root = repoRoot()): Ranked[] {
   const todayStr = today();
   // Risk holds stay on their application rather than being repeatedly offered as the next job.
   // Legacy records without screening metadata are left alone until a new progression action.
-  const riskHeldLinks = new Set(listApplications(person, root).flatMap((a) => a.record?.scam_review && scamBlocked(a.record) ? [a.record.url, a.record.source].filter((u): u is string => !!u).map(normalizeUrl) : []));
-  const ranked = items.filter((i) => i.status !== "done" && ![i.url, i.source].some((u) => u && riskHeldLinks.has(normalizeUrl(u)))).map((item) => {
+  const riskHeldLinks = new Set(listApplications(person, root).flatMap((a) => a.record?.scam_review && scamBlocked(a.record) ? postingLinkKeys(a.record) : []));
+  const ranked = items.filter((i) => i.status !== "done" && !postingLinkKeys(i).some((key) => riskHeldLinks.has(key))).map((item) => {
     const why: string[] = [];
     if (item.status === "in-progress") why.push("in progress");
     if (item.pick) why.push("the person's pick");
