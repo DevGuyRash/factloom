@@ -6,7 +6,7 @@
 // job-application skill's intake reference.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, extname, join, relative, sep } from "node:path";
 import YAML from "yaml";
@@ -291,12 +291,25 @@ function placeOriginal(file: string, to: string, root: string, keep: boolean): v
   }
 }
 
+function archivedStat(path: string) {
+  try {
+    return lstatSync(path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+    return undefined;
+  }
+}
+
+function archiveConflict(path: string, root: string, cause: string): Error {
+  return new Error(`archive conflict at ${rel(path, root)}: ${cause}. The incoming file was kept; review or move the existing archive before retrying.`);
+}
+
 /**
  * Imports one file for `person`. A file whose bytes were imported before is not imported again: it
- * leaves drop/ when the archive still holds the same bytes, and restores the archived original when
- * it does not (a git-ignored original is absent on a fresh clone). Lines the pre-commit scan refuses
- * go to a git-ignored `.local.md` file beside the note, and that original, like any file whose text
- * could not be read and checked, is archived under a `.local` name git ignores. The note is written
+ * leaves drop/ when the archive still holds the same bytes, or restores a missing archive (a
+ * git-ignored original is absent on a fresh clone). A different occupant is never replaced.
+ * Lines the pre-commit scan refuses go to a git-ignored `.local.md` file beside the note. That original,
+ * like any file whose text could not be read and checked, is archived under a `.local` name git ignores. The note is written
  * before the original moves, so a failure part-way leaves the file where it was.
  */
 export async function importFile(file: string, person: string, root = repoRoot(), opts: ImportOptions = {}): Promise<ImportOutcome> {
@@ -305,10 +318,22 @@ export async function importFile(file: string, person: string, root = repoRoot()
     || (!n.sha256 && n.source !== undefined && existsSync(join(root, n.source)) && sha256(join(root, n.source)) === hash));
   if (seen) {
     const archived = seen.source ? join(root, seen.source) : null;
-    if (archived && !(existsSync(archived) && sha256(archived) === hash)) {
-      mkdirSync(join(archived, ".."), { recursive: true });
-      placeOriginal(file, archived, root, Boolean(opts.keep));
-      return { file, outcome: "restored", note: seen.path, original: archived };
+    if (archived) {
+      const existing = archivedStat(archived);
+      if (!existing) {
+        mkdirSync(join(archived, ".."), { recursive: true });
+        // Fail closed if another writer fills the path after the presence check.
+        try {
+          copyFileSync(file, archived, constants.COPYFILE_EXCL);
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code === "EEXIST") throw archiveConflict(archived, root, "a file appeared during restore");
+          throw e;
+        }
+        if (inDrop(file, root) && !opts.keep) unlinkSync(file);
+        return { file, outcome: "restored", note: seen.path, original: archived };
+      }
+      if (!existing.isFile()) throw archiveConflict(archived, root, "the existing path is not a regular file");
+      if (sha256(archived) !== hash) throw archiveConflict(archived, root, "the archive already contains different content");
     }
     if (inDrop(file, root) && !opts.keep) unlinkSync(file);
     return { file, outcome: "duplicate", note: seen.path, original: archived ?? undefined };

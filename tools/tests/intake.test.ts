@@ -2,15 +2,15 @@
 // unreadable files marked for the agent, and personal-detail lines held out of git.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import importCommand from "../src/commands/import.ts";
 import { parse } from "../src/lib/frontmatter.ts";
 import { htmlToText, importedNotes, readText, splitPersonalLines } from "../src/lib/intake.ts";
 import { pendingSnapshot } from "../src/lib/stats.ts";
 import { sofficeCandidates } from "../src/render/pdf.ts";
-import { makeFixture } from "./helpers/fixture.ts";
+import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
 
 const RESUME = "Pat Lee\nData Analyst, Example Co., 2022 to now\n- Built weekly sales dashboards in SQL and Python\n";
 
@@ -163,6 +163,99 @@ test("a re-dropped file whose archived original is gone (a fresh clone of .local
     const out = await withRoot(fx, () => capture(() => importCommand.run(["--person", "pat-lee"])));
     assert.match(out, /archived original was missing and is back/);
     assert.ok(existsSync(archived), "the original is back in the archive");
+  } finally { fx.cleanup(); }
+});
+
+function importCli(fx: { root: string }, args: string[] = [], preload?: { file: string; archive: string }) {
+  return spawnSync(process.execPath, [
+    ...(preload ? ["--require", preload.file] : []),
+    join(REAL_ROOT, "tools/src/cli.ts"), "import", "--person", "pat-lee", ...args,
+  ], {
+    cwd: fx.root, encoding: "utf8", env: {
+      ...process.env, RESUMES_ROOT: fx.root, ...(preload ? { FIXTURE_ARCHIVE: preload.archive } : {}),
+    },
+  });
+}
+
+function fileState(path: string) {
+  const { ino, mtimeMs, mode } = statSync(path);
+  return { ino, mtimeMs, mode, bytes: readFileSync(path) };
+}
+
+test("CLI re-drop refuses an occupied different archive and preserves both files and the note", () => {
+  const conflict = "Fictional archive occupant with different resume evidence.\n";
+  for (const flags of [[], ["--keep"]]) {
+    const fx = makeFixture();
+    try {
+      const dropped = fx.write("drop/resume.txt", RESUME);
+      const initial = importCli(fx);
+      assert.equal(initial.status, 0, initial.stderr);
+      const [note] = importedNotes("pat-lee", fx.root);
+      const archived = join(fx.root, note.source!);
+      writeFileSync(archived, conflict);
+      fx.write("drop/resume.txt", RESUME);
+      const before = [archived, dropped, note.path].map(fileState);
+      const caught = importCli(fx, flags);
+      assert.equal(caught.status, 1, caught.stdout + caught.stderr);
+      assert.match(caught.stderr, /archive conflict.*different content/i);
+      assert.ok(caught.stderr.includes(note.source!));
+      assert.doesNotMatch(caught.stdout, /missing and is back/);
+      assert.deepEqual([archived, dropped, note.path].map(fileState), before);
+      assert.equal(importedNotes("pat-lee", fx.root).length, 1);
+
+      const saved = join(fx.root, "kept-archive-occupant.txt");
+      renameSync(archived, saved);
+      const restored = importCli(fx, flags);
+      assert.equal(restored.status, 0, restored.stderr);
+      assert.match(restored.stdout, /missing and is back/);
+      assert.equal(readFileSync(archived, "utf8"), RESUME);
+      assert.equal(existsSync(dropped), flags.length > 0);
+      assert.equal(readFileSync(saved, "utf8"), conflict);
+      const restoredState = fileState(archived);
+      fx.write("drop/resume.txt", RESUME);
+      const dedupe = importCli(fx);
+      assert.equal(dedupe.status, 0, dedupe.stderr);
+      assert.match(dedupe.stdout, /already imported/);
+      assert.doesNotMatch(dedupe.stdout, /missing and is back/);
+      assert.equal(existsSync(dropped), false);
+      assert.deepEqual(fileState(archived), restoredState);
+      assert.deepEqual(fileState(note.path), before[2]);
+      assert.equal(importedNotes("pat-lee", fx.root).length, 1);
+    } finally { fx.cleanup(); }
+  }
+});
+
+test("CLI missing archive restore does not clobber an occupant that appears before installation", () => {
+  const fx = makeFixture();
+  try {
+    const dropped = fx.write("drop/resume.txt", RESUME);
+    const initial = importCli(fx);
+    assert.equal(initial.status, 0, initial.stderr);
+    const [note] = importedNotes("pat-lee", fx.root);
+    const archived = join(fx.root, note.source!);
+    renameSync(archived, join(fx.root, "first-original.txt"));
+    fx.write("drop/resume.txt", RESUME);
+    const before = [dropped, note.path].map(fileState);
+    const occupant = "Fictional archive occupant from another writer.\n";
+    const preload = fx.write("archive-race.cjs", `
+      const fs = require("node:fs");
+      for (const name of ["copyFileSync", "renameSync"]) {
+        const write = fs[name];
+        fs[name] = (source, destination, ...args) => {
+          if (destination === process.env.FIXTURE_ARCHIVE) {
+            fs.writeFileSync(destination, ${JSON.stringify(occupant)}, { flag: "wx" });
+          }
+          return write(source, destination, ...args);
+        };
+      }
+      require("node:module").syncBuiltinESMExports();
+    `);
+    const result = importCli(fx, [], { file: preload, archive: archived });
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /archive conflict.*appeared during restore/i);
+    assert.deepEqual([dropped, note.path].map(fileState), before);
+    assert.equal(readFileSync(archived, "utf8"), occupant);
+    assert.equal(readdirSync(dirname(archived)).length, 1);
   } finally { fx.cleanup(); }
 });
 
