@@ -193,6 +193,42 @@ test("CLI still writes to bounded Notes before a later unfinished example", fixt
   assert.equal(row.record_notes, "Existing note.\n\n- 2025-07-16: A visible dated entry");
 }));
 
+test("CLI export stops before CSV or JSON output when recognized records are unreadable", fixture((fx, cli) => {
+  const base = "people/pat-lee/applications";
+  const record = (company: string) => stringify({
+    type: "application", person: "pat-lee", company, role: "Analyst",
+    status: "drafted", updated: "2025-07-15",
+  }, '## Notes\n\nA short note, with "quotes".\n');
+  fx.write(`${base}/2025-07-15_aster_analyst/historical-application.md`, record("Aster Fictional"));
+  const birch = `${base}/2025-07-15_birch_analyst/record.md`;
+  const cedar = `${base}/2025-07-15_cedar_analyst/record.md`;
+  fx.write(birch, record("Birch Fictional"));
+  fx.write(cedar, record("Cedar Fictional"));
+  fx.write(`${base}/2025-07-15_leftover_artifact/posting.md`, stringify({ type: "posting", title: "Not a record" }));
+  const formats = ["csv", "json"] as const;
+  const before = formats.map((format) => cli(["export", "--format", format]));
+  const companies = ["Aster Fictional", "Birch Fictional", "Cedar Fictional"];
+  assert.deepEqual(before[0].trimEnd().split(/\r?\n/).slice(1).map((row) => row.split(",", 1)[0]), companies);
+  assert.deepEqual(JSON.parse(before[1]).map((r: { company: string }) => r.company), companies);
+
+  const broken = record("Birch Fictional").replace("role: Analyst", "role: [unfinished");
+  const missing = "# Cedar's frontmatter is missing\n";
+  const birchPath = fx.write(birch, broken);
+  const cedarPath = fx.write(cedar, missing);
+  for (const format of formats) {
+    const stdout = cli(["export", "--format", format], 1,
+      /unreadable application records[\s\S]*2025-07-15_birch_analyst[^\n]*record\.md[\s\S]*2025-07-15_cedar_analyst[^\n]*record\.md/);
+    assert.equal(stdout, "", "an incomplete export must not appear valid");
+  }
+  assert.match(cli(["status"]), /unreadable record: .*2025-07-15_birch_analyst/);
+  assert.equal(readFileSync(birchPath, "utf8"), broken);
+  assert.equal(readFileSync(cedarPath, "utf8"), missing);
+
+  fx.write(birch, record("Birch Fictional"));
+  fx.write(cedar, record("Cedar Fictional"));
+  assert.deepEqual(formats.map((format) => cli(["export", "--format", format])), before);
+}));
+
 test("CLI app new records source text as written, through export and stats", fixture((_fx, cli) => {
   const sources = [
     'Referral: Engineering group "Platform", East',

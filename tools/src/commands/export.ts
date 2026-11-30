@@ -3,7 +3,7 @@ import { applicationRecordNotes } from "../lib/application-history.ts";
 import { listApplications, loadRecord } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { APPLICATION_LOCATION_FIELDS, APPLICATION_CONTACT_FIELDS } from "../lib/schema.ts";
-import { resolvePerson } from "../lib/repo.ts";
+import { rel, resolvePerson } from "../lib/repo.ts";
 
 function csvEscape(v: unknown): string {
   const s = v === undefined || v === null ? "" : String(v);
@@ -25,7 +25,13 @@ const command: Command = {
     const person = resolvePerson(flag(a, "person"));
     const format = flag(a, "format") ?? "csv";
     if (format !== "csv" && format !== "json") throw new Error("--format must be csv or json");
-    const rows = listApplications(person).filter((x) => x.record !== null).map((x) => {
+    const apps = listApplications(person);
+    const unreadable = apps.filter((app) => app.recordError);
+    if (unreadable.length) {
+      const paths = unreadable.map((app) => `  ${JSON.stringify(rel(app.recordPath ?? app.dir))}`).join("\n");
+      throw new Error(`export stopped: unreadable application records:\n${paths}\nRepair their frontmatter and retry; resumes status shows more detail.`);
+    }
+    const rows = apps.filter((x) => x.record !== null).map((x) => {
       const { data, body } = loadRecord(x);
       return { ...data, record_notes: applicationRecordNotes(body) };
     });
