@@ -1,20 +1,21 @@
 // Public CLI regressions for transitions with unknown dates, terminal reminders, and safe retry.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { basename, join } from "node:path";
 import test from "node:test";
 import { stringify } from "../src/lib/frontmatter.ts";
 import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
 
-function fixture(fn: (fx: ReturnType<typeof makeFixture>, cli: (args: string[], expected?: number) => string) => void) {
+function fixture(fn: (fx: ReturnType<typeof makeFixture>, cli: (args: string[], expected?: number, stderr?: RegExp) => string) => void) {
   return () => {
     const fx = makeFixture();
-    const cli = (args: string[], expected = 0) => {
+    const cli = (args: string[], expected = 0, stderr?: RegExp) => {
       const r = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), ...args, "--person", "pat-lee"], {
         cwd: fx.root, env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8",
       });
       assert.equal(r.status, expected, `${args.join(" ")}\n${r.stdout}\n${r.stderr}`);
+      if (stderr) assert.match(r.stderr, stderr);
       return r.stdout;
     };
     try { fn(fx, cli); } finally { fx.cleanup(); }
@@ -45,6 +46,151 @@ test("CLI retains known interaction counts after hired and custom outcomes witho
   cli(["outcome", other, "work-not-available"]);
   assert.equal(cli(["stats"]), before, "a closed posting alone is not evidence of submission");
   assert.ok(existsSync(join(fx.root, dir, "record.md")));
+}));
+
+test("CLI adds notes before custom trailing sections and exports the same dated entries", fixture((fx, cli) => {
+  const templatePath = "shared/templates/documents/application-record.md.hbs";
+  const template = readFileSync(join(fx.root, templatePath), "utf8");
+  const trailing = '## Review links\n\n- Reference: "A, B"  \n\n';
+  fx.write("custom/templates/documents/application-record.md.hbs", `${template}\n${trailing}`);
+  const dir = cli(["app", "new", "--company", "Example Works", "--role", "Analyst"]).trim();
+  const path = join(fx.root, dir, "record.md");
+  const body = () => readFileSync(path, "utf8").split("\n---\n")[1];
+  const before = body();
+  const boundary = before.indexOf(trailing);
+  assert.ok(boundary > 0);
+  const prefix = before.slice(0, boundary);
+  cli(["app", "note", dir, 'Logged "A, B"', "--on", "2025-07-16"]);
+  cli(["app", "event", dir, "contacted", "--note", "Received a reply", "--on", "2025-07-15"]);
+  cli(["outcome", dir, "portfolio-reviewed", "--custom", "--on", "2025-07-17"]);
+  const saved = body();
+  assert.ok(saved.startsWith(prefix));
+  assert.ok(saved.endsWith(trailing), "the unrelated section must be left byte-for-byte intact");
+  const [row] = JSON.parse(cli(["export", "--format", "json"]));
+  assert.equal(row.record_notes, [
+    '- 2025-07-16: Logged "A, B"',
+    "- 2025-07-15: contacted — Received a reply",
+    "- 2025-07-17: portfolio-reviewed",
+  ].join("\n\n"));
+  const csv = cli(["export", "--format", "csv"]);
+  assert.ok(csv.trimEnd().endsWith(`,"${row.record_notes.replaceAll('"', '""')}"`));
+  const events = JSON.parse(cli(["app", "history", dir, "--format", "json"]));
+  assert.deepEqual(row.events, events);
+  assert.deepEqual(events.slice(1).map((e: { kind: string; on: string }) => [e.kind, e.on]), [
+    ["note", "2025-07-16"], ["contacted", "2025-07-15"], ["portfolio-reviewed", "2025-07-17"],
+  ]);
+  assert.equal(body(), saved, "exports and structured history must not edit the record");
+}));
+
+test("CLI adds a Notes section to a legacy record only when a new note is recorded", fixture((fx, cli) => {
+  const dir = "people/pat-lee/applications/2025-07-15_legacy_analyst";
+  const body = '# Legacy history\r\n\r\n## References\r\n\r\nUnrelated text  \r\n';
+  const path = fx.write(`${dir}/record.md`, [
+    "---", "type: application", "person: pat-lee", "company: Legacy", "role: Analyst",
+    "status: drafted", "updated: 2025-07-15", "---", "",
+  ].join("\n") + body);
+  const before = readFileSync(path, "utf8");
+  assert.equal(JSON.parse(cli(["export", "--format", "json"]))[0].record_notes, "");
+  assert.equal(readFileSync(path, "utf8"), before, "readback must not migrate a legacy record");
+  cli(["app", "note", dir, "Remember the portfolio", "--on", "2025-07-16"]);
+  const [, written] = readFileSync(path, "utf8").split("\n---\n");
+  assert.ok(written.startsWith(body));
+  assert.equal(written.slice(body.length), "\r\n## Notes\r\n\r\n- 2025-07-16: Remember the portfolio\r\n");
+  const [row] = JSON.parse(cli(["export", "--format", "json"]));
+  assert.equal(row.record_notes, "- 2025-07-16: Remember the portfolio");
+  assert.deepEqual(row.events.map((e: { kind: string }) => e.kind), ["note"]);
+}));
+
+test("CLI notes ignore literal headings and stay in the first real Notes section", fixture((fx, cli) => {
+  const template = readFileSync(join(fx.root, "shared/templates/documents/application-record.md.hbs"), "utf8");
+  const exampleBefore = ["## Examples", "", "````md", "## Notes", "```", "Literal syntax", "````", ""].join("\n");
+  const exampleInNotes = ["~~~md", "## Literal sibling", "Title is example content.", "~~~"].join("\n");
+  const commentBefore = "<!--\n## Notes\n-->\n";
+  const commentInNotes = "<!--\n## Another literal heading\n-->\n";
+  const trailing = "## Notes\n\nA duplicate section remains untouched.\n\n## Review links\n\nReference.  \n\n";
+  const customized = template.replace("## Notes\n", `${exampleBefore}\n${commentBefore}\n## Notes\n\n${exampleInNotes}\n\n${commentInNotes}`);
+  fx.write("custom/templates/documents/application-record.md.hbs", `${customized}\n${trailing}`);
+  const dir = cli(["app", "new", "--company", "Example Works", "--role", "Analyst"]).trim();
+  const path = join(fx.root, dir, "record.md");
+  const body = () => readFileSync(path, "utf8").split("\n---\n")[1];
+  const before = body();
+  assert.ok(before.endsWith(trailing));
+  cli(["app", "note", dir, "New dated entry", "--on", "2025-07-16"]);
+  assert.ok(body().startsWith(before.slice(0, -trailing.length)));
+  assert.ok(body().endsWith(trailing));
+  const [row] = JSON.parse(cli(["export", "--format", "json"]));
+  assert.ok(row.record_notes.startsWith(exampleInNotes + "\n"));
+  assert.ok(row.record_notes.endsWith("- 2025-07-16: New dated entry"));
+  assert.ok(!row.record_notes.includes("## Another literal heading"));
+  const csv = cli(["export", "--format", "csv"]);
+  assert.ok(csv.trimEnd().endsWith(`,"${row.record_notes}"`));
+}));
+
+test("CLI refuses an unfinished Notes insertion without changing record, queue, or run log", fixture((fx, cli) => {
+  const company = "Example Works", role = "Analyst", url = "https://example.invalid/job";
+  cli(["queue", "add", "--url", url, "--company", company, "--role", role]);
+  const run = join(fx.root, cli(["run", "start"]).trim());
+  const dir = "people/pat-lee/applications/2025-07-15_example-works_analyst";
+  const queue = join(fx.root, "people/pat-lee/queue.md");
+  const answers = fx.write("answers.txt", "Only fictional answers for this check.\n");
+  const contents = stringify({
+    type: "application", person: "pat-lee", company, role, url, status: "drafted", updated: "2025-07-15",
+  }, "# Legacy record\n\n## References\n\n~~~markdown\n## Notes\nLiteral example without a closing fence.  \n");
+  const record = fx.write(`${dir}/record.md`, contents);
+  const paths = [record, queue, run, answers];
+  const files = () => paths.map((p) => [readFileSync(p), statSync(p, { bigint: true }).mtimeNs]);
+  const before = files();
+  const appDirs = readdirSync(join(fx.root, "people/pat-lee/applications"));
+  const error = /close the unclosed Markdown code fence/i;
+  for (const args of [
+    ["app", "note", dir, "Do not hide a note"],
+    ["outcome", dir, "rejected", "--note", "Do not change status"],
+    ["app", "hold", dir, "--reason", "Do not change the queue", "--answers", answers],
+    ["app", "new", "--company", company, "--role", role, "--distinct-from", basename(dir), "--because", "A separate practice posting"],
+  ]) {
+    assert.equal(cli(args, 1, error), "");
+    assert.deepEqual(files(), before);
+    assert.deepEqual(readdirSync(join(fx.root, "people/pat-lee/applications")), appDirs);
+  }
+  for (const format of ["csv", "json"]) assert.doesNotMatch(cli(["export", "--format", format]), /Do not|separate practice/);
+  assert.deepEqual(files(), before);
+}));
+
+test("CLI preflights the prospective template before creating a reciprocal follow-up", fixture((fx, cli) => {
+  const args = ["app", "new", "--company", "Example Works", "--role", "Analyst"];
+  const original = cli(args).trim();
+  const record = join(fx.root, original, "record.md");
+  const before = readFileSync(record, "utf8");
+  const apps = join(fx.root, "people/pat-lee/applications");
+  const template = "templates/documents/application-record.md.hbs";
+  const shared = readFileSync(join(fx.root, "shared", template), "utf8");
+  const unfinished = `${shared}\n<!-- Example still being written.\n## Placeholder\n`;
+  fx.write(`custom/${template}`, unfinished);
+  const followUp = [...args, "--distinct-from", original, "--because", "Distinct synthetic route"];
+  assert.equal(cli(followUp, 1, /close the unclosed HTML comment/i), "");
+  assert.deepEqual(readdirSync(apps), [basename(original)]);
+  assert.equal(readFileSync(record, "utf8"), before);
+
+  fx.write(`custom/${template}`, `${unfinished}-->\n`);
+  const created = cli(followUp).trim();
+  assert.notEqual(created, original);
+  assert.ok(existsSync(join(fx.root, created, "record.md")));
+  const rows = JSON.parse(cli(["export", "--format", "json"]));
+  assert.equal(rows.length, 2);
+  for (const row of rows) assert.match(row.record_notes, /Distinct synthetic route/);
+}));
+
+test("CLI still writes to bounded Notes before a later unfinished example", fixture((fx, cli) => {
+  const dir = "people/pat-lee/applications/2025-07-15_example-analyst";
+  const trailing = "## References\n\n~~~markdown\n## Placeholder\nUnfinished unrelated example.  \n";
+  const path = fx.write(`${dir}/record.md`, stringify({
+    type: "application", person: "pat-lee", company: "Example Works", role: "Analyst",
+    status: "drafted", updated: "2025-07-15",
+  }, `# Recorded application\n\n## Notes\n\nExisting note.\n\n${trailing}`));
+  cli(["app", "note", dir, "A visible dated entry", "--on", "2025-07-16"]);
+  assert.ok(readFileSync(path, "utf8").endsWith(trailing));
+  const [row] = JSON.parse(cli(["export", "--format", "json"]));
+  assert.equal(row.record_notes, "Existing note.\n\n- 2025-07-16: A visible dated entry");
 }));
 
 test("CLI stats preserves source labels with colons without changing URL grouping or exports", fixture((fx, cli) => {

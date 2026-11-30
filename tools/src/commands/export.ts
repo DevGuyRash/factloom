@@ -1,4 +1,5 @@
 import { flag, parseArgs } from "../lib/args.ts";
+import { applicationRecordNotes } from "../lib/application-history.ts";
 import { listApplications, loadRecord } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { APPLICATION_LOCATION_FIELDS, APPLICATION_CONTACT_FIELDS } from "../lib/schema.ts";
@@ -26,8 +27,7 @@ const command: Command = {
     if (format !== "csv" && format !== "json") throw new Error("--format must be csv or json");
     const rows = listApplications(person).filter((x) => x.record !== null).map((x) => {
       const { data, body } = loadRecord(x);
-      const notes = body.match(/^## Notes[^\S\n]*\n([\s\S]*?)(?=^## |$(?![\s\S]))/m)?.[1]?.replace(/<!--[\s\S]*?-->/g, "").trim() ?? "";
-      return { ...data, record_notes: notes };
+      return { ...data, record_notes: applicationRecordNotes(body) };
     });
     if (format === "json") {
       console.log(JSON.stringify(rows, null, 2));

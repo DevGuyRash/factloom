@@ -10,7 +10,7 @@ import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { updateFor } from "../lib/queue.ts";
 import { rel, repoRoot, resolvePerson, stamp, today } from "../lib/repo.ts";
 import { logEvent } from "../lib/runlog.ts";
-import { appendEvent, DETAILS_USAGE, detailsFromArgs, eventDate, onFromArgs } from "../lib/application-history.ts";
+import { applicationNotePlacement, appendEvent, DETAILS_USAGE, detailsFromArgs, eventDate, onFromArgs, writeApplicationNote } from "../lib/application-history.ts";
 import { requireScamClear } from "../lib/scam.ts";
 import { wasSent } from "../lib/stats.ts";
 import { normalizeAt } from "../lib/when.ts";
@@ -24,13 +24,13 @@ function addDays(date: string, days: number): string {
   return d.toLocaleDateString("en-CA");
 }
 
-/** Appends a dated line to a record's body, applying a frontmatter patch (a key set to undefined is removed). */
+/** Appends a dated line to Notes, applying a frontmatter patch (a key set to undefined is removed). */
 function note(app: Application, line: string, patch: Record<string, unknown> = {}, event: Partial<ApplicationEvent> = {}, answersFile?: string) {
   const { data, body } = loadRecord(app);
   const answeredBody = withAnswers(body, answersFile);
   const next = Object.fromEntries(Object.entries({ ...data, ...patch, updated: today() }).filter(([, v]) => v !== undefined));
   appendEvent(data, { kind: "note", on: today(), note: line, ...event });
-  writeDoc(app.recordPath!, { ...next, events: data.events }, `${answeredBody.trimEnd()}\n\n- ${event.on ?? today()}: ${line}\n`);
+  writeApplicationNote(app.recordPath!, { ...next, events: data.events }, answeredBody, `- ${event.on ?? today()}: ${line}`);
 }
 
 /**
@@ -128,10 +128,12 @@ const command: Command = {
       const closes = flag(a, "closes");
       if (closes && !DATE.test(closes)) throw new Error("--closes takes YYYY-MM-DD, the last day the posting accepts applications");
       const details = detailsFromArgs(a);
+      // Both records will receive a dated note. Reject an unsafe Markdown placement before creating the new one.
+      if (dup) applicationNotePlacement(dup.app.recordPath!, loadRecord(dup.app).body);
       const app = createApplication(person, {
         ...job, ...details, site: flag(a, "site"), posted, description, location: flag(a, "location"), arrangement: flag(a, "arrangement"),
         pay_min: number("pay-min"), pay_max: number("pay-max"), pay_period: payPeriod,
-      }, undefined, { distinct: true });
+      }, undefined, { distinct: true, requireWritableNotes: !!dup });
       if (dup) {
         note(app, `a different job from ${dup.app.name}: ${because}`);
         note(dup.app, `${app.name} is a different job: ${because}`);
