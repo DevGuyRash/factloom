@@ -79,12 +79,14 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
 4. `resumes queue start <url|#> --person <p>` when you begin working an item already queued.
 5. `resumes app new --company X --role Y [--url U] [--source S] [--site Z] [--requisition R]
    [--posted DATE] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N]
-   [--pay-max N] [--pay-period hour|year] --person <p>` to create the application directory, with
+   [--pay-max N] [--pay-period hour|week|month|year] --person <p>` to create the application directory, with
    the posting's text (saved from the page to a file) and its details in the snapshot. It refuses blocked employers (naming the
    entry and its reason) and the same job twice (the same link, or the same requisition at that
    employer). A similar title at the same employer is shown with the earlier record for you to
    compare; a different job proceeds with `--distinct-from <dir> --because "<what differs>"`, noted
-   in both records. A skipped posting never blocks another.
+   in both records. A skipped posting never blocks another. Pay periods accept `hourly`, `weekly`,
+   `monthly`, `annual`, and `yearly` as aliases. `resumes pay` treats an omitted period as annual
+   and warns about unsupported periods in older snapshots instead of including their amounts.
 6. Submit or hold per [records](records.md). Each of these writes the run log (`--no-log` skips
    it), so a separate `run log` is only for notes:
    - `resumes app submitting <dir> --person <p>` — just before the final click: until `app submit`

@@ -13,9 +13,10 @@ const command: Command = {
     const person = resolvePerson(flag(a, "person"));
     const by = (flag(a, "by") ?? "variant") as "variant" | "role" | "site";
     if (!["variant", "role", "site"].includes(by)) throw new Error("--by must be variant, role, or site");
-    const rows = aggregatePay(person, by);
+    const { rows, warnings } = aggregatePay(person, by);
+    for (const warning of warnings) console.error(`warning: ${warning}`);
     if (!rows.length) {
-      console.log("no pay data in posting snapshots");
+      console.log(warnings.length ? "no usable pay data in posting snapshots" : "no pay data in posting snapshots");
       return 0;
     }
     console.log(`by ${by}:`);
