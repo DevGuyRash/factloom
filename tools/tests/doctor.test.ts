@@ -1,6 +1,7 @@
 import assert from "node:assert";
-import { spawnSync } from "node:child_process";
+import childProcess, { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { delimiter, join } from "node:path";
 import test from "node:test";
 import doctorCmd from "../src/commands/doctor.ts";
@@ -28,14 +29,34 @@ function captureLog(fn: () => number): { code: number; lines: string[] } {
   }
 }
 
-test("doctor reports every check and exits 0 on a machine with a current Node", () => {
-  const { code, lines } = withRoot(REAL_ROOT, () => captureLog(() => doctorCmd.run([]) as number));
-  assert.equal(code, 0, "Node on the test runner satisfies >= 22.18, so doctor should not fail the run");
-  for (const name of ["node", "tools/node_modules", "soffice", "pandoc", "pdftotext", "git hooks path", "gh auth status"]) {
-    assert.ok(lines.some((l) => l.includes(name)), `expected a check line for ${name}`);
+test("doctor reports every check and exits 0 on a machine with a current Node", ({ mock }) => {
+  const fixture = makeFixture({
+    "people/pat-lee/profile.md": "---\ntype: profile\nperson: pat-lee\nname: Fictional Profile\nexample: true\napply: disabled\n---\n",
+  });
+  const spawn = spawnSync;
+  const authProbes: unknown[] = [];
+  // Never dispatch a real GitHub CLI from this smoke test, even if one is signed in on PATH.
+  const subprocess = mock.method(childProcess, "spawnSync", (command: string, ...args: unknown[]) => {
+    if (command !== "gh") return Reflect.apply(spawn, childProcess, [command, ...args]);
+    authProbes.push(args[0]);
+    return { pid: 0, status: 1, signal: null, output: [null, "", ""], stdout: "", stderr: "" };
+  });
+  try {
+    syncBuiltinESMExports();
+    const { code, lines } = withRoot(fixture.root, () => captureLog(() => doctorCmd.run([]) as number));
+    assert.equal(code, 0, "Node on the test runner satisfies >= 22.18, so doctor should not fail the run");
+    for (const name of ["node", "tools/node_modules", "soffice", "pandoc", "pdftotext", "git hooks path", "gh auth status"]) {
+      assert.ok(lines.some((l) => l.includes(name)), `expected a check line for ${name}`);
+    }
+    assert.ok(lines.every((l) => /^\[(OK|MISSING|NOTE|DANGER)\]/.test(l)), "every line has a status");
+    assert.ok(!lines.some((l) => l.startsWith("[DANGER]")), "the example fixture has no real applicant data");
+    assert.deepEqual(authProbes, [["auth", "status"]]);
+    assert.ok(lines.some((l) => /^\[MISSING\] gh auth status: not logged in\b/.test(l)));
+  } finally {
+    subprocess.mock.restore();
+    syncBuiltinESMExports();
+    fixture.cleanup();
   }
-  assert.ok(lines.every((l) => /^\[(OK|MISSING|NOTE|DANGER)\]/.test(l)), "every line has a status");
-  assert.ok(!lines.some((l) => l.startsWith("[DANGER]")), "the engine itself never holds real people's data");
 });
 
 test("doctor and guard status share actual local push-hook readiness", { skip: process.platform === "win32" }, () => {
