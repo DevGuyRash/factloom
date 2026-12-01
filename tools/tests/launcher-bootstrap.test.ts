@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync,
+  readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import test from "node:test";
+
+const launcher = new URL("../../resumes", import.meta.url);
+const checker = new URL("../src/launcher-readiness.mjs", import.meta.url);
+const dependency = "synthetic-launcher-runtime";
+const packageJson = JSON.stringify({
+  name: dependency, type: "module", exports: { import: "./index.js", default: "./fallback.cjs" },
+});
+const entrypoint = 'export const ready = "synthetic CLI";\n';
+const repair = /(?:^|\n).*cd tools && npm ci/;
+const posixOnly = { skip: process.platform === "win32" };
+
+function useCheckout(run: (fixture: {
+  modules: string;
+  runtime: string;
+  root: string;
+  invoke: (args: string[], behavior?: string) => { status: number | null; stdout: string; stderr: string };
+  calls: () => string[];
+}) => void): void {
+  const sandbox = mkdtempSync(join(tmpdir(), "factloom-launcher-"));
+  try {
+    const root = join(sandbox, "checkout with spaces");
+    const tools = join(root, "tools");
+    const src = join(tools, "src");
+    const modules = join(tools, "node_modules");
+    const runtime = join(modules, dependency);
+    const bin = join(sandbox, "bin");
+    const home = join(sandbox, "home");
+    const log = join(sandbox, "npm-calls");
+    for (const directory of [src, bin, home]) mkdirSync(directory, { recursive: true });
+    copyFileSync(launcher, join(root, "resumes"));
+    chmodSync(join(root, "resumes"), 0o755);
+    copyFileSync(checker, join(src, "launcher-readiness.mjs"));
+    writeFileSync(join(tools, "package.json"), JSON.stringify({
+      name: "synthetic-launcher-checkout", type: "module",
+      dependencies: { [dependency]: "1.0.0" }, devDependencies: { "not-installed-dev-tool": "1.0.0" },
+    }));
+    writeFileSync(join(src, "cli.ts"), 'import { ready } from "synthetic-launcher-runtime";\n' +
+      'if (process.argv[2] === "error") {\n' +
+      '  console.error("synthetic command could not find an unrelated file"); process.exitCode = 19;\n' +
+      '} else console.log(ready, JSON.stringify(process.argv.slice(2)));\n');
+
+    // Only this local npm stand-in can be called. No packages, config, or services outside the fixture.
+    writeFileSync(join(bin, "npm"), [
+      "#!/bin/sh",
+      'printf \'%s\\n\' "$*" >> "$SYNTHETIC_NPM_LOG"',
+      '[ "$*" = "ci --no-audit --no-fund" ] && [ "$(pwd -P)" = "$SYNTHETIC_TOOLS" ] || exit 90',
+      "mkdir -p node_modules/" + dependency + " || exit 91",
+      "printf 'preserve this canary\\n' > node_modules/" + dependency + "/canary",
+      'if [ "$SYNTHETIC_INSTALL" = "fail" ]; then echo "synthetic npm failure" >&2; exit 29; fi',
+      "cat > node_modules/" + dependency + "/package.json <<'EOF_PACKAGE'",
+      packageJson, "EOF_PACKAGE",
+      "cat > node_modules/" + dependency + "/index.js <<'EOF_ENTRY'",
+      entrypoint.trimEnd(), "EOF_ENTRY",
+      'echo "synthetic installer stdout"', "",
+    ].join("\n"), { mode: 0o755 });
+    const invoke = (args: string[], behavior = "unexpected") => {
+      const child = spawnSync(join(root, "resumes"), args, {
+        cwd: root, encoding: "utf8", timeout: 10_000,
+        env: {
+          HOME: home, USERPROFILE: home,
+          PATH: [bin, dirname(process.execPath), process.env.PATH ?? ""].join(delimiter),
+          SYNTHETIC_NPM_LOG: log, SYNTHETIC_TOOLS: realpathSync(tools), SYNTHETIC_INSTALL: behavior,
+        },
+      });
+      assert.ifError(child.error);
+      assert.equal(child.signal, null);
+      return { status: child.status, stdout: child.stdout, stderr: child.stderr };
+    };
+    const calls = () => existsSync(log) ? readFileSync(log, "utf8").trimEnd().split("\n") : [];
+    run({ modules, runtime, root, invoke, calls });
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+}
+
+test("a partial first-run install gives repair guidance without reinstalling or breaking tab completion", posixOnly, () => {
+  useCheckout(({ runtime, invoke, calls }) => {
+    const noCompletion = { status: 0, stdout: "", stderr: "" };
+    assert.deepEqual(invoke(["__complete", "--cur="]), noCompletion);
+    assert.deepEqual(calls(), []);
+    const bootstrap = invoke(["help"], "fail");
+    assert.equal(bootstrap.status, 1);
+    assert.equal(bootstrap.stdout, "");
+    assert.match(bootstrap.stderr, /synthetic npm failure\nnpm ci failed/);
+    assert.deepEqual(calls(), ["ci --no-audit --no-fund"]);
+    assert.deepEqual(readdirSync(runtime), ["canary"]);
+
+    const broken = invoke(["help"]);
+    assert.equal(broken.status, 1);
+    assert.equal(broken.stdout, "");
+    assert.match(broken.stderr, /incomplete.*synthetic-launcher-runtime/i);
+    assert.match(broken.stderr, repair);
+    assert.doesNotMatch(broken.stderr, /ERR_MODULE_NOT_FOUND|First run/);
+    assert.deepEqual(invoke(["__complete", "--cur="]), noCompletion);
+    assert.deepEqual(calls(), ["ci --no-audit --no-fund"]);
+    assert.deepEqual(readdirSync(runtime), ["canary"]);
+    assert.equal(readFileSync(join(runtime, "canary"), "utf8"), "preserve this canary\n");
+  });
+});
+
+test("a missing ESM entrypoint is diagnosed; after provisioning, command errors and argv are unchanged", posixOnly, () => {
+  useCheckout(({ runtime, invoke, calls }) => {
+    mkdirSync(runtime, { recursive: true });
+    writeFileSync(join(runtime, "package.json"), packageJson);
+    writeFileSync(join(runtime, "fallback.cjs"), "module.exports = 'not the ESM entry';\n");
+    const broken = invoke(["help"]);
+    assert.equal(broken.status, 1);
+    assert.equal(broken.stdout, "");
+    assert.match(broken.stderr, /incomplete.*synthetic-launcher-runtime/i);
+    assert.match(broken.stderr, repair);
+
+    writeFileSync(join(runtime, "index.js"), entrypoint);
+    assert.deepEqual(invoke(["help", "with a space"]), {
+      status: 0, stdout: 'synthetic CLI ["help","with a space"]\n', stderr: "",
+    });
+    assert.deepEqual(invoke(["error"]), {
+      status: 19, stdout: "", stderr: "synthetic command could not find an unrelated file\n",
+    });
+    assert.deepEqual(calls(), []);
+  });
+});
+
+test("regular and dangling node_modules entries are not overwritten during bootstrap", posixOnly, () => {
+  useCheckout(({ modules, root, invoke, calls }) => {
+    writeFileSync(modules, "existing file\n");
+    assert.match(invoke(["help"]).stderr, /node_modules.*not a directory/);
+    assert.equal(readFileSync(modules, "utf8"), "existing file\n");
+    rmSync(modules);
+    const missing = join(root, "nonexistent");
+    symlinkSync(missing, modules, "dir");
+    const blocked = invoke(["help"]);
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stderr, /node_modules.*not a directory/);
+    assert.equal(lstatSync(modules).isSymbolicLink(), true);
+    assert.equal(readlinkSync(modules), missing);
+    assert.deepEqual(invoke(["__complete", "--cur="]), { status: 0, stdout: "", stderr: "" });
+    assert.deepEqual(calls(), []);
+  });
+});
+
+test("first-run completion script generation keeps its explicit install and stdout contract", posixOnly, () => {
+  useCheckout(({ invoke, calls }) => {
+    const result = invoke(["completion", "bash"], "succeed");
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout, 'synthetic CLI ["completion","bash"]\n');
+    assert.match(result.stderr, /^First run: installing.*\nsynthetic installer stdout\n$/);
+    assert.deepEqual(invoke(["help"]), { status: 0, stdout: 'synthetic CLI ["help"]\n', stderr: "" });
+    assert.deepEqual(calls(), ["ci --no-audit --no-fund"]);
+  });
+});
