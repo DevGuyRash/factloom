@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import importCommand from "../src/commands/import.ts";
 import { parse } from "../src/lib/frontmatter.ts";
-import { htmlToText, importedNotes, readText, splitPersonalLines } from "../src/lib/intake.ts";
+import { htmlToText, importedNotes, readText, scanIntake, splitPersonalLines } from "../src/lib/intake.ts";
 import { pendingSnapshot } from "../src/lib/stats.ts";
 import { sofficeCandidates } from "../src/render/pdf.ts";
 import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
@@ -34,9 +34,12 @@ test("import with no paths reads drop/: text is extracted, unreadable files are 
     fx.write("drop/Pat Lee Resume.txt", RESUME);
     fx.write("drop/old/pat-2019.html", "<html><head><title>x</title></head><body><h1>Pat Lee</h1><ul><li>Clerk &amp; cashier at Corner Market, 2018 to 2019</li></ul></body></html>");
     fx.write("drop/scan.png", "\x89PNG not really an image");
+    const packageFile = fx.write("drop/packaged.pages/Index/Document.iwa", "fictional package data");
     const out = await withRoot(fx, () => capture(() => importCommand.run(["--person", "pat-lee"])));
     assert.match(out, /2 imported, 1 need reading by the agent, 0 already imported/);
-    assert.deepEqual(readdirSync(join(fx.root, "drop")).sort(), ["README.md", "old"], "imported files leave drop/; its README stays");
+    assert.match(out, /packaged\.pages: skipped \(a document bundle: export it as PDF or Word\)/);
+    assert.equal(readFileSync(packageFile, "utf8"), "fictional package data");
+    assert.deepEqual(readdirSync(join(fx.root, "drop")).sort(), ["README.md", "old", "packaged.pages"], "only imported files leave drop/");
 
     const notes = importedNotes("pat-lee", fx.root);
     assert.deepEqual(notes.map((n) => n.status).sort(), ["extracted", "extracted", "needs-reading"]);
@@ -48,6 +51,40 @@ test("import with no paths reads drop/: text is extracted, unreadable files are 
     const png = notes.find((n) => n.name === "scan.png")!;
     assert.match(png.source!, /\.local\.png$/, "an unreadable original stays out of git until the agent has read it");
     assert.match(readFileSync(png.path, "utf8"), /needs reading/);
+  } finally { fx.cleanup(); }
+});
+
+test("CLI skips an explicitly named document package without writing or moving its contents", () => {
+  const fx = makeFixture();
+  try {
+    const bundle = join("drop", "Illustrative Resume.pages");
+    const components = {
+      "Index/Document.iwa": "fictional package payload",
+      "Metadata/Properties.plist": "fictional package metadata",
+    };
+    for (const [name, data] of Object.entries(components)) fx.write(join(bundle, name), data);
+
+    // Support for regular files with the same extension is separate from package directories.
+    const regularFile = fx.write("elsewhere/Single document.pages", "synthetic regular file");
+    assert.deepEqual(scanIntake([regularFile], fx.root), { files: [regularFile], skipped: [] });
+
+    for (const flags of [[], ["--keep"]]) {
+      const result = spawnSync(process.execPath, [
+        join(REAL_ROOT, "tools", "src", "cli.ts"), "import", bundle, "--person", "pat-lee", ...flags,
+      ], { cwd: fx.root, env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8" });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stderr, "");
+      assert.deepEqual(result.stdout.trimEnd().split(/\r?\n/), [
+        "- " + bundle + ": skipped (a document bundle: export it as PDF or Word)",
+        "no files found",
+      ]);
+      for (const [name, data] of Object.entries(components)) {
+        assert.equal(readFileSync(join(fx.root, bundle, name), "utf8"), data);
+      }
+      assert.deepEqual(importedNotes("pat-lee", fx.root), []);
+      assert.equal(existsSync(join(fx.root, "people", "pat-lee", "resumes", "archive")), false);
+    }
   } finally { fx.cleanup(); }
 });
 
