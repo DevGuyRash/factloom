@@ -37,7 +37,11 @@ const rule: Rule = {
         for (const f of resumes) {
           const text = await extractDocumentText(join(vdir, f));
           if (text == null) {
-            warnings.push(`${shown}/${f}: text not checked (no PDF text extractor available)`);
+            if (extname(f).toLowerCase() === ".docx") {
+              errors.push(`${shown}/${f}: could not be read as a Word file; restore or rebuild this resume`);
+            } else {
+              warnings.push(`${shown}/${f}: text not checked (no PDF text extractor available)`);
+            }
             continue;
           }
           const hit = text.match(DRAFT_MARKERS);
