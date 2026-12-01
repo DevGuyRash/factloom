@@ -2,19 +2,25 @@
 // renders one): the letter sits in an application directory whose record's company/role match the
 // letter's own frontmatter (when the letter states them), the body mentions the company, it carries
 // no draft markers, and it repeats no phrase the person has not confirmed (facts.yaml `confirm`).
-import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { lstatSync } from "node:fs";
+import { dirname, relative } from "node:path";
 import { DRAFT_MARKERS } from "../lib/schema.ts";
 import { normalizeCompany, sameEmployer } from "../lib/text.ts";
 import { allConfirms, factsPath, loadFacts } from "../render/spec.ts";
 import type { CheckContext, Rule } from "./types.ts";
 
-function unconfirmedPhrases(root: string, person: string): string[] {
-  if (!existsSync(factsPath(person, root))) return [];
+function unconfirmedPhrases(root: string, person: string): string[] | null {
+  // Only an absent source is optional. An unreadable source cannot establish that there are no holds.
   try {
-    return allConfirms(loadFacts(person, root));
+    lstatSync(factsPath(person, root));
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : null;
+  }
+  try {
+    const facts = loadFacts(person, root);
+    return facts && typeof facts === "object" && !Array.isArray(facts) ? allConfirms(facts) : null;
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -55,8 +61,14 @@ export function letterProblems({ rel, body, data, record, person, root }: Letter
 
   const who = person ?? (typeof data?.person === "string" ? data.person : undefined);
   if (who) {
-    for (const phrase of unconfirmedPhrases(root, who)) {
-      if (body.toLowerCase().includes(phrase.toLowerCase())) errors.push(`${rel}: letter repeats unconfirmed phrase '${phrase}'`);
+    const phrases = unconfirmedPhrases(root, who);
+    if (phrases === null) {
+      const source = relative(root, factsPath(who, root));
+      errors.push(`${rel}: could not check unconfirmed phrases in ${source}; restore or repair facts.yaml before retrying`);
+    } else {
+      for (const phrase of phrases) {
+        if (body.toLowerCase().includes(phrase.toLowerCase())) errors.push(`${rel}: letter repeats unconfirmed phrase '${phrase}'`);
+      }
     }
   }
   return errors;

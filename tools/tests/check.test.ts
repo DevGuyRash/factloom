@@ -1,7 +1,7 @@
 // Ported 1:1 from the retired tools/tests/test_check.py (same fixtures, same assertions) plus a
 // few new cases for the rules the Python checker never had (cover-letter-lint, docs-consistency).
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import JSZip from "jszip";
@@ -270,6 +270,55 @@ test("cover letter is fine without a facts.yaml file", async () => {
     fx.write("people/pat-lee/applications/2026-09-01_acme_analyst/cover-letter.md", "---\ntype: cover-letter\nperson: pat-lee\n---\n\nDear Acme, I would love this role.\n");
     const { errors } = await run(fx.root);
     assert.deepEqual(errors, []);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("a present unreadable facts source cannot bypass cover-letter confirmation checks", async () => {
+  const fx = await validFixture();
+  try {
+    const factsRel = "people/pat-lee/resumes/source/facts.yaml";
+    const letterRel = "people/pat-lee/applications/2026-09-01_acme_analyst/cover-letter.md";
+    const secret = "fictional-parser-snippet-to-omit";
+    const malformed = `jobs: {}\nprojects: {}\nunfinished: [${secret}\n`;
+    const facts = fx.write(factsRel, malformed);
+    // This is only a confirmation source check for a cover letter, not a global YAML lint.
+    assert.deepEqual((await run(fx.root)).errors, []);
+    fx.write(letterRel, "---\ntype: cover-letter\nperson: pat-lee\n---\n\nDear Acme, I would love this role.\n");
+
+    const expectDiagnostic = async () => {
+      const { errors } = await run(fx.root);
+      assert.equal(errors.length, 1, errors.join("\n"));
+      assert.match(errors[0], /cover-letter\.md: could not check unconfirmed phrases in .*facts\.yaml; restore or repair facts\.yaml before retrying/);
+      assert.ok(!errors[0].includes(secret));
+      assert.ok(!errors[0].includes(fx.root));
+    };
+    await expectDiagnostic();
+    assert.equal(readFileSync(facts, "utf8"), malformed);
+    fx.write(factsRel, "[not, a, facts, mapping]\n");
+    await expectDiagnostic();
+    rmSync(facts);
+    mkdirSync(facts);
+    await expectDiagnostic();
+    rmSync(facts, { recursive: true });
+    if (process.platform !== "win32") {
+      symlinkSync("missing-facts.yaml", facts);
+      await expectDiagnostic();
+      rmSync(facts);
+    }
+    assert.deepEqual((await run(fx.root)).errors, []);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("a cover letter with readable facts passes when it omits a held phrase", async () => {
+  const fx = await validFixture();
+  try {
+    fx.write("people/pat-lee/resumes/source/facts.yaml", "projects:\n  ops:\n    title: Ops\n    bullets:\n      - text: Led a team\n        confirm: [calibrated the orchid sorter]\njobs: {}\n");
+    fx.write("people/pat-lee/applications/2026-09-01_acme_analyst/cover-letter.md", "---\ntype: cover-letter\nperson: pat-lee\n---\n\nDear Acme, I would love this role.\n");
+    assert.deepEqual((await run(fx.root)).errors, []);
   } finally {
     fx.cleanup();
   }
