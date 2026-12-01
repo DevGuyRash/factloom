@@ -20,7 +20,11 @@ const realPeople = (root: string): string[] =>
 
 function which(cmd: string): boolean {
   try {
-    return spawnSync(process.platform === "win32" ? "where" : "which", [cmd], { stdio: "ignore" }).status === 0;
+    // The POSIX launcher already requires /bin/sh, but an external which is optional.
+    const probe = process.platform === "win32"
+      ? spawnSync("where", [cmd], { stdio: "ignore" })
+      : spawnSync("/bin/sh", ["-c", 'command -v "$1"', "resumes-doctor", cmd], { stdio: "ignore" });
+    return probe.status === 0;
   } catch {
     return false;
   }

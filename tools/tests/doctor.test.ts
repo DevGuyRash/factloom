@@ -1,8 +1,8 @@
 import assert from "node:assert";
 import childProcess, { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, symlinkSync, unlinkSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import test from "node:test";
 import doctorCmd from "../src/commands/doctor.ts";
 import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
@@ -55,6 +55,60 @@ test("doctor reports every check and exits 0 on a machine with a current Node", 
   } finally {
     subprocess.mock.restore();
     syncBuiltinESMExports();
+    fixture.cleanup();
+  }
+});
+
+test("doctor detects POSIX commands on PATH without requiring external which or sh there", { skip: process.platform === "win32" }, () => {
+  const fixture = makeFixture();
+  try {
+    const lookup = spawnSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" });
+    assert.equal(lookup.status, 0, lookup.stderr);
+    const bin = join(fixture.root, "minimal tools");
+    mkdirSync(bin);
+    const gitPath = join(bin, "git");
+    symlinkSync(resolve(lookup.stdout.trim()), gitPath);
+    const marker = join(fixture.root, "unexpected-probe");
+    const canary = '#!/bin/sh\nprintf unexpected > "$FACTLOOM_DOCTOR_PROBE"\nexit 99\n';
+    const pandoc = fixture.write("minimal tools/pandoc", canary);
+    const pdftotext = fixture.write("minimal tools/pdftotext", canary);
+    chmodSync(pandoc, 0o700);
+    chmodSync(pdftotext, 0o700);
+    chmodSync(fixture.write(".githooks/pre-push", canary), 0o700);
+    const env = { PATH: bin, RESUMES_ROOT: fixture.root, HOME: fixture.root, USERPROFILE: fixture.root,
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: "file",
+      GIT_OPTIONAL_LOCKS: "0", FACTLOOM_DOCTOR_PROBE: marker };
+    const git = (...args: string[]) => {
+      const child = spawnSync(gitPath, args, { cwd: fixture.root, env, encoding: "utf8" });
+      assert.equal(child.status, 0, child.stderr);
+    };
+    git("init", "-q");
+    git("config", "core.hooksPath", ".githooks");
+    const config = join(fixture.root, ".git", "config");
+    const before = readFileSync(config);
+    const doctor = () => {
+      const child = spawnSync(process.execPath, [join(REAL_ROOT, "tools", "src", "cli.ts"), "doctor"],
+        { cwd: fixture.root, env, encoding: "utf8" });
+      assert.equal(child.status, 0, child.stderr);
+      assert.equal(child.stderr, "");
+      assert.deepEqual(readFileSync(config), before);
+      assert.equal(existsSync(marker), false);
+      return child.stdout;
+    };
+    const present = doctor();
+    assert.match(present, /^\[OK\] +git hooks path: core\.hooksPath=\.githooks$/m);
+    assert.match(present, /^\[OK\] +push guard: on: .*\(not run\)$/m);
+    assert.match(present, /^\[OK\] +pandoc: found$/m);
+    assert.match(present, /^\[OK\] +pdftotext: found$/m);
+
+    unlinkSync(gitPath);
+    unlinkSync(pandoc);
+    const absent = doctor();
+    assert.match(absent, /^\[MISSING\] git hooks path: .*fix: install git$/m);
+    assert.match(absent, /^\[MISSING\] pandoc: not found/m);
+    assert.match(absent, /^\[OK\] +pdftotext: found$/m);
+    assert.doesNotMatch(absent, /push guard:/);
+  } finally {
     fixture.cleanup();
   }
 });
