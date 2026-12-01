@@ -80,7 +80,7 @@ export function scanIntake(paths: string[], root = repoRoot(), opts: { exclude?:
       return;
     }
     if (st.isDirectory()) {
-      if (!top && BUNDLE_EXTS.includes(extname(p).toLowerCase())) {
+      if (BUNDLE_EXTS.includes(extname(p).toLowerCase())) {
         skipped.push({ path: p, reason: "a document bundle: export it as PDF or Word" });
         return;
       }
