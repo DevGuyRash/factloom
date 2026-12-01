@@ -17,6 +17,8 @@ const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 const FORMS_DIR = join(MODULE_DIR, "..", "..", "trials", "forms");
 const SCENARIOS_DIR = join(MODULE_DIR, "..", "..", "trials", "scenarios");
 
+export const TRIALS_LOOPBACK = "127.0.0.1";
+
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8" };
 
 export interface TrialsServerOptions {
@@ -54,7 +56,7 @@ function indexPage(formsDir: string): string {
 }
 
 async function handleRequest(req: IncomingMessage, res: ServerResponse, formsDir: string, runDir: string): Promise<void> {
-  const url = new URL(req.url ?? "/", "http://localhost");
+  const url = new URL(req.url ?? "/", `http://${TRIALS_LOOPBACK}`);
   const path = url.pathname;
 
   if (req.method === "GET" && path === "/") {
@@ -111,11 +113,11 @@ export async function startTrialsServer(opts: TrialsServerOptions = {}): Promise
     });
   });
 
-  await new Promise<void>((resolve) => server.listen(opts.port ?? 4380, resolve));
+  await new Promise<void>((resolve) => server.listen(opts.port ?? 4380, TRIALS_LOOPBACK, resolve));
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : opts.port ?? 4380;
 
-  console.log(`resumes trials server listening on http://localhost:${port}`);
+  console.log(`resumes trials server listening on http://${TRIALS_LOOPBACK}:${port}`);
   console.log(`run directory: ${runDir}`);
 
   return {

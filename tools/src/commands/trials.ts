@@ -5,7 +5,7 @@ import { readFileSync, statSync } from "node:fs";
 import { flag, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { resolve } from "node:path";
-import { gradeRun, gradeSubmission, loadScenario, prepareTrialCopy, startTrialsServer } from "../lib/trials.ts";
+import { gradeRun, gradeSubmission, loadScenario, prepareTrialCopy, startTrialsServer, TRIALS_LOOPBACK } from "../lib/trials.ts";
 
 const USAGE = "resumes trials prepare <dir> | resumes trials serve [--port 4380] [--dir <run-dir>] | resumes trials grade <run-dir> | resumes trials grade <submission.json> --scenario <name>";
 
@@ -20,7 +20,7 @@ async function serve(argv: string[]): Promise<number> {
   const port = portFlag !== undefined ? Number(portFlag) : 4380;
   const dir = flag(a, "dir");
   const handle = await startTrialsServer({ port, runDir: dir });
-  console.log(`open http://localhost:${handle.port}/ to pick a form`);
+  console.log(`open http://${TRIALS_LOOPBACK}:${handle.port}/ to pick a form`);
   // Keep the process (and the listening server) alive until the user kills it.
   return new Promise<number>(() => {});
 }
