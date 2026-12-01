@@ -1,6 +1,6 @@
 // keywords: compares a posting snapshot against the resume variant used and the person's facts.
 import assert from "node:assert";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import YAML from "yaml";
 import { render } from "../src/render/docx.ts";
@@ -46,6 +46,39 @@ sections:
   fx.write(`${appDir}/posting.md`, `---\ntype: posting\nperson: pat-lee\ncompany: "Acme"\nrole: "Data Analyst"\ncaptured: 2026-10-01\n---\n\n## Description\n\nLooking for Python, Rust, and Go experience.\n`);
   return join(fx.root, appDir);
 }
+
+test("keywords refuses a different declared facts owner without replacing the saved report", () => {
+  const fx = makeFixture();
+  try {
+    const dir = seed(fx);
+    const factsRel = "people/pat-lee/resumes/source/facts.yaml";
+    const ownFacts = YAML.parse(readFileSync(join(fx.root, factsRel), "utf8"));
+    const report = join(dir, "keywords.md");
+    const run = (...args: string[]) => spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), "keywords", dir, ...args], {
+      env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8",
+    });
+
+    for (const person of [undefined, null, "pat-lee"]) {
+      // Older facts files can lack a declaration; current well-formed sources name the selected person.
+      fx.write(factsRel, YAML.stringify({ ...ownFacts, person }));
+      const ordinary = run("--variant", "data-analyst");
+      assert.strictEqual(ordinary.status, 0, ordinary.stderr);
+      assert.match(readDoc(report).body, /confirmed source fact\)\n\n- Python/);
+    }
+    const saved = readFileSync(report);
+    const wrong = YAML.stringify({ ...ownFacts, person: "fictional-other", skills: {
+      ...ownFacts.skills, data: { label: "Data", items: "Go" },
+    } });
+    fx.write(factsRel, wrong);
+
+    const mismatch = run("--variant", "data-analyst");
+    assert.strictEqual(mismatch.status, 1, `unexpected success: ${mismatch.stdout}`);
+    assert.strictEqual(mismatch.stdout, "");
+    assert.match(mismatch.stderr, /facts owner does not match the application person/);
+    assert.deepStrictEqual(readFileSync(report), saved);
+    assert.strictEqual(readFileSync(join(fx.root, factsRel), "utf8"), wrong);
+  } finally { fx.cleanup(); }
+});
 
 test("keywords reports matched terms, facts-not-resume gaps, and posting gaps with no evidence", async () => {
   const fx = makeFixture();

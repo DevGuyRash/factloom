@@ -40,6 +40,9 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
   const record = findDocInDir(dir, "application");
   const recorded = typeof record?.data.resume === "string" ? record.data.resume : undefined;
   const facts = loadFacts(person, root);
+  if (facts?.person != null && facts.person !== person) {
+    throw new Error("facts owner does not match the application person; check resumes/source/facts.yaml before retrying");
+  }
   const lexicon = loadLexicon(root);
   const postingText = [posting.data.company, posting.data.role, readDoc(posting.path).body].filter(Boolean).join("\n");
   const postingTerms = termsIn(lexicon, postingText);
