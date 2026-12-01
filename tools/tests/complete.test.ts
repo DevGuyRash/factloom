@@ -265,6 +265,50 @@ test("bash: the function completes commands, flags, and values, and leaves --fla
   assert.ok(out.includes("complete -F _resumes_complete resumes") && out.includes("complete -F _resumes_complete ./resumes"));
 });
 
+test("bash: file and directory replies keep literal glob characters and whitespace", {
+  skip: process.platform === "win32" || !present("bash"),
+}, () => {
+  const fx = makeFixture({
+    "drop/candidate-resume-[2].md": "",
+    "drop/candidate-resume-2.md": "",
+    "drop/candidate-application-[1]/.keep": "",
+    "drop/candidate-application-1/.keep": "",
+    "drop/ordinary letter draft.md": "",
+  });
+  try {
+    const script = [
+      'source <("$TEST_LAUNCHER" completion bash)',
+      'COMP_WORDS=("$TEST_LAUNCHER" "$1" "$2"); COMP_CWORD=2',
+      '_resumes_complete',
+      'printf "%s\\0" "${COMPREPLY[@]}"',
+    ].join("\n");
+    const completePath = (command: string, prefix: string): string[] => {
+      const result = spawnSync("bash", ["--noprofile", "--norc", "-c", script, "fixture", command, prefix], {
+        cwd: fx.root, encoding: "utf8", timeout: 10_000,
+        env: {
+          PATH: process.env.PATH, HOME: fx.root, LC_ALL: "C",
+          RESUMES_ROOT: fx.root, TEST_LAUNCHER: join(REAL_ROOT, "resumes"),
+        },
+      });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(result.stderr, "");
+      return result.stdout.split("\0").filter(Boolean).sort();
+    };
+    assert.deepEqual([
+      completePath("letter", "drop/candidate-resume-"),
+      completePath("letter", "drop/candidate-resume-["),
+      completePath("tailor", "drop/candidate-application-"),
+      completePath("letter", "drop/ordinary"),
+    ], [
+      ["drop/candidate-resume-2.md", "drop/candidate-resume-[2].md"],
+      ["drop/candidate-resume-[2].md"],
+      ["drop/candidate-application-1", "drop/candidate-application-[1]"],
+      ["drop/ordinary letter draft.md"],
+    ]);
+  } finally { fx.cleanup(); }
+});
+
 test("zsh: the function turns the answer into described matches and file completion", { skip: present("zsh") ? false : "zsh is not installed" }, () => {
   const dump = mkdtempSync(join(tmpdir(), "factloom-zdump-"));
   try {

@@ -19,10 +19,12 @@ _resumes_complete() {
       *) COMPREPLY+=("${line%%$'\t'*}") ;;
     esac
   done <<<"$out"
-  local IFS=$'\n'
   case $fallback in
-    files) COMPREPLY+=($(compgen -f -- "$cur")) ;;
-    dirs) COMPREPLY+=($(compgen -d -- "$cur")) ;;
+    files | dirs)
+      local mode=-f
+      [[ $fallback == dirs ]] && mode=-d
+      while IFS= read -r line; do COMPREPLY+=("$line"); done < <(compgen "$mode" -- "$cur")
+      ;;
   esac
   if [[ $fallback != none ]] && type compopt >/dev/null 2>&1; then compopt -o filenames 2>/dev/null; fi
   return 0
