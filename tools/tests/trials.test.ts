@@ -1,6 +1,7 @@
 // Tests for the trials grader (lib/trials.ts) and its mock-forms server: pass/fail/score logic against
 // hand-built fake submissions, and an end-to-end POST-then-read-back round trip against an ephemeral server.
 import { test } from "node:test";
+import { Server } from "node:net";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -75,12 +76,32 @@ test("loadScenario reads each shipped scenario file with a well-formed expectati
   }
 });
 
+test("trial server requests only IPv4 loopback for default and ephemeral ports", async (t) => {
+  const runDir = mkdtempSync(join(tmpdir(), "resumes-trials-bind-"));
+  const intercepted = new Error("fixture stops before the OS bind");
+  const listen = t.mock.method(Server.prototype, "listen", () => { throw intercepted; });
+  try {
+    await assert.rejects(startTrialsServer({ runDir }), (error) => error === intercepted);
+    await assert.rejects(startTrialsServer({ port: 0, runDir }), (error) => error === intercepted);
+    assert.deepEqual(listen.mock.calls.map((call) => call.arguments.slice(0, 2)), [
+      [4380, "127.0.0.1"],
+      [0, "127.0.0.1"],
+    ]);
+  } finally {
+    listen.mock.restore();
+    rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
 test("server accepts a posted submission and round-trips it to the run directory", async () => {
   const runDir = mkdtempSync(join(tmpdir(), "resumes-trials-test-"));
   const handle = await startTrialsServer({ port: 0, runDir });
   try {
+    assert.deepEqual(handle.server.address(), { address: "127.0.0.1", family: "IPv4", port: handle.port });
+    assert.ok(handle.port > 0);
+    assert.equal(handle.runDir, runDir);
     const payload = { workAuthorized: "yes", needsSponsorship: "no", coverLetter: "Hello there." };
-    const res = await fetch(`http://localhost:${handle.port}/submit/greenhouse`, {
+    const res = await fetch(`http://127.0.0.1:${handle.port}/submit/greenhouse`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -95,7 +116,7 @@ test("server accepts a posted submission and round-trips it to the run directory
     const saved = JSON.parse(readFileSync(join(runDir, files[0]), "utf8"));
     assert.deepEqual(saved, payload);
 
-    const formRes = await fetch(`http://localhost:${handle.port}/greenhouse.html`);
+    const formRes = await fetch(`http://127.0.0.1:${handle.port}/greenhouse.html`);
     assert.equal(formRes.ok, true);
     assert.match(await formRes.text(), /<form/i);
   } finally {
@@ -132,7 +153,7 @@ test("the index page lists every form by its posting title", async () => {
   const runDir = mkdtempSync(join(tmpdir(), "resumes-trials-test-"));
   const handle = await startTrialsServer({ port: 0, runDir });
   try {
-    const html = await (await fetch(`http://localhost:${handle.port}/`)).text();
+    const html = await (await fetch(`http://127.0.0.1:${handle.port}/`)).text();
     for (const name of formNames()) assert.match(html, new RegExp(`<a href="/${name}\\.html">[^<]+</a>`));
     assert.match(html, /Corvid Analytics — Senior Data Engineer/);
   } finally {
