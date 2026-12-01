@@ -1,7 +1,7 @@
 // Ported 1:1 from the retired tools/tests/test_check.py (same fixtures, same assertions) plus a
 // few new cases for the rules the Python checker never had (cover-letter-lint, docs-consistency).
 import assert from "node:assert/strict";
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import JSZip from "jszip";
@@ -56,6 +56,23 @@ test("variant without resume file fails", async () => {
     rmSync(join(fx.root, "people/pat-lee/resumes/active/data/Pat_Lee_Resume.docx"));
     const { errors } = await run(fx.root);
     assert.ok(errors.some((e) => e.includes(".pdf or .docx")));
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("unreadable active Word resume is a check error, not a PDF extractor warning", async () => {
+  const fx = await validFixture();
+  try {
+    const file = join(fx.root, "people/pat-lee/resumes/active/data/Pat_Lee_Resume.docx");
+    const truncated = readFileSync(file).subarray(0, -22);
+    writeFileSync(file, truncated);
+
+    const { errors, warnings } = await run(fx.root);
+    assert.equal(errors.length, 1, [...errors, ...warnings].join("\n"));
+    assert.match(errors[0], /Pat_Lee_Resume\.docx: could not be read as a Word file; restore or rebuild this resume/);
+    assert.ok(!warnings.some((w) => w.includes("Pat_Lee_Resume.docx")));
+    assert.deepEqual(readFileSync(file), truncated);
   } finally {
     fx.cleanup();
   }
