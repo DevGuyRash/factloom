@@ -2,40 +2,102 @@
 # The repository's tools: ./resumes help lists every command. Needs Node.js 22.18 or later; the
 # first run installs the tools' dependencies into tools/node_modules.
 dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+modules="$dir/tools/node_modules"
+bootstrap="$dir/tools/.resumes-bootstrap.tmp"
+path_exists() { [ -e "$1" ] || [ -L "$1" ]; }
+complete=0
+[ "${1-}" = "__complete" ] && complete=1
+[ "$complete" = 1 ] && path_exists "$bootstrap" && exit 0
 if ! command -v node >/dev/null 2>&1; then
   echo "Node.js is not installed: get version 22.18 or later from https://nodejs.org, then run this again." >&2
   exit 1
 fi
-modules="$dir/tools/node_modules"
+
+# Check both in one Node process before dispatch, without slowing warm calls by another startup.
+check_tools() {
+  status=0
+  if [ "$complete" = 1 ]; then
+    missing=$(node "$dir/tools/src/launcher-readiness.mjs" "$1" 2>/dev/null) || status=$?
+  else
+    missing=$(node "$dir/tools/src/launcher-readiness.mjs" "$1") || status=$?
+  fi
+  case "$status" in
+    0) ;;
+    2)
+      echo "Node.js $(node --version) is too old: install 22.18 or later from https://nodejs.org." >&2
+      exit 1 ;;
+    *) [ "$complete" = 1 ] && exit 0; exit 1 ;;
+  esac
+}
+bootstrap_cleanup_hint() {
+  echo "If no first-run setup or npm ci is still active in this checkout, remove only its empty marker with (cd tools && rmdir .resumes-bootstrap.tmp), then retry." >&2
+}
+wait_for_bootstrap() {
+  attempts=30
+  while :; do
+    # Sample node_modules first: a launcher must publish the marker before creating it.
+    available=0
+    path_exists "$modules" && available=1
+    if ! path_exists "$bootstrap"; then
+      [ "$available" = 1 ] && return 0
+      # The owner may have finished between the two observations. Re-enter the loop if either path appeared.
+      if ! path_exists "$modules" && ! path_exists "$bootstrap"; then
+        echo "First-run setup did not create tools/node_modules. Check the install messages and retry." >&2
+        return 1
+      fi
+    fi
+    if [ -L "$bootstrap" ] || { [ ! -d "$bootstrap" ] && path_exists "$bootstrap"; }; then
+      echo "First-run setup marker is not an ordinary directory: $bootstrap" >&2
+      return 1
+    fi
+    if [ "$attempts" = 0 ]; then
+      echo "Another first-run setup is still running or was interrupted." >&2
+      bootstrap_cleanup_hint
+      return 1
+    fi
+    sleep 1 || return 1
+    attempts=$((attempts - 1))
+  done
+}
+
+if ! path_exists "$modules" || path_exists "$bootstrap"; then
+  # Tab completion (docs/completion.md) never installs or waits for setup.
+  [ "$complete" = 1 ] && exit 0
+  if ! path_exists "$bootstrap" && ! path_exists "$modules"; then
+    check_tools version
+    if mkdir "$bootstrap" 2>/dev/null; then
+      install_status=0
+      # The previous owner may have finished between our check and mkdir.
+      if ! path_exists "$modules"; then
+        echo "First run: installing the tools' dependencies..." >&2
+        (cd "$dir/tools" && npm ci --no-audit --no-fund >&2) || install_status=$?
+      fi
+      # No exit trap: if interrupted we cannot assume a child npm stopped.
+      if [ "$install_status" -ge 128 ]; then
+        echo "npm ci was interrupted; see the messages above." >&2
+        bootstrap_cleanup_hint
+        exit 1
+      fi
+      rmdir "$bootstrap" || { bootstrap_cleanup_hint; exit 1; }
+      [ "$install_status" = 0 ] || { echo "npm ci failed; see the messages above." >&2; exit 1; }
+    elif ! path_exists "$bootstrap" && ! path_exists "$modules"; then
+      echo "Could not reserve first-run setup in this checkout: $bootstrap" >&2
+      exit 1
+    fi
+  fi
+  wait_for_bootstrap || exit 1
+fi
+
 probe=version
 [ ! -d "$modules" ] || probe=dependencies
-# Check both in one Node process before dispatch, without slowing warm calls by another startup.
-check_tools() { node "$dir/tools/src/launcher-readiness.mjs" "$probe"; }
-status=0
-if [ "$1" = "__complete" ]; then
-  missing=$(check_tools 2>/dev/null) || status=$?
-else
-  missing=$(check_tools) || status=$?
-fi
-case "$status" in
-  0) ;;
-  2)
-    echo "Node.js $(node --version) is too old: install 22.18 or later from https://nodejs.org." >&2
-    exit 1 ;;
-  *) [ "$1" = "__complete" ] && exit 0; exit 1 ;;
-esac
-if [ ! -e "$modules" ] && [ ! -L "$modules" ]; then
-  # Tab completion (docs/completion.md) must never install anything: say nothing until the tools are set up.
-  [ "$1" = "__complete" ] && exit 0
-  echo "First run: installing the tools' dependencies..." >&2
-  (cd "$dir/tools" && npm ci --no-audit --no-fund >&2) || { echo "npm ci failed; see the messages above." >&2; exit 1; }
-elif [ ! -d "$modules" ]; then
-  [ "$1" = "__complete" ] && exit 0
+check_tools "$probe"
+if [ ! -d "$modules" ]; then
+  [ "$complete" = 1 ] && exit 0
   echo "tools/node_modules exists but is not a directory. Move it aside before running (cd tools && npm ci) from the checkout root." >&2
   exit 1
 elif [ -n "$missing" ]; then
   # npm ci replaces node_modules. Diagnose a partial install without touching an existing directory.
-  [ "$1" = "__complete" ] && exit 0
+  [ "$complete" = 1 ] && exit 0
   echo "The tools' dependencies are incomplete (missing: $missing)." >&2
   echo "To reinstall them, run (cd tools && npm ci) from the checkout root, then retry. This replaces tools/node_modules." >&2
   exit 1

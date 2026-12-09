@@ -214,9 +214,8 @@ test("`resumes completion <shell>` prints each script and refuses anything else"
   }
 });
 
-test("a Tab press never starts the first-run install: the launchers answer __complete silently until the tools exist", () => {
-  const sh = readFileSync(join(REAL_ROOT, "resumes"), "utf8");
-  assert.ok(sh.indexOf('[ "$1" = "__complete" ] && exit 0') > sh.indexOf("tools/node_modules") && sh.indexOf('[ "$1" = "__complete" ] && exit 0') < sh.indexOf("npm ci"));
+// The POSIX launcher is exercised through its actual CLI in launcher-bootstrap.test.ts.
+test("the Windows launcher checks __complete before a first-run install", () => {
   const cmd = readFileSync(join(REAL_ROOT, "resumes.cmd"), "utf8");
   assert.ok(cmd.indexOf('"%~1"=="__complete" exit /b 0') > cmd.indexOf("tools\\node_modules") && cmd.indexOf('"%~1"=="__complete" exit /b 0') < cmd.indexOf("npm ci"));
 });
