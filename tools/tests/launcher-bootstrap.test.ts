@@ -5,7 +5,7 @@ import {
   readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import test from "node:test";
 
 const launcher = new URL("../../resumes", import.meta.url);
@@ -22,7 +22,7 @@ function useCheckout(run: (fixture: {
   modules: string;
   runtime: string;
   root: string;
-  invoke: (args: string[], behavior?: string) => { status: number | null; stdout: string; stderr: string };
+  invoke: (args: string[], behavior?: string, placement?: "absolute" | "relative") => { status: number | null; stdout: string; stderr: string };
   calls: () => string[];
 }) => void): void {
   const sandbox = mkdtempSync(join(tmpdir(), "factloom-launcher-"));
@@ -35,7 +35,8 @@ function useCheckout(run: (fixture: {
     const bin = join(sandbox, "bin");
     const home = join(sandbox, "home");
     const log = join(sandbox, "npm-calls");
-    for (const directory of [src, bin, home]) mkdirSync(directory, { recursive: true });
+    const cdSearch = join(sandbox, "cd-search");
+    for (const directory of [src, bin, home, join(cdSearch, basename(root))]) mkdirSync(directory, { recursive: true });
     copyFileSync(launcher, join(root, "resumes"));
     chmodSync(join(root, "resumes"), 0o755);
     copyFileSync(checker, join(src, "launcher-readiness.mjs"));
@@ -62,11 +63,13 @@ function useCheckout(run: (fixture: {
       entrypoint.trimEnd(), "EOF_ENTRY",
       'echo "synthetic installer stdout"', "",
     ].join("\n"), { mode: 0o755 });
-    const invoke = (args: string[], behavior = "unexpected") => {
-      const child = spawnSync(join(root, "resumes"), args, {
-        cwd: root, encoding: "utf8", timeout: 10_000,
+    const invoke = (args: string[], behavior = "unexpected", placement: "absolute" | "relative" = "absolute") => {
+      const relative = placement === "relative";
+      const child = spawnSync(join(relative ? basename(root) : root, "resumes"), args, {
+        cwd: relative ? sandbox : root, encoding: "utf8", timeout: 10_000,
         env: {
           HOME: home, USERPROFILE: home,
+          ...(relative ? { CDPATH: cdSearch } : {}),
           PATH: [bin, dirname(process.execPath), process.env.PATH ?? ""].join(delimiter),
           SYNTHETIC_NPM_LOG: log, SYNTHETIC_TOOLS: realpathSync(tools), SYNTHETIC_INSTALL: behavior,
         },
@@ -155,5 +158,25 @@ test("first-run completion script generation keeps its explicit install and stdo
     assert.match(result.stderr, /^First run: installing.*\nsynthetic installer stdout\n$/);
     assert.deepEqual(invoke(["help"]), { status: 0, stdout: 'synthetic CLI ["help"]\n', stderr: "" });
     assert.deepEqual(calls(), ["ci --no-audit --no-fund"]);
+  });
+});
+
+test("a relative launcher uses its own checkout even when CDPATH matches another directory", posixOnly, () => {
+  useCheckout(({ root, runtime, invoke, calls }) => {
+    assert.deepEqual(invoke(["__complete", "--cur="], "unexpected", "relative"), {
+      status: 0, stdout: "", stderr: "",
+    });
+    assert.deepEqual(calls(), []);
+
+    const bootstrap = invoke(["help", "argument with a space"], "succeed", "relative");
+    assert.equal(bootstrap.status, 0, bootstrap.stderr);
+    assert.equal(bootstrap.stdout, 'synthetic CLI ["help","argument with a space"]\n');
+    assert.match(bootstrap.stderr, /^First run: installing/);
+    assert.deepEqual(invoke(["__complete", "--cur=themes"], "unexpected", "relative"), {
+      status: 0, stdout: 'synthetic CLI ["__complete","--cur=themes"]\n', stderr: "",
+    });
+    assert.deepEqual(calls(), ["ci --no-audit --no-fund"]);
+    assert.equal(readFileSync(join(runtime, "index.js"), "utf8"), entrypoint);
+    assert.deepEqual(readdirSync(join(dirname(root), "cd-search", basename(root))), []);
   });
 });

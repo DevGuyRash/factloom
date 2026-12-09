@@ -1,7 +1,7 @@
 #!/bin/sh
 # The repository's tools: ./resumes help lists every command. Needs Node.js 22.18 or later; the
 # first run installs the tools' dependencies into tools/node_modules.
-dir=$(cd "$(dirname "$0")" && pwd)
+dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 if ! command -v node >/dev/null 2>&1; then
   echo "Node.js is not installed: get version 22.18 or later from https://nodejs.org, then run this again." >&2
   exit 1
