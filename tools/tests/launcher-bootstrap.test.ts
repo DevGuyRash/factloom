@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import {
   chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync,
   readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync,
@@ -7,6 +7,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 const launcher = new URL("../../resumes", import.meta.url);
 const checker = new URL("../src/launcher-readiness.mjs", import.meta.url);
@@ -18,14 +19,35 @@ const entrypoint = 'export const ready = "synthetic CLI";\n';
 const repair = /(?:^|\n).*cd tools && npm ci/;
 const posixOnly = { skip: process.platform === "win32" };
 
-function useCheckout(run: (fixture: {
+type LauncherResult = { status: number | null; stdout: string; stderr: string };
+type LiveLauncher = { running: () => boolean; result: Promise<LauncherResult> };
+
+async function within<T>(operation: Promise<T>, timeout: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      operation,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("launcher did not return within " + timeout + "ms")), timeout);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function useCheckout(run: (fixture: {
   modules: string;
   runtime: string;
   root: string;
-  invoke: (args: string[], behavior?: string, placement?: "absolute" | "relative") => { status: number | null; stdout: string; stderr: string };
+  invoke: (args: string[], behavior?: string, placement?: "absolute" | "relative") => LauncherResult;
   calls: () => string[];
-}) => void): void {
+  launch: (args: string[], behavior?: string) => LiveLauncher;
+  waiting: () => boolean;
+  release: () => void;
+}) => void | Promise<void>): Promise<void> {
   const sandbox = mkdtempSync(join(tmpdir(), "factloom-launcher-"));
+  const children = new Map<ChildProcess, Promise<LauncherResult>>();
   try {
     const root = join(sandbox, "checkout with spaces");
     const tools = join(root, "tools");
@@ -36,6 +58,8 @@ function useCheckout(run: (fixture: {
     const home = join(sandbox, "home");
     const log = join(sandbox, "npm-calls");
     const cdSearch = join(sandbox, "cd-search");
+    const visible = join(sandbox, "partial-install-visible");
+    const releaseFile = join(sandbox, "release-install");
     for (const directory of [src, bin, home, join(cdSearch, basename(root))]) mkdirSync(directory, { recursive: true });
     copyFileSync(launcher, join(root, "resumes"));
     chmodSync(join(root, "resumes"), 0o755);
@@ -57,36 +81,80 @@ function useCheckout(run: (fixture: {
       "mkdir -p node_modules/" + dependency + " || exit 91",
       "printf 'preserve this canary\\n' > node_modules/" + dependency + "/canary",
       'if [ "$SYNTHETIC_INSTALL" = "fail" ]; then echo "synthetic npm failure" >&2; exit 29; fi',
+      'if [ "$SYNTHETIC_INSTALL" = "pause" ]; then',
+      '  : > "$SYNTHETIC_VISIBLE"',
+      '  until [ -f "$SYNTHETIC_RELEASE" ]; do sleep 1; done',
+      'fi',
       "cat > node_modules/" + dependency + "/package.json <<'EOF_PACKAGE'",
       packageJson, "EOF_PACKAGE",
       "cat > node_modules/" + dependency + "/index.js <<'EOF_ENTRY'",
       entrypoint.trimEnd(), "EOF_ENTRY",
       'echo "synthetic installer stdout"', "",
     ].join("\n"), { mode: 0o755 });
-    const invoke = (args: string[], behavior = "unexpected", placement: "absolute" | "relative" = "absolute") => {
+    const invocation = (behavior: string, placement: "absolute" | "relative") => {
       const relative = placement === "relative";
-      const child = spawnSync(join(relative ? basename(root) : root, "resumes"), args, {
-        cwd: relative ? sandbox : root, encoding: "utf8", timeout: 10_000,
+      return {
+        command: join(relative ? basename(root) : root, "resumes"),
+        cwd: relative ? sandbox : root,
         env: {
           HOME: home, USERPROFILE: home,
           ...(relative ? { CDPATH: cdSearch } : {}),
           PATH: [bin, dirname(process.execPath), process.env.PATH ?? ""].join(delimiter),
           SYNTHETIC_NPM_LOG: log, SYNTHETIC_TOOLS: realpathSync(tools), SYNTHETIC_INSTALL: behavior,
+          SYNTHETIC_VISIBLE: visible, SYNTHETIC_RELEASE: releaseFile,
         },
-      });
+      };
+    };
+    const invoke = (args: string[], behavior = "unexpected", placement: "absolute" | "relative" = "absolute") => {
+      const { command, ...options } = invocation(behavior, placement);
+      const child = spawnSync(command, args, { ...options, encoding: "utf8", timeout: 10_000 });
       assert.ifError(child.error);
       assert.equal(child.signal, null);
       return { status: child.status, stdout: child.stdout, stderr: child.stderr };
     };
+    const launch = (args: string[], behavior = "unexpected"): LiveLauncher => {
+      const { command, ...options } = invocation(behavior, "absolute");
+      const child = spawn(command, args, { ...options, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "", stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (text: string) => { stdout += text; });
+      child.stderr.setEncoding("utf8").on("data", (text: string) => { stderr += text; });
+      const result = new Promise<LauncherResult>((resolve) => {
+        child.once("error", (error) => { stderr += String(error); });
+        child.once("close", (status) => {
+          children.delete(child);
+          resolve({ status, stdout, stderr });
+        });
+      });
+      children.set(child, result);
+      return { running: () => child.exitCode === null && child.signalCode === null, result };
+    };
     const calls = () => existsSync(log) ? readFileSync(log, "utf8").trimEnd().split("\n") : [];
-    run({ modules, runtime, root, invoke, calls });
+    await run({
+      modules, runtime, root, invoke, calls, launch,
+      waiting: () => existsSync(visible),
+      release: () => writeFileSync(releaseFile, ""),
+    });
   } finally {
-    rmSync(sandbox, { recursive: true, force: true });
+    const unsettled = [...children];
+    try {
+      for (const [child] of unsettled) {
+        if (child.pid === undefined) continue;
+        try {
+          // Only processes started in this fixture's isolated POSIX process groups.
+          process.kill(-child.pid, "SIGKILL");
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        }
+      }
+      await within(Promise.all(unsettled.map(([, result]) => result)), 3_000);
+    } finally {
+      rmSync(sandbox, { recursive: true, force: true });
+    }
   }
 }
 
 test("a partial first-run install gives repair guidance without reinstalling or breaking tab completion", posixOnly, () => {
-  useCheckout(({ runtime, invoke, calls }) => {
+  return useCheckout(({ runtime, invoke, calls }) => {
     const noCompletion = { status: 0, stdout: "", stderr: "" };
     assert.deepEqual(invoke(["__complete", "--cur="]), noCompletion);
     assert.deepEqual(calls(), []);
@@ -110,8 +178,42 @@ test("a partial first-run install gives repair guidance without reinstalling or 
   });
 });
 
+test("concurrent first runs share one install without blocking tab completion", posixOnly, () =>
+  useCheckout(async ({ runtime, invoke, launch, calls, waiting, release }) => {
+    const first = launch(["help", "owner"], "pause");
+    const deadline = performance.now() + 5_000;
+    while (!waiting() && first.running() && performance.now() < deadline) await delay(15);
+    assert.ok(waiting(), "the first npm invocation must expose an incomplete installation before the test continues");
+    assert.deepEqual(calls(), ["ci --no-audit --no-fund"]);
+    const before = readdirSync(runtime);
+    assert.deepEqual(before, ["canary"]);
+
+    const completion = launch(["__complete", "--cur="]);
+    assert.deepEqual(await within(completion.result, 2_000), { status: 0, stdout: "", stderr: "" });
+    assert.deepEqual(readdirSync(runtime), before);
+    assert.equal(readFileSync(join(runtime, "canary"), "utf8"), "preserve this canary\n");
+    assert.deepEqual(calls(), ["ci --no-audit --no-fund"]);
+
+    const follower = launch(["help", "contender"]);
+    await delay(750);
+    const waited = follower.running();
+    const callsWhilePaused = calls();
+    release();
+    const [owner, contender] = await within(Promise.all([first.result, follower.result]), 8_000);
+
+    assert.equal(owner.status, 0, owner.stderr);
+    assert.equal(owner.stdout, 'synthetic CLI ["help","owner"]\n');
+    assert.equal(contender.status, 0, contender.stderr);
+    assert.equal(contender.stdout, 'synthetic CLI ["help","contender"]\n');
+    assert.doesNotMatch(contender.stderr, /incomplete|reinstall|npm ci/i);
+    assert.ok(waited, "the contender returned before the owner finished installing");
+    assert.deepEqual(callsWhilePaused, ["ci --no-audit --no-fund"]);
+    assert.deepEqual(calls(), ["ci --no-audit --no-fund"]);
+    assert.deepEqual(invoke(["help"]), { status: 0, stdout: 'synthetic CLI ["help"]\n', stderr: "" });
+  }));
+
 test("a missing ESM entrypoint is diagnosed; after provisioning, command errors and argv are unchanged", posixOnly, () => {
-  useCheckout(({ runtime, invoke, calls }) => {
+  return useCheckout(({ runtime, invoke, calls }) => {
     mkdirSync(runtime, { recursive: true });
     writeFileSync(join(runtime, "package.json"), packageJson);
     writeFileSync(join(runtime, "fallback.cjs"), "module.exports = 'not the ESM entry';\n");
@@ -133,7 +235,7 @@ test("a missing ESM entrypoint is diagnosed; after provisioning, command errors 
 });
 
 test("regular and dangling node_modules entries are not overwritten during bootstrap", posixOnly, () => {
-  useCheckout(({ modules, root, invoke, calls }) => {
+  return useCheckout(({ modules, root, invoke, calls }) => {
     writeFileSync(modules, "existing file\n");
     assert.match(invoke(["help"]).stderr, /node_modules.*not a directory/);
     assert.equal(readFileSync(modules, "utf8"), "existing file\n");
@@ -151,7 +253,7 @@ test("regular and dangling node_modules entries are not overwritten during boots
 });
 
 test("first-run completion script generation keeps its explicit install and stdout contract", posixOnly, () => {
-  useCheckout(({ invoke, calls }) => {
+  return useCheckout(({ invoke, calls }) => {
     const result = invoke(["completion", "bash"], "succeed");
     assert.equal(result.status, 0);
     assert.equal(result.stdout, 'synthetic CLI ["completion","bash"]\n');
@@ -162,7 +264,7 @@ test("first-run completion script generation keeps its explicit install and stdo
 });
 
 test("a relative launcher uses its own checkout even when CDPATH matches another directory", posixOnly, () => {
-  useCheckout(({ root, runtime, invoke, calls }) => {
+  return useCheckout(({ root, runtime, invoke, calls }) => {
     assert.deepEqual(invoke(["__complete", "--cur="], "unexpected", "relative"), {
       status: 0, stdout: "", stderr: "",
     });

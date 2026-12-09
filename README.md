@@ -39,7 +39,7 @@ You need [git](https://git-scm.com), [Node.js](https://nodejs.org) 22.18 or late
    git clone https://github.com/DevGuyRash/factloom.git my-job-search
    ```
 
-2. Set it up. The first run installs the tools' dependencies.
+2. Set it up. The first run installs the tools' dependencies. If another `./resumes` command starts during that setup, it waits briefly instead of reinstalling. If you interrupted setup, make sure no installer is running before following the cleanup message.
 
    ```bash
    cd my-job-search && ./resumes setup
