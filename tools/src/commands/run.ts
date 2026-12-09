@@ -15,19 +15,29 @@ const command: Command = {
   name: "run",
   summary: "Track a work session in a run log: start, log an event, end",
   usage: [
-    "resumes run start [--takeover] [--worker w] [--person p]",
-    'resumes run log --kind note|error|applied|held|skipped "message" [--worker w] [--person p]',
+    "resumes run start [--takeover] [--retry-now] [--worker w] [--person p]",
+    'resumes run log --kind note|error|applied|held|skipped "message" [--capability <name>] [--worker w] [--person p]',
     "resumes run end [--worker w] [--person p]",
   ].join("\n       "),
   run(argv) {
     const [sub, ...rest] = argv;
-    const a = parseArgs(rest, ["takeover"]);
+    const a = parseArgs(rest, ["takeover", "retry-now"]);
     const person = resolvePerson(flag(a, "person"));
     const worker = workerOf(flag(a, "worker"));
 
     if (sub === "start") {
-      const minutes = loadPipelineConfig().run_active_minutes;
-      const result = tryStartRun(person, minutes, has(a, "takeover"), undefined, worker);
+      const cfg = loadPipelineConfig();
+      const minutes = cfg.run_active_minutes;
+      const result = tryStartRun(person, minutes, { takeover: has(a, "takeover"), retryNow: has(a, "retry-now"), breaker: cfg }, undefined, worker);
+      if (!result.started && "backoff" in result) {
+        const b = result.backoff;
+        console.error(
+          `${b.capability} failed ${b.count} times in a row for ${worker ? `worker ${worker}` : "this worker"} (last at ${b.lastAt.toISOString()}); backing off until ${b.until.toISOString()}. End this activation without changes. ` +
+            (b.alerted ? "The person has been told." : `Tell the person once now (./resumes notify) what fails and what would fix it, and use another route for ${b.capability} where one exists; another browser is another worker, with its own --worker name. `) +
+            "When the person says it is fixed, `run start --retry-now` starts anyway.",
+        );
+        return 1;
+      }
       if (!result.started) {
         const { active } = result;
         console.error(
@@ -44,8 +54,9 @@ const command: Command = {
     if (sub === "log") {
       const kind = flag(a, "kind");
       const message = a._[0];
+      const capability = flag(a, "capability");
       if (!kind || !(KINDS as readonly string[]).includes(kind) || !message) throw new Error(`run log needs --kind ${KINDS.join("|")} and a message`);
-      console.log(rel(logEvent(person, kind as Kind, message, undefined, worker)));
+      console.log(rel(logEvent(person, kind as Kind, message, undefined, worker, capability)));
       // app submit/hold/skip and queue skip log their own outcomes, one line per posting, so counts stay true.
       if (kind !== "note" && kind !== "error") console.error("note: app submit, hold, and skip and queue skip log outcomes themselves; log one posting per line, or the counts drift");
       return 0;
