@@ -1,6 +1,7 @@
 // Validate the repository's conventions: `resumes check [root]`. Exit 1 on errors. Each rule is
 // a small module in tools/src/checks/, registered below; this command only walks the Markdown
 // docs once and runs every rule over that shared context.
+import { parseArgs } from "../lib/args.ts";
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse } from "../lib/frontmatter.ts";
@@ -53,8 +54,9 @@ const command: Command = {
   summary: "Validate the repository's conventions (exit 1 on errors)",
   usage: "resumes check [<root>]",
   async run(argv) {
-    const root = argv[0] ? resolve(argv[0]) : repoRoot();
-    const { errors, warnings } = await run(root);
+    // Options shared by every command (such as --person) are not the root.
+    const root = parseArgs(argv)._[0];
+    const { errors, warnings } = await run(root ? resolve(root) : repoRoot());
     for (const w of warnings) console.log(`warning: ${w}`);
     for (const e of errors) console.log(`error: ${e}`);
     console.log(`${errors.length} error(s), ${warnings.length} warning(s)`);
