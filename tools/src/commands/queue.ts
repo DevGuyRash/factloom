@@ -4,9 +4,9 @@ import { describeApplication, findDuplicate } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
-import { enqueue, loadQueue, rankQueue, skipsByRule, syncQueue, updateItem, type QueueItem } from "../lib/queue.ts";
+import { claimItem, enqueue, loadQueue, rankQueue, skipsByRule, syncQueue, updateItem, type QueueItem } from "../lib/queue.ts";
 import { rel, resolvePerson } from "../lib/repo.ts";
-import { logEvent } from "../lib/runlog.ts";
+import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { DATE } from "../lib/schema.ts";
 import { normalizeUrl } from "../lib/text.ts";
 
@@ -18,7 +18,7 @@ function daysSince(dateStr: string): number {
 }
 
 function fmt(i: QueueItem): string {
-  return `[${i.status}]${i.score !== undefined ? ` score=${i.score}` : ""} ${i.company ?? "?"} — ${i.role ?? "?"} (${i.posted ? `posted ${i.posted}, ` : ""}found ${i.found}${i.closes ? `, closes ${i.closes}` : ""}) ${i.url}`;
+  return `[${i.status}${i.status === "in-progress" && i.claimed ? ` by ${i.worker ?? "unnamed worker"}` : ""}]${i.score !== undefined ? ` score=${i.score}` : ""} ${i.company ?? "?"} — ${i.role ?? "?"} (${i.posted ? `posted ${i.posted}, ` : ""}found ${i.found}${i.closes ? `, closes ${i.closes}` : ""}) ${i.url}`;
 }
 
 function resolveUrl(items: QueueItem[], ref: string): string {
@@ -39,10 +39,10 @@ const command: Command = {
   usage: [
     "resumes queue add --url U [--company C] [--role R] [--source S] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--score N] [--pick] [--person p]",
     "resumes queue list [--rule <catalog-id>] [--person p]",
-    "resumes queue next [--count N] [--person p]",
-    "resumes queue skip --url U [--company C] [--role R] [--source S] --reason TEXT [--rule <catalog-id>] [--no-log] [--person p]",
-    "resumes queue skip --from <file|-> [--no-log] [--person p]",
-    "resumes queue start <url|#> [--person p]",
+    "resumes queue next [--count N] [--worker w] [--person p]",
+    "resumes queue skip --url U [--company C] [--role R] [--source S] --reason TEXT [--rule <catalog-id>] [--no-log] [--worker w] [--person p]",
+    "resumes queue skip --from <file|-> [--no-log] [--worker w] [--person p]",
+    "resumes queue start <url|#> [--worker w] [--person p]",
     "resumes queue done <url|#> --outcome submitted|skipped|held [--note TEXT] [--person p]",
     "resumes queue drop <url|#> [--note TEXT] [--person p]",
     "resumes queue reopen <url|#> [--note TEXT] [--person p]",
@@ -51,6 +51,7 @@ const command: Command = {
     const [sub, ...rest] = argv;
     const a = parseArgs(rest, ["pick", "no-log"]);
     const person = resolvePerson(flag(a, "person"));
+    const worker = workerOf(flag(a, "worker"));
 
     if (sub === "add") {
       const url = flag(a, "url");
@@ -85,6 +86,7 @@ const command: Command = {
       // A posting ruled out from its listing or first lines needs no application directory: the queue keeps the
       // link and the reason, and `queue add` will not take it again. Each posting is its own line in the run log,
       // so the counts are postings, never batches.
+      if (!has(a, "no-log")) logWorker(person, worker);
       const skipOne = (s: { url: string; company?: string; role?: string; source?: string; reason: string; rule?: string }) => {
         const added = enqueue(person, { url: s.url, company: s.company, role: s.role, source: s.source });
         if (!added.added && added.reason === "applied") {
@@ -92,7 +94,7 @@ const command: Command = {
           return;
         }
         updateItem(person, added.item!.url, { status: "done", outcome: "skipped", note: s.reason, ...(s.rule ? { rule: s.rule } : {}) });
-        if (!has(a, "no-log")) logEvent(person, "skipped", `${s.company ?? "?"} — ${s.role ?? "?"}: ${s.reason} (${s.url})`);
+        if (!has(a, "no-log")) logEvent(person, "skipped", `${s.company ?? "?"} — ${s.role ?? "?"}: ${s.reason} (${s.url})`, undefined, worker);
         console.log(`skipped ${s.url}: ${s.reason}`);
       };
       const from = flag(a, "from");
@@ -154,7 +156,7 @@ const command: Command = {
     if (sub === "next") {
       // A suggested order with its reasons; any item may be taken first when there is a reason to.
       const count = Math.max(1, Number(flag(a, "count") ?? 1) || 1);
-      const ranked = rankQueue(person).slice(0, count);
+      const ranked = rankQueue(person, undefined, worker).slice(0, count);
       if (!ranked.length) {
         console.log("queue is empty");
         return 0;
@@ -179,8 +181,13 @@ const command: Command = {
         return 0;
       }
       if (sub === "start") {
-        updateItem(person, url, { status: "in-progress" });
-        console.log(`started ${url}`);
+        // A claim keeps other workers off the posting while this one works it.
+        const result = claimItem(person, url, worker)!;
+        if (!result.claimed) {
+          console.error(`${url} is being worked by ${result.by.worker ? `worker ${result.by.worker}` : "the unnamed worker"} (claimed ${result.by.claimed}); take another posting (queue next). Its claim lapses after the pipeline's queue_lease_minutes.`);
+          return 1;
+        }
+        console.log(`started ${url}${worker ? ` for worker ${worker}` : ""}`);
         return 0;
       }
       if (sub === "done") {

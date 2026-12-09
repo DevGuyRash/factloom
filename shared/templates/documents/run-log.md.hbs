@@ -1,6 +1,9 @@
 ---
 type: run-log
 person: {{person}}
+{{#if worker}}
+worker: {{worker}}
+{{/if}}
 started: {{started}}
 status: running
 counts:
@@ -10,6 +13,6 @@ counts:
   errors: 0
 ---
 
-# Run — {{person}} — {{longDate started}}
+# Run — {{person}}{{#if worker}} ({{worker}}){{/if}} — {{longDate started}}
 
 ## Log

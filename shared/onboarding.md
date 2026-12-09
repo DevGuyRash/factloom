@@ -16,6 +16,12 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 - Default: No limit
 - Policy: auto
 
+### browser.choice (core)
+- Ask: Which browser should the agent apply in (for example Chrome, Brave, or the host's built-in browser), and does any other agent apply for you in that same browser? Asked unless the person already named the browser for this run.
+- Use: names the worker: one agent in one browser, passed to every `./resumes` command that takes `--worker` (or set as RESUMES_WORKER), such as `chrome`, or `brave-codex` when several agents share Brave. Workers share the person's queue and records, each keeps its own run log, and each closes only the tabs it opened.
+- Shape: the browser; the other agents in it, if any
+- Policy: confirm
+
 ### prefs.min-fit (essential)
 - Ask: How good a match should a posting be before you apply? Each posting gets a fit score from 0 to 100 from the must-haves you meet, seniority, preferred skills, pay, arrangement, and location. Whatever the score, a posting where you meet fewer than half the requirements is skipped, unless you name another share (for example "65, must-haves 40%"). Offer: 50 (anything you could plausibly do, stretch roles included), 65 (solid matches, the default), or 80 (strong matches only).
 - Use: `./resumes score` reports whether a posting clears it; a posting below it is skipped with its score as the reason

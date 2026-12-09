@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { readDoc, writeDoc } from "./frontmatter.ts";
+import { withFileLock } from "./lock.ts";
 import { findDuplicate, listApplications, type Application, type DuplicateMatch, type Record_ } from "./applications.ts";
 import { findEmployer } from "./employers.ts";
 import { loadPipelineConfig } from "./pipeline-config.ts";
@@ -17,12 +18,24 @@ export type QueueItem = {
   rule?: string;
   /** The last day the posting accepts applications (YYYY-MM-DD), when it states one. */
   closes?: string;
+  /** The worker working the posting (absent for the unnamed worker), and when it claimed it (an ISO time). */
+  worker?: string;
+  claimed?: string;
 };
 type QueueDoc = { type: "queue"; person: string; items: QueueItem[] };
 
 /** The person's queue file (found by type; created at the conventional path when absent). */
 export function queuePath(person: string, root = repoRoot()): string {
   return findOne(person, "queue", root) ?? join(personDir(person, root), FILE_NAMES.queue);
+}
+
+/**
+ * Every read-modify-write of a person's queue holds this lock, so workers in several browsers sharing the queue never
+ * overwrite each other's changes. Operations nest: one that calls another under the lock keeps it.
+ */
+function withQueueLock<T>(person: string, root: string, work: () => T): T {
+  return withFileLock(join(personDir(person, root), ".queue.local.lock"), (lock) =>
+    `queue is busy: ${lock}. Retry after the other writer finishes. If a command stopped unexpectedly, inspect the lock's host and pid and verify that no writer remains before removing it.`, work);
 }
 
 export function loadQueue(person: string, root = repoRoot()): { path: string; items: QueueItem[]; body: string } {
@@ -33,10 +46,66 @@ export function loadQueue(person: string, root = repoRoot()): { path: string; it
 }
 
 export function saveQueue(person: string, items: QueueItem[], root = repoRoot()): string {
-  const { path, body } = loadQueue(person, root);
-  writeDoc(path, { type: "queue", person, items }, body);
-  return path;
+  return withQueueLock(person, root, () => {
+    const { path, body } = loadQueue(person, root);
+    writeDoc(path, { type: "queue", person, items }, body);
+    return path;
+  });
 }
+
+export type Claim = { worker: string | undefined; claimed: string };
+
+/**
+ * The claim another worker holds on an item: it is in progress, claimed by a different worker (the unnamed one
+ * included) within the pipeline's `queue_lease_minutes`. A lapsed claim, or an item claimed before claims existed,
+ * is free to take.
+ */
+export function heldClaim(item: QueueItem, worker: string | undefined, leaseMinutes: number, now = Date.now()): Claim | null {
+  if (item.status !== "in-progress" || !item.claimed || item.worker === worker) return null;
+  const since = Date.parse(item.claimed);
+  return Number.isFinite(since) && now - since < leaseMinutes * 60000 ? { worker: item.worker, claimed: item.claimed } : null;
+}
+
+/** What a claim by `worker` writes on an item. */
+const claimPatch = (worker: string | undefined): Partial<QueueItem> => ({ status: "in-progress", worker, claimed: new Date().toISOString() });
+
+export type ClaimResult = { claimed: true; item: QueueItem } | { claimed: false; item: QueueItem; by: Claim } | null;
+
+/** Claims a queued item for one worker under the queue lock, unless another worker's claim on it is still live; null when no item matches. */
+export function claimItem(person: string, url: string, worker: string | undefined, root = repoRoot()): ClaimResult {
+  return withQueueLock(person, root, () => {
+    const { items } = loadQueue(person, root);
+    const key = normalizeUrl(url);
+    const i = items.findIndex((x) => normalizeUrl(x.url) === key);
+    if (i < 0) return null;
+    const by = heldClaim(items[i], worker, loadPipelineConfig(root).queue_lease_minutes);
+    if (by) return { claimed: false, item: items[i], by };
+    items[i] = withoutUndefined({ ...items[i], ...claimPatch(worker) });
+    saveQueue(person, items, root);
+    return { claimed: true, item: items[i] };
+  });
+}
+
+/**
+ * Claims the open items for an application record for one worker (`app new`), unless another worker's claim on one
+ * is still live, which it returns instead of claiming.
+ */
+export function claimFor(person: string, record: Pick<Record_, "url" | "source">, worker: string | undefined, patch: Partial<QueueItem> = {}, root = repoRoot()): Claim | null {
+  return withQueueLock(person, root, () => {
+    const { items } = loadQueue(person, root);
+    const hits = itemsFor(items, record);
+    const lease = loadPipelineConfig(root).queue_lease_minutes;
+    for (const i of hits) {
+      const by = heldClaim(items[i], worker, lease);
+      if (by) return by;
+    }
+    for (const i of hits) items[i] = withoutUndefined({ ...items[i], ...patch, ...claimPatch(worker) });
+    if (hits.length) saveQueue(person, items, root);
+    return null;
+  });
+}
+
+const withoutUndefined = (item: QueueItem): QueueItem => Object.fromEntries(Object.entries(item).filter(([, v]) => v !== undefined)) as QueueItem;
 
 export type AddResult = { added: boolean; reason?: "queued" | "applied"; item?: QueueItem; match?: DuplicateMatch };
 
@@ -45,6 +114,10 @@ export type AddResult = { added: boolean; reason?: "queued" | "applied"; item?: 
  * A posting whose company and title only resemble an earlier application is added, with `match` naming it.
  */
 export function enqueue(person: string, item: Omit<QueueItem, "found" | "status"> & Partial<Pick<QueueItem, "found" | "status">>, root = repoRoot()): AddResult {
+  return withQueueLock(person, root, () => enqueueUnlocked(person, item, root));
+}
+
+function enqueueUnlocked(person: string, item: Omit<QueueItem, "found" | "status"> & Partial<Pick<QueueItem, "found" | "status">>, root: string): AddResult {
   const { items } = loadQueue(person, root);
   const keys = postingLinkKeys(item);
   const existing = items.find((i) => postingLinkKeys(i).some((key) => keys.includes(key)));
@@ -67,11 +140,13 @@ function itemsFor(items: QueueItem[], record: Pick<Record_, "url" | "source">): 
 
 /** Updates the queue items for an application record (submit, hold, skip, or a new score); returns how many changed. */
 export function updateFor(person: string, record: Pick<Record_, "url" | "source">, patch: Partial<QueueItem>, root = repoRoot()): number {
-  const { items } = loadQueue(person, root);
-  const hits = itemsFor(items, record);
-  for (const i of hits) items[i] = { ...items[i], ...patch };
-  if (hits.length) saveQueue(person, items, root);
-  return hits.length;
+  return withQueueLock(person, root, () => {
+    const { items } = loadQueue(person, root);
+    const hits = itemsFor(items, record);
+    for (const i of hits) items[i] = { ...items[i], ...patch };
+    if (hits.length) saveQueue(person, items, root);
+    return hits.length;
+  });
 }
 
 /**
@@ -79,6 +154,10 @@ export function updateFor(person: string, record: Pick<Record_, "url" | "source"
  * never updated, so they stop coming back. Returns how many it closed.
  */
 export function syncQueue(person: string, root = repoRoot(), apps: Application[] = listApplications(person, root)): number {
+  return withQueueLock(person, root, () => syncQueueUnlocked(person, root, apps));
+}
+
+function syncQueueUnlocked(person: string, root: string, apps: Application[]): number {
   const { items } = loadQueue(person, root);
   let closed = 0;
   // A posting whose own close date has passed accepts no more applications: closed as skipped, with the date as the reason.
@@ -111,17 +190,20 @@ const daysSince = (date: string) => Math.floor((Date.now() - Date.parse(`${date}
  * before stale; higher scores, then newer postings, first. The order is a default: the agent may take any item when it
  * has a reason.
  */
-export function rankQueue(person: string, root = repoRoot()): Ranked[] {
+export function rankQueue(person: string, root = repoRoot(), worker?: string): Ranked[] {
   const { items } = loadQueue(person, root);
   const cfg = loadPipelineConfig(root);
+  const now = Date.now();
   const staleDays = cfg.stale_queue_days;
   const todayStr = today();
   // Risk holds stay on their application rather than being repeatedly offered as the next job.
   // Legacy records without screening metadata are left alone until a new progression action.
   const riskHeldLinks = new Set(listApplications(person, root).flatMap((a) => a.record?.scam_review && scamBlocked(a.record) ? postingLinkKeys(a.record) : []));
-  const ranked = items.filter((i) => i.status !== "done" && !postingLinkKeys(i).some((key) => riskHeldLinks.has(key))).map((item) => {
+  // Another worker's live claim keeps an item out of this worker's suggestions; a lapsed one is open to anyone.
+  const ranked = items.filter((i) => i.status !== "done" && !heldClaim(i, worker, cfg.queue_lease_minutes, now) && !postingLinkKeys(i).some((key) => riskHeldLinks.has(key))).map((item) => {
     const why: string[] = [];
-    if (item.status === "in-progress") why.push("in progress");
+    const lapsed = item.status === "in-progress" && item.worker !== worker && !!item.claimed;
+    if (item.status === "in-progress") why.push(lapsed ? `claim by ${item.worker ?? "the unnamed worker"} lapsed` : "in progress");
     if (item.pick) why.push("the person's pick");
     const priority = item.company ? findEmployer(person, item.company, root)?.priority === true : false;
     if (priority) why.push("priority employer");
@@ -134,7 +216,7 @@ export function rankQueue(person: string, root = repoRoot()): Ranked[] {
     const toClose = item.closes ? Math.round((Date.parse(`${item.closes}T00:00:00`) - Date.parse(`${todayStr}T00:00:00`)) / 86400000) : undefined;
     const closing = toClose !== undefined && toClose >= 0 && toClose <= cfg.closing_soon_days ? toClose : undefined;
     if (item.closes) why.push(closing === undefined ? `closes ${item.closes}` : `closes ${item.closes} (${closing === 0 ? "today" : `in ${closing} day${closing === 1 ? "" : "s"}`})`);
-    const tier = item.status === "in-progress" ? 0 : item.pick || priority ? 1 : 2;
+    const tier = item.status === "in-progress" && !lapsed ? 0 : item.pick || priority ? 1 : 2;
     return { item, why, tier, stale, age, closing };
   });
   ranked.sort((a, b) => a.tier - b.tier || (a.closing ?? Infinity) - (b.closing ?? Infinity) || Number(a.stale) - Number(b.stale) || (b.item.score ?? -1) - (a.item.score ?? -1) || a.age - b.age);
@@ -142,18 +224,20 @@ export function rankQueue(person: string, root = repoRoot()): Ranked[] {
 }
 
 /** The first item of `rankQueue`. */
-export function nextItem(person: string, root = repoRoot()): QueueItem | null {
-  return rankQueue(person, root)[0]?.item ?? null;
+export function nextItem(person: string, root = repoRoot(), worker?: string): QueueItem | null {
+  return rankQueue(person, root, worker)[0]?.item ?? null;
 }
 
 export function updateItem(person: string, url: string, patch: Partial<QueueItem>, root = repoRoot()): QueueItem | null {
-  const { items } = loadQueue(person, root);
-  const key = normalizeUrl(url);
-  const i = items.findIndex((x) => normalizeUrl(x.url) === key);
-  if (i < 0) return null;
-  items[i] = { ...items[i], ...patch };
-  saveQueue(person, items, root);
-  return items[i];
+  return withQueueLock(person, root, () => {
+    const { items } = loadQueue(person, root);
+    const key = normalizeUrl(url);
+    const i = items.findIndex((x) => normalizeUrl(x.url) === key);
+    if (i < 0) return null;
+    items[i] = { ...items[i], ...patch };
+    saveQueue(person, items, root);
+    return items[i];
+  });
 }
 
 /** Skipped postings and applications ruled out under one catalog id (or every rule, keyed by id, when none is given). */

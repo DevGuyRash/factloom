@@ -13,7 +13,7 @@ import { ensureUpstreamRemote, git } from "../lib/git.ts";
 import { engineRoot } from "../lib/layers.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { listPeople, repoRoot } from "../lib/repo.ts";
-import { activeRun } from "../lib/runlog.ts";
+import { anyActiveRun } from "../lib/runlog.ts";
 
 const DATA = [":(exclude)people", ":(exclude)custom"];
 const PERSON_DATA = /^(people|custom)\//;
@@ -112,7 +112,7 @@ export function updateFrom(root: string, opts: { dryRun?: boolean; link?: boolea
   }
   if (staged.length) {
     const minutes = loadPipelineConfig(root).run_active_minutes;
-    const active = listPeople(root).map((p) => activeRun(p, minutes, root)).find((r) => r !== null);
+    const active = listPeople(root).map((p) => anyActiveRun(p, minutes, root)).find((r) => r !== null);
     if (active) {
       return { status: "busy", message: `records are staged while an activation is at work (${relative(root, active.path)} was written at ${active.lastWrite.toISOString()}): it is probably mid-commit; update again in a moment` };
     }

@@ -30,11 +30,14 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
    never resend), held applications grouped by kind with what each waits on, sent ones with a step
    pending, unreadable records, queue and stale counts, follow-ups due, inbox size, guides awaiting
    review or research, and the searches (due, the current pass, closed sites, paused searches).
-4. `resumes run start --person <p>` — opens a run log at `people/<p>/runs/<timestamp>.md` for this
-   session's counts. It refuses while an open run log was written within `run_active_minutes`:
-   another agent may be at work. When that log is your own, from an earlier turn of the same
-   conversation, `--takeover` starts anyway. It closes logs left running by an activation that
-   stopped without `run end`.
+4. `resumes run start --worker <w> --person <p>` — opens the worker's run log at
+   `people/<p>/runs/<timestamp>_<w>.md` for this session's counts. A worker is one agent in one browser;
+   `--worker` (or `RESUMES_WORKER`) names it on every `run`, `queue`, and `app` command, and workers
+   applying for one person keep separate logs while sharing the queue and records. It refuses while the
+   worker's open run log was written within `run_active_minutes`: another activation of that worker may
+   be at work. When that log is your own, from an earlier turn of the same conversation, `--takeover`
+   starts anyway. It closes the worker's logs left running by an activation that stopped without `run end`.
+   With several workers' runs open, an outcome command without `--worker` refuses before changing anything.
    Run-log writes and this activity check share a per-person lock. A busy writer is retried for up to five seconds, then the command fails clearly. If an interrupted command leaves `runs/.write.local.lock`, inspect its host and pid and verify that no writer remains before removing it; `--takeover` never bypasses that lock. An application record may already be saved when logging fails: reconcile it and retry only logging, never the external action.
 
 ## Per posting
@@ -76,7 +79,10 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
    With no must-haves recorded it gives no verdict. `resumes score --fit "must_haves=3/7 pay_ok=yes
    seniority=match preferred=1/3"` scores a posting before it has a record and writes nothing. Skip
    with `resumes app skip`, giving its reason.
-4. `resumes queue start <url|#> --person <p>` when you begin working an item already queued.
+4. `resumes queue start <url|#> --worker <w> --person <p>` when you begin working an item already queued: it
+   claims the item for your worker, and refuses one another worker claimed within `queue_lease_minutes`.
+   `queue next` leaves those out, and `app new` claims its posting the same way; a lapsed claim is open to
+   any worker, which continues the application already started.
 5. `resumes app new --company X --role Y [--url U] [--source S] [--site Z] [--requisition R]
    [--posted DATE] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N]
    [--pay-max N] [--pay-period hour|week|month|year] --person <p>` to create the application directory, with
