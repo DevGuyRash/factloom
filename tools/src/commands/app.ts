@@ -51,6 +51,18 @@ function withAnswers(body: string, file: string | undefined): string {
 /** Kinds of hold, so the waiting list groups what the person must do and retries know what to look for. */
 const HOLD_KINDS = ["answer", "person-step", "account", "captcha", "upload", "site", "confirmation", "other"] as const;
 
+/**
+ * What to do with the tabs a posting opened once its outcome is recorded: the record keeps every link, so closing
+ * them loses nothing. A form left ready for the person's confirmation may keep its tab while they are there to give it.
+ */
+function closeTabs(record: { url?: unknown; source?: unknown }, kind?: string): string {
+  const links = [...new Set([record.url, record.source].filter((u): u is string => typeof u === "string" && u.length > 0))];
+  const which = links.length ? ` (${links.join(", ")})` : "";
+  return kind === "confirmation"
+    ? `tabs: keep this posting's form tab${which} only while the person is here to confirm the step; otherwise close it, since the record reopens it`
+    : `tabs: close the tabs this posting opened${which}; the record keeps the links`;
+}
+
 const label = (app: Application) => `${app.record?.company ?? "?"} — ${app.record?.role ?? "?"}`;
 
 /**
@@ -67,7 +79,7 @@ const command: Command = {
     `resumes app new --company <name> --role <title> [--url U] [--source S] [--site Z] [--requisition R] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N] [--pay-max N] [--pay-period ${PAY_PERIOD_USAGE}] [--distinct-from <dir> --because TEXT] [--worker w] [--person p] ${DETAILS_USAGE}`,
     "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--worker w] [--person p]",
     "resumes app submit <dir> [--confirmation TEXT] [--proof <file>] [--answers <file|->] [--follow-up <days|YYYY-MM-DD>] [--on <date>] [--no-log] [--worker w] [--person p]",
-    "resumes app hold <dir> --reason TEXT [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--worker w] [--person p]",
+    "resumes app hold <dir> --reason TEXT --tried TEXT [--retry TEXT] [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--worker w] [--person p]",
     "resumes app resolve <dir> [--note TEXT] [--no-log] [--person p]",
     "resumes app skip <dir> --reason TEXT [--rule <catalog-id>] [--no-log] [--worker w] [--person p]",
     "resumes app reopen <dir> --reason TEXT [--person p]",
@@ -227,6 +239,7 @@ const command: Command = {
       updateFor(person, data, { status: "done", outcome: "submitted", application: app.name });
       log("applied", `${label(app)}${confirmation ? ` (${confirmation})` : ""}`);
       console.log(`submitted ${rel(app.dir)} (follow up ${data.follow_up})${proof ? `; proof saved as ${data.proof}` : ""}`);
+      console.log(closeTabs(data));
       return 0;
     }
 
@@ -245,6 +258,9 @@ const command: Command = {
       const answersFile = flag(a, "answers");
       const record = loadRecord(app).data;
       const status = record.status;
+      const tried = flag(a, "tried");
+      const retry = flag(a, "retry");
+      if (has(a, "retry") && !retry) throw new Error("--retry needs the condition that reopens the application");
       if (wasSent(record)) {
         // Sent, with a step still to come (an assessment, an account at the employer): it stays submitted, and keeps
         // what the step waits on, so an answer that settles it points back here.
@@ -253,11 +269,15 @@ const command: Command = {
         console.log(`${rel(app.dir)} stays ${status}; pending: ${reason}${due ? ` (due ${due})` : ""}`);
         return 0;
       }
-      note(app, `held — ${reason}${due ? ` (due ${due})` : ""}`, { status: "blocked", hold_kind: kind, waits_on: waits, due }, { kind: "held", status: "blocked" }, answersFile);
+      // A hold costs the person an application, so it records what was attempted on this posting itself: a blocker
+      // seen on another posting, or earlier, is a reason to try this one, not a reason to hold it.
+      if (!tried) throw new Error('app hold needs --tried "<what you attempted on this posting: the route, the method, the retry>". A blocker recorded on another posting or an earlier activation is not an attempt on this one: try this posting first.');
+      note(app, `held — ${reason}${due ? ` (due ${due})` : ""}; tried: ${tried}${retry ? `; retry when: ${retry}` : ""}`, { status: "blocked", hold_kind: kind, waits_on: waits, due, hold_tried: tried, retry_when: retry }, { kind: "held", status: "blocked" }, answersFile);
       // The record now carries the posting; its queue entry is done, so it does not come back from `queue next`.
       updateFor(person, loadRecord(app).data, { status: "done", outcome: "held", note: reason, application: app.name });
-      log("held", `${label(app)}: ${reason}${due ? ` (due ${due})` : ""}`);
+      log("held", `${label(app)}: ${reason} (tried: ${tried})${due ? ` (due ${due})` : ""}`);
       console.log(`held ${rel(app.dir)}: ${reason}${due ? ` (due ${due})` : ""}`);
+      console.log(closeTabs(record, kind));
       return 0;
     }
 
@@ -271,6 +291,7 @@ const command: Command = {
       updateFor(person, loadRecord(app).data, { status: "done", outcome: "skipped", note: reason, application: app.name, ...(rule ? { rule } : {}) });
       log("skipped", `${label(app)}: ${reason}`);
       console.log(`skipped ${rel(app.dir)}: ${reason}`);
+      console.log(closeTabs(loadRecord(app).data));
       return 0;
     }
 

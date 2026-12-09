@@ -145,7 +145,7 @@ test("CLI refuses an unfinished Notes insertion without changing record, queue, 
   for (const args of [
     ["app", "note", dir, "Do not hide a note"],
     ["outcome", dir, "rejected", "--note", "Do not change status"],
-    ["app", "hold", dir, "--reason", "Do not change the queue", "--answers", answers],
+    ["app", "hold", dir, "--reason", "Do not change the queue", "--tried", "worked this posting's own form", "--answers", answers],
     ["app", "new", "--company", company, "--role", role, "--distinct-from", basename(dir), "--because", "A separate practice posting"],
   ]) {
     assert.equal(cli(args, 1, error), "");
@@ -318,7 +318,7 @@ test("CLI suppresses terminal pending reminders while retaining the pending info
   const dir = cli(["app", "new", "--company", "Example Works", "--role", "Analyst"]).trim();
   cli(["risk", "resolve", dir, "cleared", "--official-url", "https://employer.example/careers", "--trusted-domains", "example.com", "--source", "Fictional independently verified employer fixture", "--reason", "This ordinary-flow test uses a verified employer."]);
   cli(["app", "submit", dir, "--no-log"]);
-  cli(["app", "hold", dir, "--reason", "Pending assessment", "--due", "2099-03-01", "--no-log"]);
+  cli(["app", "hold", dir, "--reason", "Pending assessment", "--tried", "worked this posting's own form", "--due", "2099-03-01", "--no-log"]);
   assert.match(cli(["status"]), /sent, with a step pending: 1/);
   for (const status of ["rejected", "not-hired", "work-not-available", "withdrawn", "closed", "hired", "started"]) {
     cli(["outcome", dir, status]);
@@ -419,8 +419,8 @@ test("CLI held reasons use authored prose, not quoted page content, in status an
   const files: string[] = [];
   const addHold = (company: string, reason: string, excerpt: string) => {
     const dir = cli(["app", "new", "--company", company, "--role", "Analyst"]).trim();
-    cli(["app", "hold", dir, "--kind", "site", "--reason", "Previous fictional hold", "--no-log"]);
-    cli(["app", "hold", dir, "--kind", "site", "--reason", reason, "--due", "2099-03-02", "--no-log"]);
+    cli(["app", "hold", dir, "--kind", "site", "--reason", "Previous fictional hold", "--tried", "worked this posting's own form", "--no-log"]);
+    cli(["app", "hold", dir, "--kind", "site", "--reason", reason, "--tried", "worked this posting's own form", "--due", "2099-03-02", "--no-log"]);
     const path = join(fx.root, dir, "record.md");
     files.push(fx.write(`${dir}/record.md`, readFileSync(path, "utf8") + excerpt));
   };
