@@ -23,6 +23,14 @@ guide_research_days: 90
 # one browser, named with --worker) has its own run log, so workers in different browsers never refuse each other.
 run_active_minutes: 15
 
+# A worker that logs the same capability failing (`run log --kind error --capability browser`) this many times in a
+# row, with no outcome between, is backed off: `run start` refuses for capability_backoff_minutes after the last
+# failure, doubling with each further failure up to capability_backoff_max_minutes, and the first refusal says to tell
+# the person once. `run start --retry-now` starts anyway, once the person says it is fixed.
+capability_failure_limit: 3
+capability_backoff_minutes: 30
+capability_backoff_max_minutes: 240
+
 # `queue start` and `app new` claim a posting for the worker working it; for this many minutes other workers'
 # `queue next` leaves it out and their `queue start` and `app new` refuse it. Each claim renews it. A lapsed claim
 # (a worker that stopped mid-posting) is open to any worker, which continues the application already started.

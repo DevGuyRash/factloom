@@ -38,6 +38,10 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
    be at work. When that log is your own, from an earlier turn of the same conversation, `--takeover`
    starts anyway. It closes the worker's logs left running by an activation that stopped without `run end`.
    With several workers' runs open, an outcome command without `--worker` refuses before changing anything.
+   After `capability_failure_limit` failures in a row of one capability (error lines logged with
+   `run log --kind error --capability <name>`, with no outcome between), it refuses for a backoff that
+   doubles with each further failure, and its first refusal says to tell the person once;
+   `--retry-now` starts anyway once the person says it is fixed.
    Run-log writes and this activity check share a per-person lock. A busy writer is retried for up to five seconds, then the command fails clearly. If an interrupted command leaves `runs/.write.local.lock`, inspect its host and pid and verify that no writer remains before removing it; `--takeover` never bypasses that lock. An application record may already be saved when logging fails: reconcile it and retry only logging, never the external action.
 
 ## Per posting
@@ -120,8 +124,9 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
      was found through. `resumes queue done <url|#> --outcome submitted|skipped|held --person <p>` /
      `resumes queue drop <url|#> --person <p>` close one by hand: a posting skipped before it was
      captured, or one whose record has neither link.
-7. Notes: `resumes run log --kind note|error "message" --person <p>` — a line in the open run log
-   (when you start a posting, before a wait); outcomes are logged by the commands above.
+7. Notes: `resumes run log --kind note|error "message" [--capability <name>] --person <p>` — a line in
+   the open run log (when you start a posting, before a wait, when something fails, naming the capability
+   that failed: `browser`, `mail`, `upload`); outcomes are logged by the commands above.
 
 ## Later updates
 

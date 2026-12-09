@@ -120,13 +120,82 @@ export function startRun(person: string, root = repoRoot(), worker: string | und
   return withRunLock(person, root, () => startRunUnlocked(person, root, worker));
 }
 
-export type RunStartResult = { started: true; path: string } | { started: false; active: { path: string; lastWrite: Date } };
+/** A capability a run needs (the browser connection, the mailbox, uploads): a short lowercase word, such as `browser`. */
+export const CAPABILITY = /^[a-z][a-z0-9-]{0,39}$/;
 
-/** Checks the worker's recent activity and opens its log under the same lock, so only one activation of a worker enters. */
-export function tryStartRun(person: string, minutes: number, takeover = false, root = repoRoot(), worker: string | undefined = workerOf()): RunStartResult {
+export type Streak = { capability: string; count: number; lastAt: Date; alerted: boolean };
+export type Backoff = Streak & { until: Date };
+
+const LOG_LINE = /^- (\d{4}-\d{2}-\d{2}T[\d:.]+Z) \[([a-z]+)(?::([a-z][a-z0-9-]*))?\] (.*)$/;
+const ALERT = "capability alert: ";
+
+/**
+ * The failures of one capability that end the worker's log, newest first, across its logs: error lines logged with
+ * `run log --kind error --capability <name>`, until an outcome (applied, held, skipped) or any other error. Notes
+ * between them do not break the streak; a capability alert note among them says the person was told.
+ */
+export function capabilityStreak(person: string, worker: string | undefined, root = repoRoot()): Streak | null {
+  let streak: Streak | null = null;
+  // Alerts noted since the streak's last break, newest first: an alert follows the failures it reports.
+  const alerts = new Set<string>();
+  const done = () => (streak ? { ...streak, alerted: alerts.has(streak.capability) } : null);
+  for (const path of [...workerRuns(person, worker, root)].reverse()) {
+    const lines = readDoc<RunLogDoc>(path).body.split("\n").reverse();
+    for (const line of lines) {
+      const m = line.match(LOG_LINE);
+      if (!m) continue;
+      const [, at, kind, capability, text] = m;
+      if (kind === "note") {
+        if (text.startsWith(ALERT)) alerts.add(text.slice(ALERT.length).split(" ")[0]);
+        continue;
+      }
+      if (kind !== "error" || !capability || (streak && capability !== streak.capability)) return done();
+      if (streak) streak.count++;
+      else streak = { capability, count: 1, lastAt: new Date(at), alerted: false };
+    }
+  }
+  return done();
+}
+
+/**
+ * The backoff a worker owes after `capability_failure_limit` failures in a row: `capability_backoff_minutes` from the
+ * last failure, doubling with each failure past the limit up to `capability_backoff_max_minutes`. Null when none is due.
+ */
+export function capabilityBackoff(streak: Streak | null, cfg: { capability_failure_limit: number; capability_backoff_minutes: number; capability_backoff_max_minutes: number }, now = Date.now()): Backoff | null {
+  if (!streak || streak.count < cfg.capability_failure_limit) return null;
+  const minutes = Math.min(cfg.capability_backoff_minutes * 2 ** (streak.count - cfg.capability_failure_limit), cfg.capability_backoff_max_minutes);
+  const until = new Date(streak.lastAt.getTime() + minutes * 60000);
+  return until.getTime() > now ? { ...streak, until } : null;
+}
+
+export type RunStartResult =
+  | { started: true; path: string }
+  | { started: false; active: { path: string; lastWrite: Date } }
+  | { started: false; backoff: Backoff };
+
+export type StartOptions = { takeover?: boolean; retryNow?: boolean; breaker?: Parameters<typeof capabilityBackoff>[1] };
+
+/**
+ * Checks the worker's recent activity and opens its log under the same lock, so only one activation of a worker
+ * enters. A worker whose run keeps failing on one capability backs off first: the activation is refused without
+ * touching the browser, and the first refusal of a streak notes that the person is to be told, once.
+ */
+export function tryStartRun(person: string, minutes: number, takeover: boolean | StartOptions = false, root = repoRoot(), worker: string | undefined = workerOf()): RunStartResult {
+  const opts: StartOptions = typeof takeover === "boolean" ? { takeover } : takeover;
   return withRunLock(person, root, () => {
+    if (opts.breaker && !opts.retryNow) {
+      const backoff = capabilityBackoff(capabilityStreak(person, worker, root), opts.breaker);
+      if (backoff) {
+        const path = workerRuns(person, worker, root).at(-1);
+        if (!backoff.alerted && path) {
+          const { data, body } = readDoc<RunLogDoc>(path);
+          writeRunDoc(path, data, `${body}- ${new Date().toISOString()} [note] ${ALERT}${backoff.capability} failed ${backoff.count} times in a row; backing off until ${backoff.until.toISOString()}\n`);
+        }
+        return { started: false, backoff };
+      }
+    }
     const active = activeRun(person, minutes, root, Date.now(), worker);
-    if (active && !takeover) return { started: false, active };
+    if (active && !opts.takeover) return { started: false, active };
     return { started: true, path: startRunUnlocked(person, root, worker) };
   });
 }
@@ -161,15 +230,19 @@ function startRunUnlocked(person: string, root: string, worker: string | undefin
 
 const KIND_TO_COUNT: Record<string, keyof RunCounts | undefined> = { applied: "submitted", held: "held", skipped: "skipped", error: "errors", note: undefined };
 
-/** Appends a timestamped line to the worker's running log and bumps its counts; starts one if none is running. */
-export function logEvent(person: string, kind: "applied" | "held" | "skipped" | "error" | "note", message: string, root = repoRoot(), worker: string | undefined = workerOf()): string {
+/**
+ * Appends a timestamped line to the worker's running log and bumps its counts; starts one if none is running. An
+ * error can name the capability that failed (`[error:browser]`), which `run start` counts toward a backoff.
+ */
+export function logEvent(person: string, kind: "applied" | "held" | "skipped" | "error" | "note", message: string, root = repoRoot(), worker: string | undefined = workerOf(), capability?: string): string {
+  if (capability !== undefined && (kind !== "error" || !CAPABILITY.test(capability))) throw new Error("--capability names what failed in an error line, as a short lowercase word such as browser, mail, or upload");
   return withRunLock(person, root, () => {
     const owner = logWorker(person, worker, root);
     const path = currentRun(person, root, owner) ?? startRunUnlocked(person, root, owner);
     const { data, body } = readDoc<RunLogDoc>(path);
     const field = KIND_TO_COUNT[kind];
     if (field) data.counts[field]++;
-    const line = `- ${new Date().toISOString()} [${kind}] ${message}\n`;
+    const line = `- ${new Date().toISOString()} [${kind}${capability ? `:${capability}` : ""}] ${message}\n`;
     writeRunDoc(path, data, body + line);
     return path;
   });

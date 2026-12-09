@@ -12,6 +12,11 @@ export type PipelineConfig = {
   guide_research_days: number;
   /** `run start` treats a run log written to within this many minutes as another activation still at work. */
   run_active_minutes: number;
+  /** `run start` backs a worker off after this many failures in a row of one capability. */
+  capability_failure_limit: number;
+  /** The first backoff after the limit, doubled with each further failure, up to the maximum. */
+  capability_backoff_minutes: number;
+  capability_backoff_max_minutes: number;
   /** A queue item one worker claimed stays out of other workers' way for this many minutes. */
   queue_lease_minutes: number;
   /** A queued posting whose stated close date is within this many days is suggested ahead of the rest. */
@@ -35,6 +40,9 @@ const DEFAULTS: PipelineConfig = {
   guide_research_days: 90,
   run_active_minutes: 15,
   queue_lease_minutes: 60,
+  capability_failure_limit: 3,
+  capability_backoff_minutes: 30,
+  capability_backoff_max_minutes: 240,
   closing_soon_days: 7,
   resume_floor: { bullets_per_entry: 1, bullets_total: 4, bullet_words_min: 4, bullet_words_max: 45 },
   score: {
