@@ -155,8 +155,9 @@ export function heldReason(recordPath: string | null): string {
   if (!recordPath) return "";
   const lines = applicationRecordProseLines(readDoc(recordPath).body).map((l) => l.trim());
   const held = lines.map((l) => l.match(HELD_LINE)).filter((m) => m !== null).pop();
-  // The due time is shown as its own field; the note line keeps it for whoever reads the record.
-  if (held) return `${held[2].replace(/ \(due [^)]*\)$/, "")} (since ${held[1]})`;
+  // The due time is shown as its own field, and what was tried is for whoever retries it: the note line keeps both
+  // for whoever reads the record, and the waiting list shows what the hold waits on.
+  if (held) return `${held[2].replace(/; tried: .*$/, "").replace(/ \(due [^)]*\)$/, "")} (since ${held[1]})`;
   return lines.find((l) => l && !l.startsWith("#") && !l.startsWith("<!--")) ?? "";
 }
 

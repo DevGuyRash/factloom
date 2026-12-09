@@ -152,10 +152,10 @@ test("a hold's due time is shown soonest first and as overdue once passed; resol
   const lapsed = await newApplication(p, "Lapsed");
   const late = onDay(5), soon = onDay(1), gone = onDay(-1);
   for (const [d, due] of [[later, late], [sooner, soon], [lapsed, gone]] as const) {
-    const held = await printed(appCommand.run, ["hold", d, "--reason", "assessment link", "--kind", "person-step", "--due", due, ...p]);
+    const held = await printed(appCommand.run, ["hold", d, "--reason", "assessment link", "--tried", "worked this posting's own form", "--kind", "person-step", "--due", due, ...p]);
     assert.equal(held.code, 0, held.text);
   }
-  await printed(appCommand.run, ["hold", open, "--reason", "needs an answer", "--kind", "person-step", ...p]);
+  await printed(appCommand.run, ["hold", open, "--reason", "needs an answer", "--tried", "worked this posting's own form", "--kind", "person-step", ...p]);
   const seen = (await printed(statusCommand.run, p)).text;
   const order = ["Lapsed", "Soonco", "Latecorp", "Plainco"].map((c) => seen.indexOf(`(${c} —`));
   assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), `due soonest first, undated last: ${order}`);
@@ -166,7 +166,7 @@ test("a hold's due time is shown soonest first and as overdue once passed; resol
   // A sent application with a pending step carries the due time; resolving clears it and the step.
   await printed(appCommand.run, ["submit", sooner, "--confirmation", "ok", ...p]);
   assert.equal(readDoc<{ due?: string }>(join(fx.root, sooner, "record.md")).data.due, undefined, "submitting clears a hold's due time");
-  await printed(appCommand.run, ["hold", sooner, "--reason", "complete the skills assessment", "--due", soon, ...p]);
+  await printed(appCommand.run, ["hold", sooner, "--reason", "complete the skills assessment", "--tried", "worked this posting's own form", "--due", soon, ...p]);
   assert.match((await printed(statusCommand.run, p)).text, new RegExp(`sent, with a step pending: 1[\\s\\S]*complete the skills assessment \\[due ${soon}`));
   const done = await printed(appCommand.run, ["resolve", sooner, "--note", "scored and sent", ...p]);
   assert.equal(done.code, 0, done.text);
@@ -177,7 +177,7 @@ test("a hold's due time is shown soonest first and as overdue once passed; resol
   assert.match(rec.body, /pending step done — complete the skills assessment — scored and sent/);
   assert.doesNotMatch((await printed(statusCommand.run, p)).text, /sent, with a step pending/);
   assert.throws(() => appCommand.run(["resolve", sooner, ...p]), /no pending step/);
-  assert.throws(() => appCommand.run(["hold", later, "--reason", "x", "--due", "Friday", ...p]), /--due takes/);
+  assert.throws(() => appCommand.run(["hold", later, "--reason", "x", "--tried", "worked this posting's own form", "--due", "Friday", ...p]), /--due takes/);
 
   // Reopening a held application drops its due time.
   await printed(appCommand.run, ["reopen", later, "--reason", "answered", ...p]);
@@ -205,7 +205,7 @@ test("a posting about to close is suggested first, and one whose close date pass
   // The close date of an application goes into its record, and a held one shows it in status.
   const dir = await newApplication(p, "Closing", ["--closes", onDay(3)]);
   assert.equal(readDoc<{ closes?: string }>(join(fx.root, dir, "record.md")).data.closes, onDay(3));
-  await printed(appCommand.run, ["hold", dir, "--reason", "needs an answer", ...p]);
+  await printed(appCommand.run, ["hold", dir, "--reason", "needs an answer", "--tried", "worked this posting's own form", ...p]);
   assert.match((await printed(statusCommand.run, p)).text, new RegExp(`Closing[^\\n]*\\[posting closes ${onDay(3)}, in 3 days\\]`));
 }));
 
@@ -233,14 +233,14 @@ test("hold CLI rejects impossible deadlines without changing the application", (
   for (const due of ["2026-02-29", "2026-02-30", "2026-04-31", "1900-02-29",
     "2026-02-30T14:00-07:00", "2026-04-31T00:30+14:00"]) {
     const result = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), "app", "hold", dir,
-      "--reason", "fictional assessment deadline", "--due", due, ...p], { encoding: "utf8" });
+      "--reason", "fictional assessment deadline", "--tried", "worked this posting's own form", "--due", due, ...p], { encoding: "utf8" });
     assert.notEqual(result.status, 0, `${due}: ${result.stdout}${result.stderr}`);
     assert.match(result.stderr, /--due takes/);
     assert.equal(readFileSync(path, "utf8"), before, `${due} must not alter the application`);
   }
   for (const due of ["2028-02-29", "2000-02-29", "2026-03-01T00:30+14:00", "2026-12-31T23:30-12:00"]) {
     const result = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), "app", "hold", dir,
-      "--reason", "fictional assessment deadline", "--due", due, ...p], { encoding: "utf8" });
+      "--reason", "fictional assessment deadline", "--tried", "worked this posting's own form", "--due", due, ...p], { encoding: "utf8" });
     assert.equal(result.status, 0, `${due}: ${result.stdout}${result.stderr}`);
     assert.equal(readDoc<{ due?: string }>(path).data.due, due);
   }

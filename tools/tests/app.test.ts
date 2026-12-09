@@ -72,14 +72,14 @@ test(
     await command.run(["new", "--company", "Acme", "--role", "AI Engineer", "--person", "pat-lee"]);
     const dir = `${fx.root}/people/pat-lee/applications`;
     const appDir = `${dir}/${readdirSync(dir)[0]}`;
-    const code = await command.run(["hold", appDir, "--reason", "needs a CAPTCHA", "--person", "pat-lee"]);
+    const code = await command.run(["hold", appDir, "--reason", "needs a CAPTCHA", "--tried", "worked this posting's own form", "--person", "pat-lee"]);
     assert.equal(code, 0);
     const { data, body } = readDoc(`${appDir}/record.md`);
     assert.equal(data.status, "blocked");
     assert.match(body, /needs a CAPTCHA/);
     // status and the dashboard show the latest hold's reason, not the record's template comment.
     const { pendingSnapshot } = await import("../src/lib/stats.ts");
-    await command.run(["hold", appDir, "--reason", "needs the person's sign-in", "--person", "pat-lee"]);
+    await command.run(["hold", appDir, "--reason", "needs the person's sign-in", "--tried", "worked this posting's own form", "--person", "pat-lee"]);
     const held = pendingSnapshot("pat-lee", fx.root).held;
     assert.equal(held.length, 1);
     assert.match(held[0].reason, /^needs the person's sign-in \(since \d{4}-\d{2}-\d{2}\)$/);
@@ -129,7 +129,7 @@ test(
     await command.run(["new", "--company", "Acme", "--role", "Analyst", "--url", "https://acme.example/careers/1", "--source", board, "--person", "pat-lee"]);
     const dir = `${fx.root}/people/pat-lee/applications`;
     const app = readdirSync(dir)[0];
-    await command.run(["hold", app, "--reason", "needs a sign-in", "--person", "pat-lee"]);
+    await command.run(["hold", app, "--reason", "needs a sign-in", "--tried", "worked this posting's own form", "--person", "pat-lee"]);
     let item = loadQueue("pat-lee").items[0];
     assert.equal(item.status, "done");
     assert.equal(item.outcome, "held");

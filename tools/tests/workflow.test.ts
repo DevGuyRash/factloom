@@ -74,7 +74,7 @@ test(
     assert.match(runLog(fx.root)!.body, /\[applied\] Acme — Senior Analyst \(CONF-9\)/);
 
     // A step after sending (an assessment) keeps it submitted and shows it as pending.
-    await app.run(["hold", "acme_senior", "--reason", "employer assessment by email", "--person", "pat-lee"]);
+    await app.run(["hold", "acme_senior", "--reason", "employer assessment by email", "--tried", "worked this posting's own form", "--person", "pat-lee"]);
     assert.equal(readDoc(`${dir}/record.md`).data.status, "submitted");
     assert.match(await output(() => status.run(["--person", "pat-lee"])), /sent, with a step pending: 1\n {2}- .*employer assessment by email/);
     assert.throws(() => app.run(["submit", "nothing-like-it", "--person", "pat-lee"]), /no applications match nothing-like-it; nearest: .*acme_senior-analyst/);
@@ -86,9 +86,9 @@ test(
   withFixture({ "shared/onboarding.md": "---\ntype: onboarding-catalog\n---\n\n# Onboarding catalog\n\n## Background\n\n### background.drug-screen (essential)\n- Ask: Willing to take a drug test?\n- Seen as: \"Are you willing to take a drug test?\"\n- Shape: yes / no\n- Policy: auto\n" }, async () => {
     await app.run(["new", "--company", "Beta", "--role", "Engineer", "--person", "pat-lee"]);
     await app.run(["new", "--company", "Gamma", "--role", "Engineer", "--person", "pat-lee"]);
-    await app.run(["hold", "beta_engineer", "--reason", "asks about drug testing", "--kind", "answer", "--waits", "background.drug-screen", "--person", "pat-lee"]);
-    await app.run(["hold", "gamma_engineer", "--reason", "new account needs a password", "--kind", "account", "--person", "pat-lee"]);
-    assert.throws(() => app.run(["hold", "gamma_engineer", "--reason", "x", "--kind", "weather", "--person", "pat-lee"]), /--kind is one of/);
+    await app.run(["hold", "beta_engineer", "--reason", "asks about drug testing", "--tried", "worked this posting's own form", "--kind", "answer", "--waits", "background.drug-screen", "--person", "pat-lee"]);
+    await app.run(["hold", "gamma_engineer", "--reason", "new account needs a password", "--tried", "worked this posting's own form", "--kind", "account", "--person", "pat-lee"]);
+    assert.throws(() => app.run(["hold", "gamma_engineer", "--reason", "x", "--tried", "worked this posting's own form", "--kind", "weather", "--person", "pat-lee"]), /--kind is one of/);
     const s = await output(() => status.run(["--person", "pat-lee"]));
     assert.match(s, /held: 2\n {2}answer \(1\):\n {2}- .*Beta — Engineer.*\[waits on background\.drug-screen\]\n {2}account \(1\):\n {2}- .*Gamma/);
     assert.match(await output(() => onboarding.run(["find", "Are you willing to submit to a drug test?", "--person", "pat-lee"])), /^background\.drug-screen \(auto, match/);
@@ -166,7 +166,7 @@ test(
     assert.match(body, /## Answers given\n[\s\S]*- Authorized to work in the US\? — Yes \(work-auth\.us-authorized\)\n- Years of Python\? — 3/);
 
     // A step after sending keeps what it waits on, and the answer that settles it names the application.
-    await app.run(["hold", "omega_engineer", "--reason", "follow-up questionnaire asks years with Rust", "--kind", "answer", "--waits", "experience.years.rust", "--person", "pat-lee"]);
+    await app.run(["hold", "omega_engineer", "--reason", "follow-up questionnaire asks years with Rust", "--tried", "worked this posting's own form", "--kind", "answer", "--waits", "experience.years.rust", "--person", "pat-lee"]);
     const answered = await output(() => onboarding.run(["answer", "experience.years.rust", "0 (no Rust in the records)", "--person", "pat-lee"]));
     assert.match(answered, /sent applications with a step waiting on experience\.years\.rust: .*omega_engineer/);
     assert.match(await output(() => status.run(["--person", "pat-lee"])), /follow-up questionnaire asks years with Rust \[waits on experience\.years\.rust\]/);
