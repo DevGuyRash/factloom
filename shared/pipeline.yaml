@@ -17,10 +17,16 @@ hours_per_year: 2080
 # days old, or when it has none, so each guide's targets keep up with the market.
 guide_research_days: 90
 
-# `run start` refuses while the newest run log still running was written to within this many minutes:
-# another activation (a scheduled one that has not finished) is at work in the same browser and queue.
-# `run start --takeover` starts anyway. A run log quiet for longer is closed as abandoned.
+# `run start` refuses while the worker's newest run log still running was written to within this many minutes:
+# another activation of that worker (a scheduled one that has not finished) is at work in its browser.
+# `run start --takeover` starts anyway. A run log quiet for longer is closed as abandoned. Each worker (one agent in
+# one browser, named with --worker) has its own run log, so workers in different browsers never refuse each other.
 run_active_minutes: 15
+
+# `queue start` and `app new` claim a posting for the worker working it; for this many minutes other workers'
+# `queue next` leaves it out and their `queue start` and `app new` refuse it. Each claim renews it. A lapsed claim
+# (a worker that stopped mid-posting) is open to any worker, which continues the application already started.
+queue_lease_minutes: 60
 
 # `queue next` suggests a posting ahead of the rest when the close date recorded for it (`queue add --closes`) is within
 # this many days. A queued posting whose close date has passed is closed as skipped, with the date as the reason.

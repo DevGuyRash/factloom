@@ -7,9 +7,9 @@ import { findEmployer } from "../lib/employers.ts";
 import { writeDoc } from "../lib/frontmatter.ts";
 import { normalizePayPeriod, PAY_PERIOD_USAGE } from "../lib/pay-period.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
-import { updateFor } from "../lib/queue.ts";
+import { claimFor, updateFor } from "../lib/queue.ts";
 import { rel, repoRoot, resolvePerson, stamp, today } from "../lib/repo.ts";
-import { logEvent } from "../lib/runlog.ts";
+import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { applicationNotePlacement, appendEvent, DETAILS_USAGE, detailsFromArgs, eventDate, onFromArgs, writeApplicationNote } from "../lib/application-history.ts";
 import { requireScamClear } from "../lib/scam.ts";
 import { wasSent } from "../lib/stats.ts";
@@ -64,12 +64,12 @@ const command: Command = {
   name: "app",
   summary: "Record applications, employer details, contacts, milestones, and notes",
   usage: [
-    `resumes app new --company <name> --role <title> [--url U] [--source S] [--site Z] [--requisition R] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N] [--pay-max N] [--pay-period ${PAY_PERIOD_USAGE}] [--distinct-from <dir> --because TEXT] [--person p] ${DETAILS_USAGE}`,
-    "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--person p]",
-    "resumes app submit <dir> [--confirmation TEXT] [--proof <file>] [--answers <file|->] [--follow-up <days|YYYY-MM-DD>] [--on <date>] [--no-log] [--person p]",
-    "resumes app hold <dir> --reason TEXT [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--person p]",
+    `resumes app new --company <name> --role <title> [--url U] [--source S] [--site Z] [--requisition R] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N] [--pay-max N] [--pay-period ${PAY_PERIOD_USAGE}] [--distinct-from <dir> --because TEXT] [--worker w] [--person p] ${DETAILS_USAGE}`,
+    "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--worker w] [--person p]",
+    "resumes app submit <dir> [--confirmation TEXT] [--proof <file>] [--answers <file|->] [--follow-up <days|YYYY-MM-DD>] [--on <date>] [--no-log] [--worker w] [--person p]",
+    "resumes app hold <dir> --reason TEXT [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--worker w] [--person p]",
     "resumes app resolve <dir> [--note TEXT] [--no-log] [--person p]",
-    "resumes app skip <dir> --reason TEXT [--rule <catalog-id>] [--no-log] [--person p]",
+    "resumes app skip <dir> --reason TEXT [--rule <catalog-id>] [--no-log] [--worker w] [--person p]",
     "resumes app reopen <dir> --reason TEXT [--person p]",
     'resumes app note <dir> "<text>" [--on <date|datetime>] [--person p]',
     "resumes app details <dir> " + DETAILS_USAGE + " [--note TEXT] [--person p]",
@@ -80,8 +80,11 @@ const command: Command = {
     const [sub, ...rest] = argv;
     const a = parseArgs(rest, ["no-log"]);
     const person = resolvePerson(flag(a, "person"));
+    const worker = workerOf(flag(a, "worker"));
+    // Settle whose run log the outcome goes to before any record changes, so a refusal never leaves a half-recorded step.
+    if (!has(a, "no-log") && ["new", "submitting", "submit", "hold", "skip"].includes(sub ?? "")) logWorker(person, worker);
     const log = (kind: "applied" | "held" | "skipped" | "note", message: string) => {
-      if (!has(a, "no-log")) logEvent(person, kind, message);
+      if (!has(a, "no-log")) logEvent(person, kind, message, undefined, worker);
     };
     const number = (name: string) => {
       if (!has(a, name)) return undefined;
@@ -130,6 +133,12 @@ const command: Command = {
       const details = detailsFromArgs(a);
       // Both records will receive a dated note. Reject an unsafe Markdown placement before creating the new one.
       if (dup) applicationNotePlacement(dup.app.recordPath!, loadRecord(dup.app).body);
+      // Claim the posting for this worker first: another worker's live claim means it is already being worked.
+      const claim = claimFor(person, { url: job.url, source: job.source }, worker, closes ? { closes } : {});
+      if (claim) {
+        console.error(`${company} — ${role} is being worked by ${claim.worker ? `worker ${claim.worker}` : "the unnamed worker"} (claimed ${claim.claimed}); take another posting. Its claim lapses after the pipeline's queue_lease_minutes.`);
+        return 1;
+      }
       const app = createApplication(person, {
         ...job, ...details, site: flag(a, "site"), posted, description, location: flag(a, "location"), arrangement: flag(a, "arrangement"),
         pay_min: number("pay-min"), pay_max: number("pay-max"), pay_period: payPeriod,
@@ -142,7 +151,6 @@ const command: Command = {
         const { data, body } = loadRecord(app);
         writeDoc(app.recordPath!, { ...data, closes }, body);
       }
-      updateFor(person, { url: job.url, source: job.source }, { status: "in-progress", ...(closes ? { closes } : {}) });
       console.log(rel(app.dir));
       return 0;
     }

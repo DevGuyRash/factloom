@@ -7,6 +7,11 @@ person: jordan-rivera
 
 Answers kept across sessions, keyed by the ids in the onboarding catalog. Session onboarding starts from them.
 
+### browser.choice
+- Answer: The host's built-in browser; no other agent applies in it
+- Policy: confirm
+- Confirmed: 2026-09-01
+
 ### work-auth.us-authorized
 - Answer: Yes
 - Policy: auto
