@@ -29,8 +29,17 @@ const command: Command = {
     if (sub === "start") {
       const cfg = loadPipelineConfig();
       const minutes = cfg.run_active_minutes;
-      const since = lastActivity(person, worker);
-      const result = tryStartRun(person, minutes, { takeover: has(a, "takeover"), retryNow: has(a, "retry-now"), breaker: cfg }, undefined, worker);
+      let brief = "";
+      const result = tryStartRun(person, minutes, {
+        takeover: has(a, "takeover"), retryNow: has(a, "retry-now"), breaker: cfg,
+        prepare: () => {
+          try {
+            brief = activationBrief(person, lastActivity(person, worker));
+          } catch (cause) {
+            throw new Error(`could not prepare the activation brief; this activation did not start: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+          }
+        },
+      }, undefined, worker);
       if (!result.started && "backoff" in result) {
         const b = result.backoff;
         console.error(
@@ -54,7 +63,7 @@ const command: Command = {
         return 1;
       }
       console.log(rel(result.path));
-      console.error(`since the last activation:\n${activationBrief(person, since)}`);
+      console.error(`since the last activation:\n${brief}`);
       return 0;
     }
     if (sub === "log") {

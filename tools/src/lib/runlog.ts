@@ -183,7 +183,7 @@ export type RunStartResult =
   | { started: false; active: { path: string; lastWrite: Date } }
   | { started: false; backoff: Backoff };
 
-export type StartOptions = { takeover?: boolean; retryNow?: boolean; breaker?: BreakerConfig };
+export type StartOptions = { takeover?: boolean; retryNow?: boolean; breaker?: BreakerConfig; prepare?: () => void };
 
 /**
  * Checks the worker's recent activity and opens its log under the same lock, so only one activation of a worker
@@ -192,7 +192,7 @@ export type StartOptions = { takeover?: boolean; retryNow?: boolean; breaker?: B
  */
 export function tryStartRun(person: string, minutes: number, takeover: boolean | StartOptions = false, root = repoRoot(), worker: string | undefined = workerOf()): RunStartResult {
   const opts: StartOptions = typeof takeover === "boolean" ? { takeover } : takeover;
-  return withRunLock(person, root, () => {
+  const refusal = (): Exclude<RunStartResult, { started: true }> | null => {
     if (opts.breaker && !opts.retryNow) {
       const backoff = capabilityBackoff(capabilityStreak(person, worker, root), opts.breaker);
       if (backoff) {
@@ -204,6 +204,20 @@ export function tryStartRun(person: string, minutes: number, takeover: boolean |
     }
     const active = activeRun(person, minutes, root, Date.now(), worker);
     if (active && !opts.takeover) return { started: false, active };
+    return null;
+  };
+  let preparationFailure: { error: unknown } | undefined;
+  if (opts.prepare) {
+    const denied = withRunLock(person, root, refusal);
+    if (denied) return denied;
+    // Preparation is read-only and can scan the whole pipeline. Do not block other workers' logs while it runs.
+    try { opts.prepare(); } catch (error) { preparationFailure = { error }; }
+  }
+  // Another activation may have started or hit backoff during preparation. Recheck and publish under one lock.
+  return withRunLock(person, root, () => {
+    const denied = refusal();
+    if (denied) return denied;
+    if (preparationFailure) throw preparationFailure.error;
     return { started: true, path: startRunUnlocked(person, root, worker) };
   });
 }
