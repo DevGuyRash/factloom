@@ -2,7 +2,8 @@
 // fields valid, `person` matching its directory, and date-shaped fields parsing as dates. All
 // read from schema.ts so this stays in sync with the rest of the tools automatically.
 import { sep } from "node:path";
-import { APPLICATION_LABEL, DATE, DOC_TYPES, ENUMS, isDocType } from "../lib/schema.ts";
+import { APPLICATION_LABEL, DOC_TYPES, ENUMS, isDocType } from "../lib/schema.ts";
+import { calendarDate } from "../lib/when.ts";
 import type { CheckContext, Rule } from "./types.ts";
 
 function isEmpty(v: unknown): boolean {
@@ -11,7 +12,7 @@ function isEmpty(v: unknown): boolean {
 
 function isDateLike(v: unknown): boolean {
   if (v instanceof Date) return true;
-  return DATE.test(String(v ?? ""));
+  return calendarDate(String(v ?? ""));
 }
 
 const rule: Rule = {
@@ -47,7 +48,7 @@ const rule: Rule = {
         errors.push(`${doc.rel}: person '${String(doc.data.person)}' does not match directory '${parts[1]}'`);
       }
       if (t === "application" && !isEmpty(doc.data.updated) && !isDateLike(doc.data.updated)) {
-        errors.push(`${doc.rel}: updated must be YYYY-MM-DD`);
+        errors.push(`${doc.rel}: updated must be a real YYYY-MM-DD date`);
       }
     }
     return { errors, warnings };

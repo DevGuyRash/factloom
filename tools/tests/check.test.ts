@@ -111,6 +111,34 @@ test("unknown application status fails", async () => {
   }
 });
 
+test("application updated must be a real YYYY-MM-DD date", async (t) => {
+  const fx = makeFixture();
+  t.after(fx.cleanup);
+  const rel = join("people", "pat-lee", "applications", "2024-02-20_acme_analyst", "record.md");
+  const record = RECORD.replace("applied: 2026-09-01", "applied: 2024-02-20");
+  for (const [date, diagnostic] of [
+    ["2025-02-28", null],
+    ["2024-02-29", null],
+    ["2025-02-29", /updated must be a real YYYY-MM-DD date$/],
+    ["2025-13-01", /updated must be a real YYYY-MM-DD date$/],
+    ["2025/02/28", /updated must be (?:a real )?YYYY-MM-DD/],
+  ] as const) {
+    await t.test(date, async () => {
+      const text = record.replace("updated: 2026-09-02", `updated: ${date}`);
+      const file = fx.write(rel, text);
+      const { errors } = await run(fx.root);
+      assert.equal(readFileSync(file, "utf8"), text, "check leaves the record untouched");
+      if (diagnostic) {
+        assert.equal(errors.length, 1, errors.join("\n"));
+        assert.ok(errors[0].startsWith(`${rel}: `), errors[0]);
+        assert.match(errors[0], diagnostic);
+      } else {
+        assert.deepEqual(errors, []);
+      }
+    });
+  }
+});
+
 test("application directory name is checked", async () => {
   const fx = await validFixture();
   try {
