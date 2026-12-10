@@ -9,7 +9,7 @@ import { rel, resolvePerson } from "../lib/repo.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { DATE } from "../lib/schema.ts";
 import { normalizeUrl } from "../lib/text.ts";
-import { approvalOpen, closedOutLine, closeOut, startApplication, worklist } from "../lib/worklist.ts";
+import { approvalOpen, closedOutLine, closeOut, expireOpen, startApplication, worklist } from "../lib/worklist.ts";
 
 /** An onboarding-catalog id: lowercase dotted words, such as prefs.travel or experience.years.python. */
 const CATALOG_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9<>-]+)+$/;
@@ -130,8 +130,8 @@ const command: Command = {
     if (sub === "list" || sub === "next") {
       const closed = syncQueue(person);
       if (closed) console.log(`closed ${closed} queue item(s): their application had moved on, or their close date had passed`);
-      const expired = closedOutLine(closeOut(person, { expire: true }));
-      if (expired) console.log(`${expired}, too old or no longer accepting applications; nothing to do about them`);
+      const expired = expireOpen(person);
+      if (expired) console.log(expired);
     }
 
     if (sub === "list" && flag(a, "rule")) {
@@ -237,7 +237,7 @@ const command: Command = {
       if (all === has(a, "older-than") || (!all && (!Number.isInteger(days) || days < 1))) throw new Error("queue clear needs --all, or --older-than <days> with a whole number of at least 1");
       const dry = has(a, "dry-run");
       const r = closeOut(person, all ? { all: true } : { olderThan: days }, dry);
-      console.log(`${closedOutLine(r, dry) ?? "nothing to close"}${r.clicked ? `; ${r.clicked} whose submit was clicked stay open, since they may have been sent` : ""}${r.inHand ? `; ${r.inHand} a worker has in hand right now left alone` : ""}`);
+      console.log(`${closedOutLine(r, dry) ?? "nothing to close"}${r.clicked ? `; ${r.clicked} whose submit was clicked stay open, since they may have been sent` : ""}${r.inHand ? `; ${r.inHand} a worker has in hand right now left alone` : ""}${r.unreadable.length ? `; not closed, their records need repair: ${r.unreadable.join(", ")}` : ""}`);
       if (dry) for (const name of r.applications) console.log(`  ${name}`);
       return 0;
     }

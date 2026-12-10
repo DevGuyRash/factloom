@@ -58,6 +58,16 @@ test("a run's start closes what has been open for over two weeks, and leaves wha
   assert.doesNotMatch(cli(["queue", "next"]).out, /^closed/m, "once is enough");
 }));
 
+test("a damaged record closes too, and one that cannot be read never stops the others or a run", fixture((fx, cli) => {
+  const unclosed = add(fx, "unclosed", 20, "status: blocked");
+  fx.write(`people/pat-lee/applications/${day(-20)}_unclosed_role/record.md`, `${readFileSync(unclosed, "utf8")}\nText.\n\n<!-- never closed\n`);
+  add(fx, "fine", 20, "status: blocked");
+  const broken = fx.write(`people/pat-lee/applications/${day(-20)}_broken_role/record.md`, "---\ntype: application\nstatus: blocked\nstatus: blocked\n---\n");
+  assert.match(cli(["run", "start"]).err, /closed 2 application\(s\)/);
+  assert.match(readFileSync(unclosed, "utf8"), /^status: skipped$[\s\S]*expired: open for more than 14 days[\s\S]*<!-- never closed\n$/m);
+  assert.match(readFileSync(broken, "utf8"), /status: blocked\nstatus: blocked/);
+}));
+
 test("only the newest stay open, however many are held in one day", fixture((fx, cli) => {
   fx.write("custom/pipeline.yaml", "open_limit: 3\n");
   for (let i = 1; i <= 6; i++) add(fx, `a${i}`, i, "status: blocked");

@@ -170,7 +170,7 @@ export function freeHold(app: Application): void {
 }
 
 /** What closing out open work did, by kind; `inHand` is what a worker has claimed right now, which is left alone. */
-export type ClosedOut = { applications: string[]; postings: number; steps: number; followUps: number; inbox: number; clicked: number; inHand: number };
+export type ClosedOut = { applications: string[]; postings: number; steps: number; followUps: number; inbox: number; clicked: number; inHand: number; unreadable: string[] };
 /** `expire`: what the pipeline's `open_days` and `open_limit` no longer keep open. `olderThan` and `all`: on the person's word. */
 export type CloseOut = { expire: true } | { olderThan: number } | { all: true };
 
@@ -196,7 +196,7 @@ export function closeOut(person: string, how: CloseOut, dryRun = false, root = r
   const isOpen = (r: Record_) => (r.status === "blocked" || r.status === "drafted") && !wasSent(r);
   const step = (r: Record_) => !!r.pending && wasSent(r) && !TERMINAL_APPLICATION_STATUS.includes(r.status);
   const apps = listApplications(person, root).filter((a) => a.record && !a.recordError && (isOpen(a.record) || step(a.record) || (all && a.record.follow_up)));
-  const out: ClosedOut = { applications: [], postings: 0, steps: 0, followUps: 0, inbox: 0, clicked: 0, inHand: 0 };
+  const out: ClosedOut = { applications: [], postings: 0, steps: 0, followUps: 0, inbox: 0, clicked: 0, inHand: 0, unreadable: [] };
   withQueueLock(person, root, () => {
     const { items } = loadQueue(person, root);
     const claimed = (i: QueueItem) => i.status === "in-progress" && !!i.claimed && Date.now() - Date.parse(i.claimed) < cfg.queue_lease_minutes * 60000;
@@ -234,10 +234,16 @@ export function closeOut(person: string, how: CloseOut, dryRun = false, root = r
     });
     // Each record is read again under the lock, and left alone when a worker changed it meanwhile.
     const change = (app: Application, still: (r: Record_) => boolean, write: (data: Record_, body: string) => void) => {
-      const { data, body } = loadRecord(app);
-      if (!still(data)) return false;
-      if (!dryRun) write(data, body);
-      return true;
+      // One damaged record never keeps the others open, or a run from starting.
+      try {
+        const { data, body } = loadRecord(app);
+        if (!still(data)) return false;
+        if (!dryRun) write(data, body);
+        return true;
+      } catch {
+        out.unreadable.push(app.name);
+        return false;
+      }
     };
     for (const [app, reason] of closing) {
       const clicked = app.record!.submit_clicked ? "; its submit was clicked, so it may have been sent" : "";
@@ -257,7 +263,7 @@ export function closeOut(person: string, how: CloseOut, dryRun = false, root = r
         delete data.step_claim;
         data.updated = todayStr;
         appendEvent(data, { kind: lapsed ? "pending-resolved" : "note", on: todayStr, note: line });
-        writeApplicationNote(app.recordPath!, data, body, `- ${todayStr}: ${line}`);
+        writeNoteOrEvent(app, data, body, `- ${todayStr}: ${line}`);
       })) continue;
       if (lapsed) out.steps++;
       if (dropFollowUp) out.followUps++;
@@ -265,6 +271,16 @@ export function closeOut(person: string, how: CloseOut, dryRun = false, root = r
     out.inbox = trimInbox(person, all ? null : addDays(todayStr, -days), dryRun, root);
   });
   return out;
+}
+
+/** Closes what is past its limits, as `run` and `queue` do on their own: a line when something closed, and never an error that stops them. */
+export function expireOpen(person: string): string | null {
+  try {
+    const line = closedOutLine(closeOut(person, { expire: true }));
+    return line && `${line}, too old or no longer accepting applications; nothing to do about them`;
+  } catch (e) {
+    return `old open work was not closed this time: ${e instanceof Error ? e.message : String(e)}`;
+  }
 }
 
 /** One line on what was closed, or null when nothing was. */
@@ -286,5 +302,14 @@ function markSkipped(app: Application, data: Record_, body: string, reason: stri
   if (data.waits_on && !CLOSED_OUT.test(reason)) data.skip_rule = data.waits_on;
   data.updated = today();
   appendEvent(data, { kind: "skipped", on: today(), note: `skipped — ${reason}`, status: "skipped" });
-  writeApplicationNote(app.recordPath!, data, body, `- ${today()}: skipped — ${reason}`);
+  writeNoteOrEvent(app, data, body, `- ${today()}: skipped — ${reason}`);
+}
+
+/** Writes a dated note, or, when the record's text has no safe place for one (an unclosed comment), the fields alone: the event in them says the same. */
+function writeNoteOrEvent(app: Application, data: Record_, body: string, line: string): void {
+  try {
+    writeApplicationNote(app.recordPath!, data, body, line);
+  } catch {
+    writeDoc(app.recordPath!, data, body);
+  }
 }
