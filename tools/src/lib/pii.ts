@@ -1,7 +1,6 @@
 // Personal-data guard: detectors for secrets and PII-shaped values, plus the allowlist they
-// respect. Also exports `extractDocumentText`, the shared docx/pdf-to-text pipeline — reused by
-// the active-variants check (resume text must carry no draft markers) so there is one place that
-// knows how to turn a resume file into text.
+// respect. Also holds the shared docx/pdf-to-text pipeline, used by the active-variants check
+// (resume text must carry no draft markers) and by callers that only need the extracted text.
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -34,26 +33,42 @@ async function extractDocxText(content: Buffer): Promise<string | null> {
   }
 }
 
-function extractPdfText(path: string): string | null {
+export type DocumentTextResult =
+  | { status: "ok"; text: string }
+  | { status: "unavailable" | "unreadable" | "unsupported" };
+
+function extractPdfText(path: string): DocumentTextResult {
+  let failed = false;
   for (const bin of PDFTOTEXT_CANDIDATES) {
-    if (bin.startsWith("/") && !existsSync(bin)) continue;
     try {
-      return execFileSync(bin, [path, "-"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-    } catch {
-      // try the next candidate
+      // Do not surface extractor diagnostics, which can include private file data.
+      const text = execFileSync(bin, [path, "-"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      return { status: "ok", text };
+    } catch (error) {
+      // A later candidate can still read it. If none does, remember any failure other than a missing executable.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") failed = true;
     }
   }
-  return null;
+  return { status: failed ? "unreadable" : "unavailable" };
 }
 
-/** Text content of a resume file, or null when its format cannot be read (e.g. no pdftotext). */
-export function extractDocumentText(path: string): Promise<string | null> | string | null {
+/** A successful read can still yield empty text, e.g. for an image-only PDF. */
+export async function extractDocumentTextResult(path: string): Promise<DocumentTextResult> {
   const lower = path.toLowerCase();
   if (lower.endsWith(".docx")) {
-    try { return extractDocxText(readFileSync(path)); } catch { return null; }
+    try {
+      const text = await extractDocxText(readFileSync(path));
+      return text === null ? { status: "unreadable" } : { status: "ok", text };
+    } catch { return { status: "unreadable" }; }
   }
   if (lower.endsWith(".pdf")) return extractPdfText(path);
-  return null;
+  return { status: "unsupported" };
+}
+
+/** Convenience wrapper for callers that only need readable text or a fallback. */
+export async function extractDocumentText(path: string): Promise<string | null> {
+  const result = await extractDocumentTextResult(path);
+  return result.status === "ok" ? result.text : null;
 }
 
 export type Finding = { file: string; line: number; kind: string; snippet: string };

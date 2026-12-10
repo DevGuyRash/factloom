@@ -3,7 +3,7 @@
 // markers.
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { extname, join, sep } from "node:path";
-import { extractDocumentText } from "../lib/pii.ts";
+import { extractDocumentTextResult } from "../lib/pii.ts";
 import { DRAFT_MARKERS, RESUME_EXTENSIONS } from "../lib/schema.ts";
 import type { CheckContext, Rule } from "./types.ts";
 
@@ -35,16 +35,18 @@ const rule: Rule = {
           else if (![...RESUME_EXTENSIONS, ".md"].includes(extname(f).toLowerCase())) errors.push(`${shown}/${f}: unexpected file type in an active variant`);
         }
         for (const f of resumes) {
-          const text = await extractDocumentText(join(vdir, f));
-          if (text == null) {
+          const result = await extractDocumentTextResult(join(vdir, f));
+          if (result.status !== "ok") {
             if (extname(f).toLowerCase() === ".docx") {
               errors.push(`${shown}/${f}: could not be read as a Word file; restore or rebuild this resume`);
-            } else {
+            } else if (result.status === "unavailable") {
               warnings.push(`${shown}/${f}: text not checked (no PDF text extractor available)`);
+            } else {
+              errors.push(`${shown}/${f}: PDF text extraction failed (pdftotext); restore or rebuild this resume`);
             }
             continue;
           }
-          const hit = text.match(DRAFT_MARKERS);
+          const hit = result.text.match(DRAFT_MARKERS);
           if (hit) errors.push(`${shown}/${f}: resume text contains '${hit[0]}'`);
         }
       }
