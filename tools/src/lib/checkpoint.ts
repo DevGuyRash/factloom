@@ -224,6 +224,8 @@ const AT_ONCE = new Set(["app submit", "run start", "run end", "queue clear"]);
  * reports on stderr and never fails the command that was run.
  */
 export async function autoCheckpoint(name: string, argv: string[], root = repoRoot(), say: (line: string) => void = console.error): Promise<void> {
+  // History only reads events, even though it shares the app command with record writers.
+  if (name === "app" && argv[0] === "history") return;
   try {
     const minutes = loadPipelineConfig(root).checkpoint_minutes;
     if (!CHANGES.has(name) || !minutes) return;
