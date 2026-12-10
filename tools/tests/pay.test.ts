@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import command from "../src/commands/pay.ts";
@@ -152,3 +152,66 @@ test("app new rejects blank or missing amounts without recording a zero or a pos
     assert.deepEqual([data.pay_min ?? undefined, data.pay_max ?? undefined], [min, max], role);
   }
 }));
+
+function payWithHoursConfig(config: string, includeHourly = true) {
+  const common = "person: pat-lee\ncompany: Example\nrole: Engineer\n";
+  const record = `---\ntype: application\n${common}status: drafted\n---\n`;
+  const fixture = makeFixture({
+    "custom/pipeline.yaml": config,
+    ...(includeHourly ? {
+      [`${APP_DIR}/record.md`]: record,
+      [`${APP_DIR}/posting.md`]: `---\ntype: posting\n${common}pay_min: 50\npay_max: 60\npay_period: hour\n---\n`,
+    } : {}),
+    [`${SECOND_DIR}/record.md`]: record,
+    [`${SECOND_DIR}/posting.md`]: `---\ntype: posting\n${common}pay_min: 90000\npay_period: year\n---\n`,
+  });
+  const root = fixture.root;
+  const names = () => [".", ...readdirSync(root, { recursive: true, encoding: "utf8" }).sort()];
+  const snapshot = () => names().map((name) => {
+    const path = join(root, name), metadata = statSync(path);
+    return [name, metadata.mtimeMs, metadata.mode, metadata.isFile() ? readFileSync(path) : null];
+  });
+  try {
+    const before = snapshot();
+    const result = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"),
+      "pay", "--person", "pat-lee", "--by", "role"], {
+      cwd: root, encoding: "utf8", timeout: 10_000,
+      env: { RESUMES_ROOT: root, HOME: root, USERPROFILE: root, PATH: root, TMPDIR: root,
+        TEMP: root, TMP: root, SystemRoot: process.env.SystemRoot },
+    });
+    assert.ifError(result.error);
+    assert.deepEqual(snapshot(), before, "pay must not change the fixture's configuration or records");
+    return result;
+  } finally {
+    fixture.cleanup();
+  }
+}
+
+test("pay retains default hours when omitted and honors a valid custom work year", () => {
+  for (const [config, expected] of [
+    ["guide_research_days: 30\n", "min=90000 median=104000 max=124800 (n=3)"],
+    ["hours_per_year: 2000\n", "min=90000 median=100000 max=120000 (n=3)"],
+  ]) {
+    const result = payWithHoursConfig(config);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    assert.equal(result.stdout.trimEnd().replace(/ +/g, " "), `by role:\nEngineer ${expected}`);
+  }
+});
+
+for (const [kind, config] of [["blank", "hours_per_year:\n"], ["null", "hours_per_year: null\n"]]) {
+  test(`pay refuses a ${kind} work year rather than annualizing hourly pay as zero`, () => {
+    const result = payWithHoursConfig(config);
+    assert.equal(result.status, 1, `${config.trim()}: ${result.stdout}${result.stderr}`);
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /hours_per_year.*positive number/);
+  });
+}
+
+test("pay does not need hours_per_year for an annual-only report", () => {
+  const result = payWithHoursConfig("hours_per_year:\n", false);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  assert.equal(result.stdout.trimEnd().replace(/ +/g, " "),
+    "by role:\nEngineer min=90000 median=90000 max=90000 (n=1)");
+});

@@ -11,6 +11,7 @@ follow_up_days: 7
 stale_queue_days: 10
 
 # `pay`: hours in a work-year, for normalizing an hourly pay_min/pay_max to annual.
+# Set a finite positive number in custom/pipeline.yaml, or omit the key there to inherit this value.
 hours_per_year: 2080
 
 # `status` lists a resume guide for fresh market research once its `researched` date is this many
