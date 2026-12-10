@@ -65,9 +65,9 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
     if (!artifact) throw new Error(`historical sent artifact unknown: ${frozen.reason ?? "the exact upload selection was not recorded"}; provide an exact known --artifact or explicitly choose --variant for a current-source projection`);
     sourceRevision = frozen.source_revision;
   }
-  // A retained historical artifact, like an exact explicit one, does not depend on current variants.
+  // Frozen history and explicit artifacts or specs do not depend on current variants.
   let ranking: Ranked[] | undefined;
-  if (!variantName && !artifact) {
+  if (!variantName && !artifact && !opts.spec) {
     ranking = listVariants(person, root).map(variant => ({ variant, matched: [...postingTerms].filter(t => resumeTermsOf(variant).has(t)).length })).sort((a, b) => b.matched - a.matched || a.variant.localeCompare(b.variant));
     if (!ranking.length) throw new Error(`${dir}: ${person} has no resume variants to compare`);
     variantName = ranking[0].variant;
