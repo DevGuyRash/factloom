@@ -12,6 +12,7 @@ import { personDir, rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
 import { answerLookup, grantsLeave, LEAVE_QUESTIONS, settles, waitsOn } from "../lib/holds.ts";
 import { addInboxEntry } from "../lib/inbox.ts";
 import { anyActiveRun } from "../lib/runlog.ts";
+import { approvalPassages } from "../lib/standing.ts";
 import { similarity } from "../lib/text.ts";
 import { freeHold } from "../lib/worklist.ts";
 import { POLICIES } from "../lib/schema.ts";
@@ -247,6 +248,7 @@ const command: Command = {
         if (q.section !== section) { section = q.section; console.log(`  ${section}`); }
         // Entries that say how to derive or propose the answer are for you to work out and the person to confirm.
         console.log(`    ${q.id}${/^Derived|\bPropose\b/.test(q.ask) ? " [propose from the records]" : ""}: ${q.ask}`);
+        if (q.id === "consent.standing-approval") for (const line of approvalPassages(person)) console.log(`      ${line}`);
       }
     }
     const defaults = defaultsInEffect(person);

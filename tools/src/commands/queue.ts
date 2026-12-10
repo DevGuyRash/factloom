@@ -10,7 +10,8 @@ import { rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { DATE } from "../lib/schema.ts";
 import { normalizeUrl } from "../lib/text.ts";
-import { approvalOpen, closedOutLine, closeOut, expireOpen, startApplication, worklist } from "../lib/worklist.ts";
+import { approvalAdvice, approvalOpen } from "../lib/standing.ts";
+import { closedOutLine, closeOut, expireOpen, startApplication, worklist } from "../lib/worklist.ts";
 
 /** An onboarding-catalog id: lowercase dotted words, such as prefs.travel or experience.years.python. */
 const CATALOG_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9<>-]+)+$/;
@@ -165,7 +166,7 @@ const command: Command = {
       const count = Math.max(1, Number(flag(a, "count") ?? 1) || 1);
       const { items: work, deferred } = worklist(person, { worker, all: has(a, "all-due") });
       const waiting = !deferred ? "" : approvalOpen(person)
-        ? `${deferred} unfinished application(s) wait for the person's consent.standing-approval answer: ask for it first, since nothing can be sent without it`
+        ? `${deferred} unfinished application(s) wait for the person's consent.standing-approval answer, since nothing can be sent without it: ${approvalAdvice(person)}`
         : `${deferred} more unfinished application(s) are due after today's share: \`queue next --all-due\` hands them out once the leads run out`;
       for (const w of work.slice(0, count)) {
         if (w.kind !== "posting") {

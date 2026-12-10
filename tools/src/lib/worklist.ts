@@ -1,7 +1,6 @@
 import { statSync } from "node:fs";
 import { listApplications, loadRecord, type Application, type Record_ } from "./applications.ts";
 import { appendEvent, writeApplicationNote } from "./application-history.ts";
-import { openCoreQuestions } from "./catalog.ts";
 import { writeDoc } from "./frontmatter.ts";
 import { addDays, answerLookup, deadlineOf, followUpState, holdPlan, pendingPlan } from "./holds.ts";
 import { loadPipelineConfig } from "./pipeline-config.ts";
@@ -10,6 +9,7 @@ import { claimApplication, CLEARED, CLOSED_OUT, EXPIRED, heldClaim, loadQueue, r
 import { rel, repoRoot, today } from "./repo.ts";
 import { DATE, TERMINAL_APPLICATION_STATUS } from "./schema.ts";
 import { requireScamClear, scamBlocked } from "./scam.ts";
+import { approvalOpen } from "./standing.ts";
 import { heldReason, wasSent } from "./stats.ts";
 import { postingLinkKeys } from "./text.ts";
 
@@ -117,9 +117,6 @@ export function worklist(person: string, opts: { worker?: string; all?: boolean 
   });
   return { items: kept, deferred };
 }
-
-/** Whether the person has yet to approve sending their applications without being asked each time. */
-export const approvalOpen = (person: string, root = repoRoot()) => openCoreQuestions(person, root).some((q) => q.id === "consent.standing-approval");
 
 /**
  * Puts a skipped or held application back to drafted, with the reason; one that was sent goes back to submitted. With

@@ -4,7 +4,7 @@ import { rel, repoRoot } from "./repo.ts";
 import { workerRuns } from "./runlog.ts";
 import { pendingSnapshot } from "./stats.ts";
 import { answerLookup, unclearLeave } from "./holds.ts";
-import { approvalOpen } from "./worklist.ts";
+import { approvalAdvice, approvalOpen } from "./standing.ts";
 
 /** When a worker's latest run log was last written, or null before its first activation. */
 export function lastActivity(person: string, worker: string | undefined, root = repoRoot()): number | null {
@@ -20,7 +20,7 @@ export function activationBrief(person: string, since: number | null, root = rep
   const s = pendingSnapshot(person, root);
   const lines: string[] = [];
   const kinds = [...new Set(s.held.map((h) => h.kind ?? "unsorted"))].map((k) => `${k} ${s.held.filter((h) => (h.kind ?? "unsorted") === k).length}`);
-  if (approvalOpen(person, root)) lines.push("first: nothing can be sent until the person answers consent.standing-approval; ask for it");
+  if (approvalOpen(person, root)) lines.push(`first: nothing can be sent until consent.standing-approval is answered; ${approvalAdvice(person, root)}`);
   const unclear = unclearLeave(answerLookup(person, root));
   if (unclear.length) lines.push(`first: record whether these answers let you go ahead (onboarding answer <id> "<their words>" --grants yes|no): ${unclear.join(", ")}`);
   for (const c of s.submitClicked.slice(0, 3)) lines.push(`first: ${c.company} — ${c.role} was clicked but never recorded; check the site, never resend`);
