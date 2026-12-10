@@ -52,13 +52,6 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
   const resumeTermsOf = (name: string) => termsIn(lexicon, contentText(resolveContent(facts, loadVariant(person, name, root))));
   let variantName = chosen ?? recorded;
   let artifact = opts.artifact ? resolve(opts.artifact) : undefined;
-  let ranking: Ranked[] | undefined;
-  if (!variantName && !artifact) {
-    ranking = listVariants(person, root).map(variant => ({ variant, matched: [...postingTerms].filter(t => resumeTermsOf(variant).has(t)).length })).sort((a, b) => b.matched - a.matched || a.variant.localeCompare(b.variant));
-    if (!ranking.length) throw new Error(`${dir}: ${person} has no resume variants to compare`);
-    variantName = ranking[0].variant;
-  }
-
   let spec = opts.spec ? resolve(opts.spec) : undefined;
   let text: string;
   let compared: string;
@@ -71,6 +64,13 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
     artifactIdentity = `${frozen.identity.mode}${frozen.identity.batch_id ? `; batch ${frozen.identity.batch_id}` : ""} (captured at submit click)`;
     if (!artifact) throw new Error(`historical sent artifact unknown: ${frozen.reason ?? "the exact upload selection was not recorded"}; provide an exact known --artifact or explicitly choose --variant for a current-source projection`);
     sourceRevision = frozen.source_revision;
+  }
+  // A retained historical artifact, like an exact explicit one, does not depend on current variants.
+  let ranking: Ranked[] | undefined;
+  if (!variantName && !artifact) {
+    ranking = listVariants(person, root).map(variant => ({ variant, matched: [...postingTerms].filter(t => resumeTermsOf(variant).has(t)).length })).sort((a, b) => b.matched - a.matched || a.variant.localeCompare(b.variant));
+    if (!ranking.length) throw new Error(`${dir}: ${person} has no resume variants to compare`);
+    variantName = ranking[0].variant;
   }
   if (!artifact && !spec && !chosen && existsSync(join(dir, FILE_NAMES.tailoredResume))) spec = join(dir, FILE_NAMES.tailoredResume);
   if (spec) {
