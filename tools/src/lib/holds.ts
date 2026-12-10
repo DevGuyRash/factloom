@@ -1,4 +1,4 @@
-import { loadAnswers, loadCatalog, loadKeptAnswers, sessionAnswersPath } from "./catalog.ts";
+import { loadAnswers, loadCatalog, loadKeptAnswers, sessionAnswersPath, type Answer } from "./catalog.ts";
 import type { Record_ } from "./applications.ts";
 import type { PipelineConfig } from "./pipeline-config.ts";
 import { repoRoot, today } from "./repo.ts";
@@ -12,31 +12,41 @@ const RETRY_KINDS = new Set(["upload", "site", "other", "unsorted"]);
 /** The answer that settles a kind of hold when the hold names none. */
 const KIND_ANSWER: Record<string, string> = { account: "accounts.handling", confirmation: "consent.standing-approval" };
 
+/** An answer as given, with whether it lets the agent go ahead when that was recorded. */
+export type Given = Pick<Answer, "answer" | "grants">;
 /** The answer in effect for a catalog id (this session's, a kept one, or the catalog's default), or undefined. */
-export type AnswerLookup = (id: string) => string | undefined;
+export type AnswerLookup = (id: string) => Given | undefined;
 
 export function answerLookup(person: string, root = repoRoot()): AnswerLookup {
   const session = loadAnswers(sessionAnswersPath(person, root)), kept = loadKeptAnswers(person, root);
   const defaults = new Map(loadCatalog(root).map((e) => [e.id, e.default]));
-  return (id) => session.get(id)?.answer || kept.get(id)?.answer || defaults.get(id) || undefined;
+  return (id) => {
+    const given = [session.get(id), kept.get(id)].find((a) => a?.answer);
+    return given ?? (defaults.get(id) ? { answer: defaults.get(id)! } : undefined);
+  };
 }
 
-/** Questions that ask who takes a step: the answer has to hand it to the agent, or the step stays the person's. */
-const HANDOVERS = new Set(["accounts.handling", "mail.verification"]);
-/** Questions that ask for leave: a refusal is an answer, but not one the agent can go ahead on. */
-const APPROVALS = new Set(["consent.standing-approval", "consent.required-terms"]);
+/** Questions that ask for leave: who takes a step, or whether the agent may act without asking each time. */
+export const LEAVE_QUESTIONS: ReadonlySet<string> = new Set(["accounts.handling", "mail.verification", "consent.standing-approval", "consent.required-terms"]);
 
 /**
- * Whether an answer lets the agent go ahead. One that fills a form's field does, whatever it says. One that hands a
- * step over has to name the agent first and leave no part of it to the person ("the agent signs in; I create the
- * accounts" does not); one that gives leave has to give it.
+ * Whether an answer to one of those gives the agent leave: as recorded with it (`onboarding answer --grants yes|no`),
+ * else when it is one of the plain forms the catalog offers. Anything else is undefined, never guessed from its wording:
+ * "check with me before each one" and "no need to check with me" differ by a word and mean the opposite.
  */
-export function settles(id: string, answer: string | undefined): boolean {
-  if (!answer) return false;
-  if (HANDOVERS.has(id)) return /^\s*(?:yes[,:;]?\s+)?(?:the\s+)?agent\b/i.test(answer) && !/\b(?:the\s+person|person|i|i'll|me)\s+(?:(?:will|would|can|also|always|still|just|only)\s+)?(?:handles?|creates?|signs?|does|do|approves?|keeps?|takes?|reads?|enters?)\b/i.test(answer);
-  if (APPROVALS.has(id)) return !/^\s*(?:no|not|never|none|don'?t|do not|ask|only (?:after|when|if))\b|\bask (?:me|first)\b[^.;]*\b(?:each|every|before)\b/i.test(answer);
-  return true;
+export function grantsLeave(given: Given): boolean | undefined {
+  if (given.grants !== undefined) return given.grants;
+  const text = given.answer.trim().replace(/\.$/, "");
+  if (/^(?:yes|the agent|agent|(?:the )?agent with (?:the|a|your|my) (?:password manager|session password))$/i.test(text)) return true;
+  if (/^(?:no|the person|person)$/i.test(text)) return false;
+  return undefined;
 }
+
+/** Whether an answer lets the agent go ahead: any answer that fills a form's field does, one that gives leave has to give it. */
+export const settles = (id: string, given: Given | undefined): boolean => !!given?.answer && (!LEAVE_QUESTIONS.has(id) || grantsLeave(given) === true);
+
+/** Answered questions of leave that do not say plainly whether they give it: the agent records it from the person's words. */
+export const unclearLeave = (answers: AnswerLookup): string[] => [...LEAVE_QUESTIONS].filter((id) => answers(id) && grantsLeave(answers(id)!) === undefined);
 
 /** The catalog id a held application waits on: the one it names, else the one its kind implies. */
 export const waitsOn = (r: Record_): string | undefined =>
@@ -65,7 +75,7 @@ export function deadlineOf(r: Record_, todayStr = today()): string | undefined {
 
 /** The step a sent application still waits on, in the terms of a hold, so it comes back the same way. */
 export function pendingPlan(r: Record_, answers: AnswerLookup, cfg: PipelineConfig, todayStr = today()): HoldPlan {
-  const held = { ...r, events: [], updated: String(r.pending_since ?? r.updated), hold_kind: r.pending_kind ?? "person-step", waits_on: r.pending_waits_on, hold_unsettled: r.pending_unsettled, hold_refused: undefined, closes: undefined };
+  const held = { ...r, events: [], updated: String(r.pending_since ?? r.updated), hold_kind: r.pending_kind ?? "person-step", waits_on: r.pending_waits_on, hold_unsettled: r.pending_unsettled, hold_refused: r.pending_refused, closes: undefined };
   return holdPlan(held, answers, cfg, todayStr);
 }
 

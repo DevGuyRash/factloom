@@ -18,7 +18,7 @@ import { requireScamClear } from "../lib/scam.ts";
 import { writeSessionAnswers } from "./onboarding.ts";
 import { clearFromMemory } from "../lib/verified-employers.ts";
 import { wasSent } from "../lib/stats.ts";
-import { addDays, answerLookup, HOLD_KINDS, holdDates, settles, waitsOn } from "../lib/holds.ts";
+import { addDays, answerLookup, grantsLeave, HOLD_KINDS, holdDates, settles, waitsOn } from "../lib/holds.ts";
 import { closeHeld, reopenApplication } from "../lib/worklist.ts";
 import { normalizeAt } from "../lib/when.ts";
 import { DATE, APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } from "../lib/schema.ts";
@@ -79,7 +79,7 @@ const command: Command = {
   summary: "Record applications, employer details, contacts, milestones, and notes",
   usage: [
     `resumes app new --company <name> --role <title> [--url U] [--source S] [--site Z] [--requisition R] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N] [--pay-max N] [--pay-period ${PAY_PERIOD_USAGE}] [--distinct-from <dir> --because TEXT] [--worker w] [--person p] ${DETAILS_USAGE}`,
-    "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--no-tailor TEXT] [--no-letter TEXT] [--not-asked <catalog-id,...>] [--not-sent TEXT] [--worker w] [--person p]",
+    "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--no-tailor TEXT] [--no-letter TEXT] [--not-asked <catalog-id,...>] [--not-sent TEXT] [--approved TEXT] [--worker w] [--person p]",
     "resumes app submit <dir> [--confirmation TEXT] [--proof <file>] [--answers <file|->] [--follow-up <days|YYYY-MM-DD>] [--on <date>] [--no-log] [--worker w] [--person p]",
     "resumes app hold <dir> --reason TEXT --tried TEXT [--refused TEXT] [--unsettled TEXT] [--retry TEXT] [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--worker w] [--person p]",
     "resumes app resolve <dir> [--note TEXT] [--no-log] [--person p]",
@@ -223,6 +223,13 @@ const command: Command = {
       const openEssentials = openCoreQuestions(person).filter((q) => q.essential).map((q) => q.id);
       const essentials = openEssentials.filter((id) => !notAsked.has(id)), waived = openEssentials.filter((id) => notAsked.has(id));
       if (essentials.length) missing.push(`the person's essential onboarding answers are open (${essentials.join(", ")}): settle them (onboarding answer); for the ones this form does not ask, pass --not-asked <id,...>; when it asks one, hold it with --kind answer --waits <id>`);
+      // An approval that keeps a say in each application is asked for each one.
+      const approval = answerLookup(person)("consent.standing-approval"), approved = flag(a, "approved")?.trim();
+      if (approval && !settles("consent.standing-approval", approval) && !approved) {
+        missing.push(grantsLeave(approval) === false
+          ? `the person approves each application themselves (consent.standing-approval): pass --approved "<their words for this one>", or hold it with --kind confirmation until they give them`
+          : `consent.standing-approval does not say plainly whether you may send without asking: record it from the person's words (onboarding answer consent.standing-approval "<their words>" --grants yes|no)`);
+      }
       for (const field of ["no-tailor", "no-letter"]) if (has(a, field) && !flag(a, field)?.trim()) throw new Error(`--${field} needs the reason`);
       const untailored = flag(a, "no-tailor") ?? (data.untailored_reason as string | undefined);
       const noLetter = flag(a, "no-letter") ?? (data.no_letter_reason as string | undefined);
@@ -239,7 +246,7 @@ const command: Command = {
       }
       withArtifactLock(app.dir, () => {
         const submission_artifact = freezeSubmissionArtifact(app.dir, data, artifact);
-        writeDoc(app.recordPath!, { ...data, submission_artifact, submit_clicked: stamp(), ...(notSent ? { not_sent_check: notSent } : {}), ...(waived.length ? { questions_not_asked: waived } : {}), updated: today(), ...(untailored ? { untailored_reason: untailored } : {}), ...(noLetter ? { no_letter_reason: noLetter } : {}) }, body);
+        writeDoc(app.recordPath!, { ...data, submission_artifact, submit_clicked: stamp(), ...(notSent ? { not_sent_check: notSent } : {}), ...(approved ? { approved_by_person: approved } : {}), ...(waived.length ? { questions_not_asked: waived } : {}), updated: today(), ...(untailored ? { untailored_reason: untailored } : {}), ...(noLetter ? { no_letter_reason: noLetter } : {}) }, body);
       });
       log("note", `submitting ${label(app)}`);
       console.log(`${rel(app.dir)}: submit marked; run app submit as soon as the site confirms`);
@@ -322,8 +329,8 @@ const command: Command = {
       const id = waitsOn({ ...record, hold_kind: kind, waits_on: waits });
       const refused = flag(a, "refused")?.trim(), unsettled = flag(a, "unsettled")?.trim();
       // A sign-in, sign-up, or emailed code the person handed to the agent is attempted, and held only on a refusal.
-      if (kind === "account" && !refused && settles("accounts.handling", answers("accounts.handling"))) {
-        throw new Error('accounts.handling hands sign-ins and new accounts to you: attempt the sign-in or sign-up (and read the emailed code when mail.verification is yours), and hold only with --refused "<what your host or the site said when it refused, or that no mail route works>"');
+      if (kind === "account" && !refused && !unsettled && settles("accounts.handling", answers("accounts.handling"))) {
+        throw new Error('accounts.handling hands sign-ins and new accounts to you: attempt the sign-in or sign-up (and read the emailed code when mail.verification is yours), and hold only with --refused "<what your host or the site said when it refused, or that no mail route works>", or with --unsettled "<the part their answer keeps for them>"');
       }
       if (id && !refused && !unsettled && settles(id, answers(id))) {
         throw new Error(`${id} is already answered (onboarding find, or the session's answers): use the answer and finish the application. Hold only for what it leaves open, with --unsettled "<what this form needs that the answer does not cover>"`);
@@ -331,7 +338,7 @@ const command: Command = {
       if (wasSent(record)) {
         // Sent, with a step still to come (an assessment, an account at the employer): it stays submitted, and keeps
         // what the step waits on, so an answer that settles it points back here.
-        note(app, `pending — ${reason}${due ? ` (due ${due})` : ""}`, { pending: reason, pending_kind: kind, pending_waits_on: waits, pending_unsettled: unsettled, pending_since: today(), due }, {}, answersFile);
+        note(app, `pending — ${reason}${due ? ` (due ${due})` : ""}`, { pending: reason, pending_kind: kind, pending_waits_on: waits, pending_unsettled: unsettled, pending_refused: refused, pending_since: today(), step_claim: undefined, due }, {}, answersFile);
         log("note", `${label(app)}: sent, pending ${reason}${due ? ` (due ${due})` : ""}`);
         console.log(`${rel(app.dir)} stays ${status}; pending: ${reason}${due ? ` (due ${due})` : ""}`);
         return 0;
@@ -395,19 +402,25 @@ const command: Command = {
       const { data } = loadRecord(app);
       if (data.status !== "submitted") throw new Error(`${rel(app.dir)} is ${data.status}; only a sent application without an answer is followed up`);
       if (!none) requireScamClear(data, "Following up");
-      // Two workers handed the same follow-up, or one that lost its place, must not write to someone twice in a day.
-      if (!none && Array.isArray(data.events) && data.events.some((e) => e?.kind === "followed-up" && e.on?.slice(0, 10) === today())) throw new Error(`${rel(app.dir)} was already followed up today; the next one is ${data.follow_up ?? "none"}`);
       if (none) {
-        note(app, `no follow-up — ${none}`, { follow_up: undefined, follow_up_claim: undefined });
+        note(app, `no follow-up — ${none}`, { follow_up: undefined, step_claim: undefined });
         console.log(`${rel(app.dir)}: no follow-up (${none})`);
         return 0;
       }
+      if (sent && data.pending === "send the drafted follow-up") {
+        // The draft was this follow-up, already counted and dated: sending it finishes the step.
+        note(app, `drafted follow-up sent — ${sent}`, { pending: undefined, pending_kind: undefined, pending_since: undefined, step_claim: undefined }, { kind: "pending-resolved" });
+        console.log(`${rel(app.dir)}: drafted follow-up sent — ${sent}; ${data.follow_up ? `next follow-up ${data.follow_up}` : "no further follow-up"}`);
+        return 0;
+      }
+      // Two workers handed the same follow-up, or one that lost its place, must not write to someone twice in a day.
+      if (!none && Array.isArray(data.events) && data.events.some((e) => e?.kind === "followed-up" && e.on?.slice(0, 10) === today())) throw new Error(`${rel(app.dir)} was already followed up today; the next one is ${data.follow_up ?? "none"}`);
       const cfg = loadPipelineConfig();
       const count = (Array.isArray(data.events) ? data.events.filter((e) => e?.kind === "followed-up").length : 0) + 1;
       const last = has(a, "last") || (!next && count >= cfg.follow_up_limit);
       const followUp = last ? undefined : next && DATE.test(next) ? next : addDays(today(), next ? Number(next) : cfg.follow_up_days);
       const what = sent ? `follow-up ${count} sent — ${sent}` : `follow-up ${count} drafted for the person to send`;
-      note(app, what, { follow_up: followUp, follow_up_claim: undefined, ...(drafted && !data.pending ? { pending: "send the drafted follow-up", pending_kind: "person-step", pending_since: today() } : {}) }, { kind: "followed-up" });
+      note(app, what, { follow_up: followUp, step_claim: undefined, ...(drafted && !data.pending ? { pending: "send the drafted follow-up", pending_kind: "person-step", pending_since: today() } : {}) }, { kind: "followed-up" });
       log("note", `${label(app)}: ${what}`);
       console.log(`${rel(app.dir)}: ${what}; ${followUp ? `next follow-up ${followUp}` : "no further follow-up"}`);
       return 0;
@@ -422,7 +435,7 @@ const command: Command = {
       if (!wasSent(data) || !data.pending) throw new Error(`${rel(app.dir)} has no pending step to resolve (a held application is finished with app reopen or app submit)`);
       const done = String(data.pending);
       const text = flag(a, "note");
-      note(app, `pending step done — ${done}${text ? ` — ${text}` : ""}`, { pending: undefined, pending_kind: undefined, pending_waits_on: undefined, pending_unsettled: undefined, pending_since: undefined, due: undefined }, { kind: "pending-resolved" });
+      note(app, `pending step done — ${done}${text ? ` — ${text}` : ""}`, { pending: undefined, pending_kind: undefined, pending_waits_on: undefined, pending_unsettled: undefined, pending_refused: undefined, pending_since: undefined, step_claim: undefined, due: undefined }, { kind: "pending-resolved" });
       log("note", `${label(app)}: pending step done, ${done}`);
       console.log(`${rel(app.dir)}: pending step done (${done})`);
       return 0;

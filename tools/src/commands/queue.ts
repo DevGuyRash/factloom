@@ -187,10 +187,10 @@ const command: Command = {
       if (!ref) throw new Error(`queue ${sub} needs <url|#>`);
       const { items } = loadQueue(person);
       const queued = items.some((i) => normalizeUrl(i.url) === normalizeUrl(ref)) || /^\d+$/.test(ref) ? items.find((i) => i.url === resolveUrl(items, ref)) : undefined;
-      const started = sub !== "start" || !queued ? null : findDuplicate(person, { url: queued.url, source: queued.source });
-      if (sub === "start" && (!queued || started?.app.record?.status === "blocked")) {
+      const started = sub !== "start" || !queued ? null : queued.application ? findApplication(person, queued.application) : findDuplicate(person, { url: queued.url, source: queued.source })?.app ?? null;
+      if (sub === "start" && (!queued || started?.record?.status === "blocked")) {
         // An unfinished application (held, or started and left) goes back to being this worker's work in progress.
-        const app = started?.app ?? findApplication(person, ref);
+        const app = started ?? findApplication(person, ref);
         const by = startApplication(person, app, worker);
         if (by) {
           console.error(`${rel(app.dir)} is being worked by ${by.worker ? `worker ${by.worker}` : "the unnamed worker"} (claimed ${by.claimed}); take something else (queue next)`);

@@ -59,6 +59,7 @@ Answers kept across sessions, keyed by the ids in the onboarding catalog. Sessio
 
 ### consent.standing-approval
 - Answer: "Upload my resume and cover letters and enter my contact details and saved answers on the forms of employers whose postings pass screening."
+- Grants: yes
 - Policy: person
 - Confirmed: 2026-09-01
 
@@ -100,6 +101,7 @@ Answers kept across sessions, keyed by the ids in the onboarding catalog. Sessio
 
 ### accounts.handling
 - Answer: The person: hold sign-ins and new accounts for Jordan
+- Grants: no
 - Policy: confirm
 - Confirmed: 2026-09-01
 
@@ -150,6 +152,7 @@ Answers kept across sessions, keyed by the ids in the onboarding catalog. Sessio
 
 ### consent.required-terms
 - Answer: Yes: accept privacy notices and application-system terms that a form requires; hold arbitration agreements for Jordan
+- Grants: yes
 - Policy: confirm
 - Confirmed: 2026-09-01
 

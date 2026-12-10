@@ -31,9 +31,9 @@ function revisitedToday(app: Application, todayStr: string): boolean {
   return now.some((k) => k === "reopened" || k === "followed-up") || (app.name.slice(0, 10) < todayStr && now.some((k) => k === "held" || k === "skipped"));
 }
 
-/** The claim another worker holds on a due follow-up, which has no queue entry of its own. */
-function followUpClaim(r: Record_, worker: string | undefined, leaseMinutes: number): Claim | null {
-  const c = r.follow_up_claim as { worker?: string; claimed?: string } | undefined;
+/** The claim another worker holds on what a sent application still needs (a follow-up, a pending step): the queue has no entry for it. */
+function stepClaim(r: Record_, worker: string | undefined, leaseMinutes: number): Claim | null {
+  const c = r.step_claim as { worker?: string; claimed?: string } | undefined;
   const at = Date.parse(c?.claimed ?? "");
   return c && c.worker !== worker && Number.isFinite(at) && Date.now() - at < leaseMinutes * 60000 ? { worker: c.worker, claimed: c.claimed! } : null;
 }
@@ -91,11 +91,12 @@ export function worklist(person: string, opts: { worker?: string; all?: boolean 
       if (unverified) add("verify", rank, app.name.slice(0, 10), why, `${clicked}verify the employer (risk show ${dir}), then risk resolve and ${start}; app skip when it cannot be verified`);
       else add("held", rank, app.name.slice(0, 10), why, `${clicked}open the posting: app skip if it has closed, else ${start} and finish it`);
     } else {
+      if (stepClaim(r, opts.worker, cfg.queue_lease_minutes)) continue;
       if (r.pending && wasSent(r) && !TERMINAL_APPLICATION_STATUS.includes(r.status)) {
         const plan = pendingPlan(r, answers, cfg, todayStr);
-        if (plan.state === "ready") add("pending", plan.freed ? RANK.freed : RANK.retry, String(r.pending_since ?? r.updated), [`sent; still to do: ${String(r.pending).slice(0, 300)}`, ...(plan.freed ? [plan.why] : [])], `do the step and app resolve ${dir}, or app hold it again with what is still in the way; app resolve with a note when it no longer matters`);
+        if (plan.state === "ready") add("pending", plan.freed ? RANK.freed : RANK.retry, String(r.pending_since ?? r.updated), [`sent; still to do: ${String(r.pending).slice(0, 300)}`, ...(plan.freed ? [plan.why] : [])], `${start}, do the step, and app resolve ${dir}, or app hold it again with what is still in the way; app resolve with a note when it no longer matters`);
       }
-      if (followUpState(r, cfg, todayStr) !== "due" || followUpClaim(r, opts.worker, cfg.queue_lease_minutes)) continue;
+      if (followUpState(r, cfg, todayStr) !== "due") continue;
       const why = [`follow up by ${r.follow_up}`];
       if (unverified) add("verify", RANK.followUp, r.follow_up!, why, `verify the employer before writing (risk show ${dir}), then risk resolve; or app follow-up ${dir} --none "<why>"`);
       else add("follow-up", RANK.followUp, r.follow_up!, why, `${start}, draft follow-up ${dir}, send it as followups.cadence and mail.replies allow, then app follow-up ${dir} --sent "<to whom>" (or --none "<why>")`);
@@ -137,20 +138,22 @@ export function reopenApplication(app: Application, reason: string, keepHold = f
 
 /**
  * Takes up an unfinished application: claims it in the queue for this worker, so others leave it alone and it comes
- * back if this worker stops, and reopens it when it was held, both under the queue's lock. A due follow-up on a sent
- * one is claimed on its record. Returns the claim another worker holds on it instead.
+ * back if this worker stops, and reopens it when it was held, both under the queue's lock. A pending step or
+ * due follow-up on a sent one is claimed on its record. Returns the claim another worker holds on it instead.
  */
 export function startApplication(person: string, app: Application, worker: string | undefined, root = repoRoot()): Claim | null {
   return withQueueLock(person, root, () => {
     const { data, body } = loadRecord(app);
-    requireScamClear(data, "Taking up an application");
     const cfg = loadPipelineConfig(root);
-    if (followUpState(data, cfg) === "due") {
-      const by = followUpClaim(data, worker, cfg.queue_lease_minutes);
-      if (!by) writeDoc(app.recordPath!, { ...data, follow_up_claim: { ...(worker ? { worker } : {}), claimed: new Date().toISOString() } }, body);
+    const pending = !!data.pending && wasSent(data) && !TERMINAL_APPLICATION_STATUS.includes(data.status);
+    const followUp = followUpState(data, cfg) === "due";
+    if (!pending) requireScamClear(data, "Taking up an application");
+    if (pending || followUp) {
+      const by = stepClaim(data, worker, cfg.queue_lease_minutes);
+      if (!by) writeDoc(app.recordPath!, { ...data, step_claim: { ...(worker ? { worker } : {}), claimed: new Date().toISOString() } }, body);
       return by;
     }
-    if (wasSent(data) || (data.status !== "drafted" && data.status !== "blocked")) throw new Error(`${rel(app.dir, root)} is ${data.status}; only held and unfinished applications, and due follow-ups, are taken up`);
+    if (wasSent(data) || (data.status !== "drafted" && data.status !== "blocked")) throw new Error(`${rel(app.dir, root)} is ${data.status}; only held and unfinished applications, pending steps, and due follow-ups are taken up`);
     const by = claimApplication(person, { ...app, record: data }, worker, root);
     if (by) return by;
     if (data.status === "blocked") reopenApplication(app, `taken up again${data.waits_on ? ` (waited on ${data.waits_on})` : ""}`, true);
@@ -161,7 +164,7 @@ export function startApplication(person: string, app: Application, worker: strin
 /** Clears what a hold said its answer left open, once that answer has changed, so the application is tried with it. */
 export function freeHold(app: Application): void {
   const { data, body } = loadRecord(app);
-  for (const key of ["hold_unsettled", "hold_refused", "pending_unsettled"]) delete data[key];
+  for (const key of ["hold_unsettled", "hold_refused", "pending_unsettled", "pending_refused"]) delete data[key];
   writeDoc(app.recordPath!, data, body);
 }
 

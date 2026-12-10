@@ -11,7 +11,8 @@ export type Policy = (typeof POLICIES)[number];
 /** `default`: the answer used until the person gives another, so the entry is named once rather than asked. */
 export type CatalogEntry = { id: string; core: boolean; essential: boolean; section: string; ask: string; seenAs?: string; shape?: string; policy: Policy; local: boolean; default?: string };
 /** `phrasings`: the questions as forms worded them that this answer settled, so `onboarding find` matches the next one. */
-export type Answer = { id: string; answer: string; policy: Policy; confirmed?: string; notes?: string; source?: string; phrasings?: string[] };
+/** `grants`: for a question that asks for leave (`holds.ts` lists them), whether the answer lets the agent go ahead. */
+export type Answer = { id: string; grants?: boolean; answer: string; policy: Policy; confirmed?: string; notes?: string; source?: string; phrasings?: string[] };
 
 const field = (block: string, name: string) => block.match(new RegExp(`^- ${name}:[ \\t]*(.*)$`, "m"))?.[1].trim();
 
@@ -44,7 +45,7 @@ function catalogEntries(path: string): CatalogEntry[] {
   return out;
 }
 
-const ANSWER_FIELDS = ["Answer", "Policy", "Confirmed", "Notes", "Source", "Phrasings"];
+const ANSWER_FIELDS = ["Answer", "Grants", "Policy", "Confirmed", "Notes", "Source", "Phrasings"];
 
 /** Phrasings are kept quoted and separated by semicolons: `"Do you need sponsorship?"; "Will you require a visa?"`. */
 const parsePhrasings = (text: string | undefined) => text ? [...text.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\"/g, '"')) : undefined;
@@ -75,6 +76,7 @@ export function parseAnswers(text: string): Map<string, Answer> {
     const f = answerFields(block);
     out.set(id, {
       id, answer: f.get("Answer") ?? "", policy: (f.get("Policy") as Policy) ?? "confirm",
+      ...(/^(?:yes|no)$/i.test(f.get("Grants") ?? "") ? { grants: /^yes$/i.test(f.get("Grants")!) } : {}),
       confirmed: f.get("Confirmed") || undefined, notes: f.get("Notes") || undefined, source: f.get("Source") || undefined,
       ...(parsePhrasings(f.get("Phrasings"))?.length ? { phrasings: parsePhrasings(f.get("Phrasings")) } : {}),
     });
@@ -83,7 +85,7 @@ export function parseAnswers(text: string): Map<string, Answer> {
 }
 
 export const formatAnswer = (a: Answer) =>
-  [`### ${a.id}`, `- Answer: ${a.answer}`, `- Policy: ${a.policy}`, ...(a.confirmed !== undefined ? [`- Confirmed: ${a.confirmed}`] : []),
+  [`### ${a.id}`, `- Answer: ${a.answer}`, ...(a.grants !== undefined ? [`- Grants: ${a.grants ? "yes" : "no"}`] : []), `- Policy: ${a.policy}`, ...(a.confirmed !== undefined ? [`- Confirmed: ${a.confirmed}`] : []),
    ...(a.notes ? [`- Notes: ${a.notes}`] : []), ...(a.source ? [`- Source: ${a.source}`] : []),
    ...(a.phrasings?.length ? [`- Phrasings: ${formatPhrasings(a.phrasings)}`] : [])].join("\n");
 

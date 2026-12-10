@@ -6,6 +6,7 @@ import { findApplication, type Record_ } from "../../src/lib/applications.ts";
 import { readDoc, writeDoc } from "../../src/lib/frontmatter.ts";
 import { hostOf, resolveScam } from "../../src/lib/scam.ts";
 import { loadCatalog } from "../../src/lib/catalog.ts";
+import { LEAVE_QUESTIONS } from "../../src/lib/holds.ts";
 import { fileURLToPath } from "node:url";
 
 export const REAL_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -39,6 +40,6 @@ export function verifyFixtureApplication(root: string, ref: string): void {
 /** Saved answers for every essential onboarding question, so a fixture person can reach the submit click. */
 export function answerEssentials(root: string, person = "pat-lee"): void {
   const ids = loadCatalog(root).filter((e) => e.essential).map((e) => e.id);
-  const blocks = ids.map((id) => `### ${id}\n- Answer: Fixture answer\n- Policy: auto\n- Confirmed: 2026-01-01`);
+  const blocks = ids.map((id) => `### ${id}\n- Answer: Fixture answer\n${LEAVE_QUESTIONS.has(id) ? "- Grants: yes\n" : ""}- Policy: auto\n- Confirmed: 2026-01-01`);
   writeFileSync(join(root, "people", person, "answers.md"), `---\ntype: answers\nperson: ${person}\n---\n\n# Answers\n\n${blocks.join("\n\n")}\n`);
 }

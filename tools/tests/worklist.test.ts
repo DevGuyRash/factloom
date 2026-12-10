@@ -5,7 +5,7 @@ import { readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { readDoc, writeDoc } from "../src/lib/frontmatter.ts";
-import { settles } from "../src/lib/holds.ts";
+import { grantsLeave } from "../src/lib/holds.ts";
 import type { QueueItem } from "../src/lib/queue.ts";
 import { answerEssentials, makeFixture, REAL_ROOT, verifyFixtureApplication } from "./helpers/fixture.ts";
 
@@ -190,6 +190,10 @@ test("applications without a link each have their own place in the queue, and th
     cli(["app", "hold", dir, "--reason", "stuck", "--tried", "asked for the link", "--kind", "site"]);
     age(fx, dir, 2);
     cli(["queue", "start", dir]);
+    cli(["app", "hold", dir, "--reason", "stuck", "--tried", "asked again", "--kind", "site"]);
+    age(fx, dir, 8);
+    cli(["queue", "start", company === "Acme" ? "1" : "2"]);
+    assert.equal(readDoc<any>(recordPath(fx, dir)).data.status, "drafted", "taken up by its number too");
     return dir;
   });
   cli(["app", "submit", dirs[0]]);
@@ -197,26 +201,38 @@ test("applications without a link each have their own place in the queue, and th
   assert.match(cli(["queue", "next"]).out, /nothing left to work/);
 }));
 
-test("an answer that keeps a step or refuses leave never sends the agent ahead", () => {
-  const cases: [string, string, boolean][] = [
-    ["accounts.handling", "The agent with a session password", true],
-    ["accounts.handling", "The agent creates accounts for the person and signs in with a session password", true],
-    ["accounts.handling", "Agent handles authorized sign-ins; person handles creation of credentials", false],
-    ["accounts.handling", "Agent signs in; I create the accounts myself", false],
-    ["accounts.handling", "not the agent, I'll do it", false],
-    ["accounts.handling", "The person", false],
-    ["mail.verification", "the agent", true],
-    ["mail.verification", "Agent may read the newest relevant verification email in the signed-in session", true],
-    ["mail.verification", "the person", false],
-    ["consent.standing-approval", "I approve applications to any employer that passes screening", true],
-    ["consent.standing-approval", "No, ask me before each application", false],
-    ["consent.required-terms", "Yes, except arbitration", true],
-    ["consent.required-terms", "No", false],
-    ["background.drivers-license", "No", true],
-    ["consent.sms", "No", true],
-  ];
-  for (const [id, answer, expected] of cases) assert.equal(settles(id, answer), expected, `${id}: ${answer}`);
-});
+test("leave to act is a recorded yes or no, never read out of the person's wording", fixture((fx, cli, hold) => {
+  for (const words of ["Check with me before sending each one", "I approve; don't ask me each time", "Fill them in, but I press submit myself"]) {
+    assert.match(cli(["onboarding", "answer", "consent.standing-approval", words], 2).err, /--grants yes[\s\S]*--grants no/, words);
+  }
+  assert.match(cli(["onboarding", "answer", "background.drivers-license", "No", "--grants", "yes"], 2).err, /--grants takes yes or no, and goes with/);
+  const plain: [string, boolean | undefined][] = [["Yes", true], ["The agent", true], ["the agent with a session password", true], ["No", false], ["The person", false], ["not the agent, I'll do it", undefined], ["The agent signs in, but leave new accounts to the person", undefined]];
+  for (const [answer, expected] of plain) assert.equal(grantsLeave({ answer }), expected, answer);
+
+  // Refused: a confirmation may be held, and each application goes out only on the person's own words for it.
+  cli(["onboarding", "answer", "consent.standing-approval", "Check with me before sending each one", "--grants", "no", "--save"]);
+  const dir = hold("Acme", ["--kind", "confirmation"]);
+  age(fx, dir, 2);
+  assert.match(cli(["queue", "next"]).out, /nothing left to work/);
+  cli(["app", "reopen", dir, "--reason", "they are here"]);
+  const submitting = ["app", "submitting", dir, "--no-tailor", "no upload", "--no-letter", "no place for one"];
+  assert.match(cli(submitting, 1).err, /approves each application themselves/);
+  cli([...submitting, "--approved", "yes, send Acme"]);
+  assert.equal(readDoc<any>(recordPath(fx, dir)).data.approved_by_person, "yes, send Acme");
+
+  // Given: the same words would have said the opposite, but the recorded yes is what counts, and it carries over.
+  cli(["onboarding", "answer", "consent.standing-approval", "I approve; don't ask me each time", "--grants", "yes", "--save"]);
+  cli(["run", "end"]);
+  cli(["onboarding", "start", "--fresh"]);
+  assert.match(cli(["app", "hold", dir, "--reason", "confirm", "--tried", "x", "--kind", "confirmation"], 1).err, /already answered/);
+
+  // An answer written before this was recorded is neither: nothing is sent on it until someone records which it is.
+  fx.write("people/pat-lee/session.local.md", "---\ntype: session-answers\nperson: pat-lee\n---\n\n### consent.standing-approval\n- Answer: Go for it\n- Policy: person\n");
+  const other = cli(["app", "new", "--company", "Beta", "--role", "Analyst", "--url", "https://beta.example/jobs/1"]).out.trim();
+  verifyFixtureApplication(fx.root, other);
+  assert.match(cli(["app", "submitting", other, "--no-tailor", "x", "--no-letter", "x"], 1).err, /does not say plainly/);
+  assert.match(cli(["run", "start"]).err, /first: record whether these answers let you go ahead .*consent\.standing-approval/);
+}));
 
 test("a deadline brings a hold back before it passes, and stays with the application while it is worked", fixture((fx, cli, hold) => {
   const dir = hold("Acme", ["--kind", "person-step", "--due", day(2)]);
@@ -241,7 +257,15 @@ test("a step a sent application waits on comes back as work until it is resolved
   assert.match(cli(["queue", "next"]).out, /nothing left to work/);
   assert.match(cli(["onboarding", "answer", "availability.interview-times", "Weekday mornings", "--ask", "When can you interview?"]).out, /sent applications with a step waiting on availability\.interview-times/);
   assert.match(cli(["queue", "next"]).out, /^\[pending\] Acme[\s\S]*the recruiter asks for interview times[\s\S]*app resolve/);
+  cli(["queue", "start", dir, "--worker", "chrome"]);
+  assert.match(cli(["queue", "next", "--worker", "brave"]).out, /nothing left to work/, "one worker does it");
+  assert.match(cli(["queue", "start", dir, "--worker", "brave"], 1).err, /being worked by worker chrome/);
   cli(["app", "resolve", dir]);
+  assert.match(cli(["queue", "next"]).out, /nothing left to work/);
+
+  // A step the host refused waits its turn instead of coming straight back.
+  cli(["onboarding", "answer", "accounts.handling", "The agent with a session password"]);
+  cli(["app", "hold", dir, "--reason", "needs an account at the employer", "--kind", "account", "--refused", "the host forbids account creation"]);
   assert.match(cli(["queue", "next"]).out, /nothing left to work/);
 }));
 
@@ -268,7 +292,7 @@ test("an open essential question stops only the forms that ask it", fixture((fx,
   fx.write("people/pat-lee/session.local.md", "---\ntype: session-answers\nperson: pat-lee\n---\n");
   without("consent.standing-approval");
   assert.match(cli([...submitting, "--not-asked", "driving.record,consent.standing-approval"], 1).err, /open \(consent\.standing-approval\)/, "the approval covers every form");
-  cli(["onboarding", "answer", "consent.standing-approval", "Yes, apply for me"]);
+  cli(["onboarding", "answer", "consent.standing-approval", "Yes, apply for me", "--grants", "yes"]);
   cli([...submitting, "--not-asked", "driving.record"]);
 }));
 
@@ -298,10 +322,16 @@ test("a follow-up that is due is handed out, recorded, spaced, and ended; a moot
   age(fx, dir, 7);
   assert.match(cli(["app", "follow-up", dir, "--sent", "Kim, by email"]).out, /no further follow-up/, "two at most by default");
   assert.equal(readDoc<any>(recordPath(fx, dir)).data.follow_up, undefined);
+
+  const draft = sent("Epsilon", mail, day(0));
+  assert.match(cli(["app", "follow-up", draft, "--drafted"]).out, /drafted for the person to send/);
+  assert.match(cli(["status"]).out, /send the drafted follow-up/);
+  assert.match(cli(["app", "follow-up", draft, "--sent", "Kim, by the person"]).out, new RegExp(`drafted follow-up sent .*next follow-up ${day(7)}`));
+  assert.doesNotMatch(cli(["status"]).out, /send the drafted follow-up/);
 }));
 
 test("an accounts answer that splits the work leaves the person's part to the person", fixture((fx, cli, hold) => {
-  cli(["onboarding", "answer", "accounts.handling", "Agent handles sign-ins; person handles creation of credentials"]);
+  cli(["onboarding", "answer", "accounts.handling", "Agent handles sign-ins; person handles creation of credentials", "--grants", "no"]);
   const dir = hold("Acme", ["--kind", "account"]);
   age(fx, dir, 2);
   assert.match(cli(["queue", "next"]).out, /nothing left to work/);

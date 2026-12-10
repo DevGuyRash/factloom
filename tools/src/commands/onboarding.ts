@@ -9,7 +9,7 @@ import { withFileLock } from "../lib/lock.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { skipsByRule } from "../lib/queue.ts";
 import { personDir, rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
-import { answerLookup, settles, waitsOn } from "../lib/holds.ts";
+import { answerLookup, grantsLeave, LEAVE_QUESTIONS, settles, waitsOn } from "../lib/holds.ts";
 import { addInboxEntry } from "../lib/inbox.ts";
 import { anyActiveRun } from "../lib/runlog.ts";
 import { similarity } from "../lib/text.ts";
@@ -73,7 +73,7 @@ export function writeSessionAnswers(person: string, fresh = false): { count: num
     const previousDate = existsSync(sessionPath) ? String(peek(sessionPath)?.session ?? "") : "";
     const merged = new Map<string, Answer>();
     // Notes (per-employer exceptions, wording for free-text fields) travel with their answers.
-    for (const x of saved.values()) if (x.answer) merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes, source: x.source, phrasings: x.phrasings });
+    for (const x of saved.values()) if (x.answer) merged.set(x.id, { id: x.id, answer: x.answer, grants: x.grants, policy: x.policy, notes: x.notes, source: x.source, phrasings: x.phrasings });
     let carried = 0;
     for (const x of previous.values()) {
       // A default is the catalog's, not the person's: it is written fresh below, so a changed default takes effect.
@@ -82,7 +82,7 @@ export function writeSessionAnswers(person: string, fresh = false): { count: num
       const newerSaved = s?.confirmed && previousDate && s.confirmed > previousDate;
       if (newerSaved) continue;
       if (s?.answer !== x.answer) carried++;
-      merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes ?? (s?.answer === x.answer ? s.notes : undefined), source: x.source, phrasings: unionPhrasings(x.phrasings, s?.phrasings) });
+      merged.set(x.id, { id: x.id, answer: x.answer, grants: x.grants, policy: x.policy, notes: x.notes ?? (s?.answer === x.answer ? s.notes : undefined), source: x.source, phrasings: unionPhrasings(x.phrasings, s?.phrasings) });
     }
     const defaulted: string[] = [];
     for (const e of catalog.values()) {
@@ -106,7 +106,7 @@ export function writeSessionAnswers(person: string, fresh = false): { count: num
 const command: Command = {
   name: "onboarding",
   summary: "Show open core questions, start the session-answers file, record answers",
-  usage: 'resumes onboarding [--person p] | onboarding start [--fresh] [--person p] | onboarding find "<question as asked>" [--person p] | onboarding answer <catalog-id> <answer> [--seen "<question as asked>"] [--ask "<question for any employer>"] [--notes <text>] [--policy auto|confirm|ask|person] [--free-text] [--save] [--person p]',
+  usage: 'resumes onboarding [--person p] | onboarding start [--fresh] [--person p] | onboarding find "<question as asked>" [--person p] | onboarding answer <catalog-id> <answer> [--seen "<question as asked>"] [--ask "<question for any employer>"] [--notes <text>] [--policy auto|confirm|ask|person] [--grants yes|no] [--free-text] [--save] [--person p]',
   run(argv) {
     const a = parseArgs(argv, ["save", "fresh", "free-text"]);
     const person = resolvePerson(flag(a, "person"));
@@ -158,6 +158,14 @@ const command: Command = {
       if (!POLICIES.includes(policy)) { console.error(`policy must be one of ${POLICIES.join(", ")}`); return 2; }
       const seen = flag(a, "seen")?.trim();
       const answer = words.join(" ");
+      // Leave to act is recorded as a yes or no beside the person's words, never read out of them later.
+      const said = flag(a, "grants")?.toLowerCase();
+      if (has(a, "grants") && (!LEAVE_QUESTIONS.has(id) || (said !== "yes" && said !== "no"))) { console.error(`--grants takes yes or no, and goes with ${[...LEAVE_QUESTIONS].join(", ")}`); return 2; }
+      const grants = LEAVE_QUESTIONS.has(id) ? (said ? said === "yes" : grantsLeave({ answer })) : undefined;
+      if (LEAVE_QUESTIONS.has(id) && grants === undefined) {
+        console.error(`say whether this answer lets you go ahead without the person: --grants yes when it does, within whatever limits their words set, or --grants no when they keep the step or a say in each case. Go by their words, and ask them when those leave it open.`);
+        return 2;
+      }
       if (!entry) {
         // A question the catalog lacks becomes an entry worded for any employer, so every later form finds this answer;
         // an id made up on the spot without one is never found again.
@@ -179,8 +187,9 @@ const command: Command = {
         return 2;
       }
       // Other workers may be answering at the same moment: read and write the answer files under one lock.
+      const given = { answer, ...(grants !== undefined ? { grants } : {}) };
       const before = answerLookup(person)(id);
-      const changed = before !== answer;
+      const changed = before?.answer !== answer || (LEAVE_QUESTIONS.has(id) && before.grants !== grants);
       const notes = withAnswersLock(person, () => {
         // Notes stay with an answer until replaced (--notes "<text>") or cleared (--notes "").
         const sessionPrev = loadAnswers(sessionPath).get(id), savedPrev = loadAnswers(savedPath).get(id);
@@ -188,14 +197,14 @@ const command: Command = {
         const phrasings = unionPhrasings(sessionPrev?.phrasings ?? savedPrev?.phrasings, seen ? [seen] : undefined);
         // The person's own answer replaces a default, and with it the default's source.
         const source = sessionPrev?.source === DEFAULT_SOURCE ? undefined : sessionPrev?.source;
-        upsert(sessionPath, sessionHeader(person), formatAnswer({ id, answer, policy, notes, source, phrasings }), id);
+        upsert(sessionPath, sessionHeader(person), formatAnswer({ ...given, id, policy, notes, source, phrasings }), id);
         if (has(a, "save")) {
           // A private detail is kept, but only in the git-ignored private file, never in the committed answers file.
           const keepPath = entry?.local ? privateAnswersPath(person) : savedPath;
           const header = entry?.local ? `---\ntype: private\nperson: ${person}\n---\n\n# Private details (kept out of git)\n` : `---\ntype: answers\nperson: ${person}\n---\n\n# Answers\n`;
           const keptPrev = loadAnswers(keepPath).get(id);
           const savedNotes = flag(a, "notes") ?? notes ?? keptPrev?.notes;
-          upsert(keepPath, header, formatAnswer({ id, answer, policy, confirmed: today(), notes: savedNotes, source: keptPrev?.source, phrasings: unionPhrasings(keptPrev?.phrasings, phrasings) }), id);
+          upsert(keepPath, header, formatAnswer({ ...given, id, policy, confirmed: today(), notes: savedNotes, source: keptPrev?.source, phrasings: unionPhrasings(keptPrev?.phrasings, phrasings) }), id);
         }
         return notes;
       });
@@ -204,11 +213,11 @@ const command: Command = {
       // (`app hold --unsettled`, `--refused`) is freed only when the answer changed.
       const apps = listApplications(person);
       const waiting = apps.filter((x) => x.record?.status === "blocked" && waitsOn(x.record) === id);
-      if (changed && settles(id, answer)) for (const x of waiting) if (x.record!.hold_unsettled || x.record!.hold_refused) freeHold(x);
-      const freed = settles(id, answer) ? waiting.filter((x) => changed || !(x.record!.hold_unsettled || x.record!.hold_refused)) : [];
+      if (changed && settles(id, given)) for (const x of waiting) if (x.record!.hold_unsettled || x.record!.hold_refused) freeHold(x);
+      const freed = settles(id, given) ? waiting.filter((x) => changed || !(x.record!.hold_unsettled || x.record!.hold_refused)) : [];
       if (freed.length) console.log(`frees ${freed.length} held application(s) waiting on ${id}; queue next hands them out: ${freed.slice(0, 5).map((x) => x.name).join(", ")}${freed.length > 5 ? `, and ${freed.length - 5} more` : ""}`);
-      const pendingOn = settles(id, answer) ? apps.filter((x) => x.record?.status === "submitted" && x.record.pending && x.record.pending_waits_on === id && (changed || !x.record.pending_unsettled)) : [];
-      for (const x of pendingOn) if (x.record!.pending_unsettled) freeHold(x);
+      const pendingOn = settles(id, given) ? apps.filter((x) => x.record?.status === "submitted" && x.record.pending && x.record.pending_waits_on === id && (changed || !(x.record.pending_unsettled || x.record.pending_refused))) : [];
+      for (const x of pendingOn) if (x.record!.pending_unsettled || x.record!.pending_refused) freeHold(x);
       if (pendingOn.length) console.log(`sent applications with a step waiting on ${id}: ${pendingOn.map((x) => x.name).join(", ")} (queue next hands them out too)`);
       // What the earlier answer ruled out, to screen again when the new one widens it.
       const ruledOut = skipsByRule(person).get(id);
