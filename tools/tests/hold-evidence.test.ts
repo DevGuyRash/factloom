@@ -5,11 +5,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { readDoc } from "../src/lib/frontmatter.ts";
-import { makeFixture, REAL_ROOT, verifyFixtureApplication } from "./helpers/fixture.ts";
+import { makeFixture, REAL_ROOT, verifyFixtureApplication, answerEssentials } from "./helpers/fixture.ts";
 
 function fixture(fn: (fx: ReturnType<typeof makeFixture>, cli: (args: string[], expected?: number) => { out: string; err: string }) => void) {
   return () => {
     const fx = makeFixture();
+    answerEssentials(fx.root);
     const cli = (args: string[], expected = 0) => {
       const env: NodeJS.ProcessEnv = { ...process.env, RESUMES_ROOT: fx.root };
       delete env.RESUMES_WORKER;
@@ -54,7 +55,7 @@ test("a step waiting for the person keeps its form tab only while they are there
 
   const sent = cli(["app", "new", "--company", "Gamma", "--role", "Analyst", "--url", "https://gamma.example/jobs/3"]).out.trim();
   verifyFixtureApplication(fx.root, sent);
-  cli(["app", "submitting", sent]);
+  cli(["app", "submitting", sent, "--no-tailor", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter"]);
   assert.match(cli(["app", "submit", sent, "--confirmation", "Thanks for applying"]).out, /tabs: close the tabs this posting opened \(https:\/\/gamma\.example\/jobs\/3\)/);
   assert.match(cli(["app", "hold", sent, "--reason", "assessment link emailed", "--kind", "person-step"]).out, /stays submitted; pending: assessment link emailed/);
 }));

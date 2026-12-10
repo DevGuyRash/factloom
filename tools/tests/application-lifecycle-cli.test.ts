@@ -5,11 +5,12 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import test from "node:test";
 import { stringify } from "../src/lib/frontmatter.ts";
-import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
+import { makeFixture, REAL_ROOT, answerEssentials } from "./helpers/fixture.ts";
 
 function fixture(fn: (fx: ReturnType<typeof makeFixture>, cli: (args: string[], expected?: number, stderr?: RegExp) => string) => void) {
   return () => {
     const fx = makeFixture();
+    answerEssentials(fx.root);
     const cli = (args: string[], expected = 0, stderr?: RegExp) => {
       const r = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), ...args, "--person", "pat-lee"], {
         cwd: fx.root, env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8",
@@ -376,7 +377,7 @@ test("CLI refuses to mark a submit click when an explicit artifact cannot be cap
   const queue = join(fx.root, "people/pat-lee/queue.md");
   const [recordBefore, queueBefore] = [readFileSync(record), readFileSync(queue)];
   const selected = join(fx.root, dir, "Recovery_Resume.docx");
-  const mark = ["app", "submitting", dir];
+  const mark = ["app", "submitting", dir, "--no-tailor", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter"];
   const checkNothingRecorded = () => {
     assert.deepEqual(readFileSync(record), recordBefore);
     assert.deepEqual(readFileSync(queue), queueBefore);

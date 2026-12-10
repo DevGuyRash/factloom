@@ -7,10 +7,11 @@ import appCommand from "../src/commands/app.ts";
 import { rebuildTailored, tailorApplication } from "../src/commands/tailor.ts";
 import { readDoc, writeDoc } from "../src/lib/frontmatter.ts";
 import { extractDocumentText } from "../src/lib/pii.ts";
-import { makeFixture, verifyFixtureApplication } from "./helpers/fixture.ts";
+import { makeFixture, verifyFixtureApplication, answerEssentials } from "./helpers/fixture.ts";
 
 function seed() {
   const fx = makeFixture();
+  answerEssentials(fx.root);
   const person = "people/pat-lee";
   const facts = `${person}/resumes/source/facts.yaml`;
   fx.write(facts, `person: pat-lee
@@ -123,7 +124,7 @@ test("submission freezes exact existing tailored bytes and original source, then
     const docx = built.files.find((p) => p.endsWith(".docx"))!;
     const bytes = readFileSync(docx);
     writeFileSync(fx.facts, originalFacts.replace("Built a Python", "Later mutable Python"));
-    assert.equal(withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--artifact", docx, "--person", "pat-lee"])), 0);
+    assert.equal(withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--artifact", docx, "--person", "pat-lee"])), 0);
     const clicked = readDoc(join(fx.dir, "record.md")).data;
     const association = clicked.submission_artifact as { snapshot: string; state: string };
     assert.equal(association?.state, "pending");
@@ -164,7 +165,7 @@ test("synthetic identity survives evidence-only controls and cannot be submitted
     assert.equal(spec.batch_id, "demo-batch");
     const recordPath = join(fx.dir, "record.md");
     const original = readFileSync(recordPath);
-    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--person", "pat-lee"])), /research_batch|synthetic/i);
+    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"])), /research_batch|synthetic/i);
     assert.throws(() => withRoot(fx.root, () => appCommand.run(["submit", fx.dir, "--person", "pat-lee"])), /research_batch|synthetic/i);
     assert.deepEqual(readFileSync(recordPath), original);
     assert.equal(existsSync(join(fx.dir, "sent-artifacts")), false);
@@ -173,7 +174,7 @@ test("synthetic identity survives evidence-only controls and cannot be submitted
       authorized: true, company_authorized: true, companies: ["Example"], routes: ["https://example.test/test-route"], actions: ["submit"], stopping_condition: "One fictional authorized test attempt",
     } }, rec.body);
     verifyFixtureApplication(fx.root, fx.dir);
-    assert.equal(withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--person", "pat-lee"])), 0);
+    assert.equal(withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"])), 0);
     assert.equal(withRoot(fx.root, () => appCommand.run(["submit", fx.dir, "--person", "pat-lee"])), 0);
   } finally { fx.cleanup(); }
 });
@@ -193,7 +194,7 @@ test("frozen evidence retains original source revision after current facts chang
   try {
     const { readSubmissionArtifact } = await import("../src/lib/tailored-artifact.ts");
     await tailorApplication(fx.dir, {}, fx.root);
-    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--person", "pat-lee"]));
+    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"]));
     const record = readDoc(join(fx.dir, "record.md")).data;
     writeFileSync(fx.facts, readFileSync(fx.facts, "utf8").replace("Built a Python", "Changed a Python"));
     const frozen = readSubmissionArtifact(fx.dir, record);
@@ -215,7 +216,7 @@ test("legacy tailored bytes with synthetic controls require research scope witho
     delete spec.mode;
     writeFileSync(built.specPath, YAML.stringify(spec));
     fx.write("people/pat-lee/resumes/source/research-controls.yaml", "mode: synthetic_research\nbatch_id: legacy-demo\n");
-    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--person", "pat-lee"])), /research_batch|synthetic/i);
+    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"])), /research_batch|synthetic/i);
     assert.equal(existsSync(join(fx.dir, "sent-artifacts")), false);
   } finally { fx.cleanup(); }
 });
@@ -226,12 +227,12 @@ test("retained candidates alone never establish which format was uploaded", asyn
   try {
     const { readSubmissionArtifact } = await import("../src/lib/tailored-artifact.ts");
     const built = await tailorApplication(fx.dir, {}, fx.root);
-    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--person", "pat-lee"]));
+    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"]));
     const record = readDoc(join(fx.dir, "record.md")).data;
     const frozen = readSubmissionArtifact(fx.dir, record);
     assert.equal(frozen.selected_file, null);
     assert.equal(frozen.files.length, built.files.length);
-    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--artifact", built.files[0], "--person", "pat-lee"])), /selection|reassign/);
+    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--artifact", built.files[0], "--person", "pat-lee"])), /selection|reassign/);
   } finally { fx.cleanup(); }
 });
 
@@ -251,9 +252,9 @@ test("a pending upload selection cannot be repeated using foreign bytes with the
   try {
     const built = await tailorApplication(fx.dir, {}, fx.root);
     const docx = built.files.find((p) => p.endsWith(".docx"))!;
-    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--artifact", docx, "--person", "pat-lee"]));
+    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--artifact", docx, "--person", "pat-lee"]));
     const foreign = fx.write("Pat_Lee_Resume_example.docx", "not the selected bytes");
-    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--artifact", foreign, "--person", "pat-lee"])), /owner|inside|selected|artifact/i);
+    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--artifact", foreign, "--person", "pat-lee"])), /owner|inside|selected|artifact/i);
   } finally { fx.cleanup(); }
 });
 
@@ -262,7 +263,7 @@ test("changing only captured source metadata fails immutable snapshot verificati
   try {
     const { readSubmissionArtifact } = await import("../src/lib/tailored-artifact.ts");
     await tailorApplication(fx.dir, {}, fx.root);
-    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--person", "pat-lee"]));
+    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"]));
     const record = readDoc(join(fx.dir, "record.md")).data;
     const a = record.submission_artifact as { snapshot: string };
     const path = join(fx.dir, a.snapshot);
@@ -280,7 +281,7 @@ test("known unconfirmed previews cannot be marked as uploads or recorded as subm
     facts.projects.widget.bullets[0].confirm = ["Python pipeline"];
     writeFileSync(fx.facts, YAML.stringify(facts));
     const built = await tailorApplication(fx.dir, { allowUnconfirmed: true }, fx.root);
-    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--artifact", built.files[0], "--person", "pat-lee"])), /preview|unconfirmed/i);
+    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--artifact", built.files[0], "--person", "pat-lee"])), /preview|unconfirmed/i);
     assert.throws(() => withRoot(fx.root, () => appCommand.run(["submit", fx.dir, "--person", "pat-lee"])), /preview|unconfirmed/i);
     assert.equal(readDoc(join(fx.dir, "record.md")).data.status, "drafted");
   } finally { fx.cleanup(); }
@@ -296,7 +297,7 @@ test("unknown-byte synthetic history retains its restriction when submission sco
       authorized: true, company_authorized: true, companies: ["Example"], routes: ["https://example.test/research"], actions: ["submit"], stopping_condition: "One fictional test",
     } }, rec.body);
     verifyFixtureApplication(fx.root, fx.dir);
-    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--person", "pat-lee"]));
+    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-tailor", "the fixture keeps no tailored files", "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"]));
     const clicked = readDoc(path);
     assert.equal((clicked.data.submission_artifact as {state: string}).state, "unknown");
     writeDoc(path, { ...clicked.data, research_scope: { ...(clicked.data.research_scope as object), authorized: false } }, clicked.body);

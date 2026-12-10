@@ -99,9 +99,11 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
    and warns about unsupported periods in older snapshots instead of including their amounts.
 6. Submit or hold per [records](records.md). Each of these writes the run log (`--no-log` skips
    it), so a separate `run log` is only for notes:
-   - `resumes app submitting <dir> --person <p>` — just before the final click: until `app submit`
-     records the outcome, `status` warns that the submit was clicked, so it is checked on the site
-     and never sent twice.
+   - `resumes app submitting <dir> [--no-tailor TEXT] [--no-letter TEXT] --person <p>` — just before the final
+     click: until `app submit` records the outcome, `status` warns that the submit was clicked, so it is checked
+     on the site and never sent twice. It refuses while the person's essential onboarding answers are open, and
+     without a tailored resume (`tailor`) or a cover letter in the application directory unless the reason for
+     leaving it out is given; the reasons go into the record.
    - `resumes app submit <dir> [--confirmation TEXT] [--proof FILE] [--follow-up <days|date>]
      --person <p>` — sets submitted, `applied`, and `follow_up` (the pipeline's `follow_up_days`
      unless the posting gives its own timeline), saves the proof, and closes the matching queue

@@ -5,11 +5,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { readDoc, writeDoc } from "../src/lib/frontmatter.ts";
-import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
+import { makeFixture, REAL_ROOT, answerEssentials } from "./helpers/fixture.ts";
 
 function fixture(fn: (fx: ReturnType<typeof makeFixture>, cli: (args: string[], expected?: number) => string) => void) {
   return () => {
     const fx = makeFixture();
+    answerEssentials(fx.root);
     const cli = (args: string[], expected = 0) => {
       // check takes an optional repository root, not a person selector.
       const personArgs = args[0] === "check" ? [] : ["--person", "pat-lee"];
@@ -45,7 +46,7 @@ test("CLI intake holds unknown employers and queue progression, requires evidenc
   const review = JSON.parse(cli(["risk", "show", dir, "--format", "json"]));
   assert.equal(review.state, "needs-review");
   assert.deepEqual(review.findings.map((f: { code: string }) => f.code), ["identity-unverified"]);
-  cli(["app", "submitting", dir], 1);
+  cli(["app", "submitting", dir, "--no-tailor", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter"], 1);
   cli(["app", "submit", dir, "--no-log"], 1);
   cli(["app", "reopen", dir, "--reason", "Retry"], 1);
   cli(["risk", "resolve", dir, "cleared", "--reason", "No source"], 1);
@@ -125,18 +126,18 @@ test("CLI clearance binds the recorded route and cannot be borrowed from an unre
   const before = readFileSync(path, "utf8");
   const clear = ["risk", "resolve", dir, "cleared", "--official-url", "https://employer.example/careers", "--source", "Independent fictional employer official page", "--reason", "Fictional independently sourced identity and routing evidence"];
   cli(clear, 1);
-  cli(["app", "submitting", dir, "--no-log"], 1);
+  cli(["app", "submitting", dir, "--no-tailor", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter", "--no-log"], 1);
   assert.equal(readFileSync(path, "utf8"), before, "unbound clearance and progression fail before writing");
   cli([...clear, "--trusted-domains", "different.example"]);
   assert.equal(readDoc<any>(path).data.scam_review.verification.application_url, "https://different.example/apply/1");
   cli(["risk", "check", dir]);
   assert.equal(readDoc<any>(path).data.scam_review.state, "cleared", "checking the same verified route must not undo clearance");
-  cli(["app", "submitting", dir, "--no-log"]);
+  cli(["app", "submitting", dir, "--no-tailor", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter", "--no-log"]);
   const doc = readDoc<any>(path);
   doc.data.url = "https://different.example/apply/2";
   writeDoc(path, doc.data, doc.body);
   const changed = readFileSync(path, "utf8");
-  cli(["app", "submitting", dir, "--no-log"], 1);
+  cli(["app", "submitting", dir, "--no-tailor", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter", "--no-log"], 1);
   assert.equal(readFileSync(path, "utf8"), changed, "even a changed path on a known domain requires its own route verification");
   assert.match(cli(["risk", "show", dir]), /needs-review/);
   assert.equal(JSON.parse(cli(["risk", "show", dir, "--format", "json"])).state, "needs-review");
@@ -163,14 +164,14 @@ test("CLI flags folded failed authentication and positive payments after unrelat
     assert.equal(r.scam_review.state, "needs-review");
     assert.ok(r.scam_review.findings.some((f: { code: string; disposition: string }) => f.code === c.code && f.disposition === "open"));
     const before = readFileSync(path, "utf8");
-    cli(["app", "submitting", dir, "--no-log"], 1);
+    cli(["app", "submitting", dir, "--no-tailor", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter", "--no-log"], 1);
     assert.equal(readFileSync(path, "utf8"), before);
   }
   const unknown = cli(["app", "new", "--company", "Unverified Pass", "--role", "Analyst", "--url", "https://employer.example/jobs/pass"]).trim();
   const pass = fx.write("pass.local.txt", "From: Recruiter <person@employer.example>\r\nAuthentication-Results: mx.mail.example;\r\n\tdkim=pass; spf=pass; dmarc=pass\r\n\r\nInterview invitation");
   cli(["email", "reconcile", unknown, pass, "--source", "mail:untrusted-pass"]);
   assert.equal(readDoc<any>(join(fx.root, unknown, "record.md")).data.scam_review.state, "needs-review");
-  cli(["app", "submitting", unknown, "--no-log"], 1);
+  cli(["app", "submitting", unknown, "--no-tailor", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter", "--no-log"], 1);
 }));
 
 test("CLI retains deposit nouns in payment-request objects and holds the exact nominal-deposit regressions", fixture((fx, cli) => {
@@ -186,7 +187,7 @@ test("CLI retains deposit nouns in payment-request objects and holds the exact n
     if (i === 1) assert.ok(review.findings.some((f: { code: string }) => f.code === "task-payment"));
     const path = join(fx.root, dir, "record.md");
     const before = readFileSync(path, "utf8");
-    cli(["app", "submitting", dir, "--no-log"], 1);
+    cli(["app", "submitting", dir, "--no-tailor", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter", "--no-log"], 1);
     cli(["app", "submit", dir, "--no-log"], 1);
     assert.equal(readFileSync(path, "utf8"), before, "held progression cannot mutate submission state");
   }
