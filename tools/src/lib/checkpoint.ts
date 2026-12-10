@@ -216,7 +216,7 @@ export function pushRecords(root = repoRoot()): { ok: boolean; message: string }
 
 /** Commands that change records, and the moments that save at once instead of at the next interval. */
 const CHANGES = new Set(["app", "outcome", "queue", "run", "onboarding", "searches", "email", "risk", "inbox", "sitenote", "company", "employers", "person", "score", "proof", "dashboard"]);
-const AT_ONCE = new Set(["app submit", "run start", "run end"]);
+const AT_ONCE = new Set(["app submit", "run start", "run end", "queue clear"]);
 
 /**
  * Saves records after a command that changed some: at once when an application was sent and when a run starts or ends

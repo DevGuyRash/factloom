@@ -207,6 +207,7 @@ const command: Command = {
       if (data.person !== person) throw new Error("application record owner does not match this person");
       requireScamClear(data, "Marking a submit click");
       if (wasSent(data)) throw new Error("this application already has sent history; never record another submit click");
+      if (data.status !== "drafted" && data.status !== "blocked") throw new Error(`${rel(app.dir)} is ${data.status}: app reopen it before sending`);
       // A second click can send it twice: the first one is looked up before anything is clicked again.
       const notSent = flag(a, "not-sent")?.trim();
       if (data.submit_clicked && !notSent) {
@@ -338,7 +339,7 @@ const command: Command = {
       if (wasSent(record)) {
         // Sent, with a step still to come (an assessment, an account at the employer): it stays submitted, and keeps
         // what the step waits on, so an answer that settles it points back here.
-        note(app, `pending — ${reason}${due ? ` (due ${due})` : ""}`, { pending: reason, pending_kind: kind, pending_waits_on: waits, pending_unsettled: unsettled, pending_refused: refused, pending_since: today(), step_claim: undefined, due }, {}, answersFile);
+        note(app, `pending — ${reason}${due ? ` (due ${due})` : ""}`, { pending: reason, pending_kind: kind, pending_waits_on: waits, pending_unsettled: unsettled, pending_refused: refused, pending_since: record.pending ? record.pending_since ?? today() : today(), pending_held: today(), step_claim: undefined, due }, {}, answersFile);
         log("note", `${label(app)}: sent, pending ${reason}${due ? ` (due ${due})` : ""}`);
         console.log(`${rel(app.dir)} stays ${status}; pending: ${reason}${due ? ` (due ${due})` : ""}`);
         return 0;
@@ -409,7 +410,7 @@ const command: Command = {
       }
       if (sent && data.pending === "send the drafted follow-up") {
         // The draft was this follow-up, already counted and dated: sending it finishes the step.
-        note(app, `drafted follow-up sent — ${sent}`, { pending: undefined, pending_kind: undefined, pending_since: undefined, step_claim: undefined }, { kind: "pending-resolved" });
+        note(app, `drafted follow-up sent — ${sent}`, { pending: undefined, pending_kind: undefined, pending_since: undefined, pending_held: undefined, step_claim: undefined }, { kind: "pending-resolved" });
         console.log(`${rel(app.dir)}: drafted follow-up sent — ${sent}; ${data.follow_up ? `next follow-up ${data.follow_up}` : "no further follow-up"}`);
         return 0;
       }
@@ -435,7 +436,7 @@ const command: Command = {
       if (!wasSent(data) || !data.pending) throw new Error(`${rel(app.dir)} has no pending step to resolve (a held application is finished with app reopen or app submit)`);
       const done = String(data.pending);
       const text = flag(a, "note");
-      note(app, `pending step done — ${done}${text ? ` — ${text}` : ""}`, { pending: undefined, pending_kind: undefined, pending_waits_on: undefined, pending_unsettled: undefined, pending_refused: undefined, pending_since: undefined, step_claim: undefined, due: undefined }, { kind: "pending-resolved" });
+      note(app, `pending step done — ${done}${text ? ` — ${text}` : ""}`, { pending: undefined, pending_kind: undefined, pending_waits_on: undefined, pending_unsettled: undefined, pending_refused: undefined, pending_since: undefined, pending_held: undefined, step_claim: undefined, due: undefined }, { kind: "pending-resolved" });
       log("note", `${label(app)}: pending step done, ${done}`);
       console.log(`${rel(app.dir)}: pending step done (${done})`);
       return 0;

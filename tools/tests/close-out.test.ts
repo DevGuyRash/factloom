@@ -1,7 +1,7 @@
 // Open work never piles up: it closes itself by age and by number, in code, and stays closed.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { readDoc } from "../src/lib/frontmatter.ts";
@@ -25,7 +25,13 @@ function fixture(fn: (fx: Fx, cli: (args: string[], expected?: number) => { out:
     try { fn(fx, cli); } finally { fx.cleanup(); }
   };
 }
-const add = (fx: Fx, name: string, age: number, fields: string) => fx.write(`people/pat-lee/applications/${day(-age)}_${name}_role/record.md`, `---\ntype: application\nperson: pat-lee\ncompany: ${name}\nrole: Role\nurl: https://${name}.example/1\nupdated: "${day(-age)}"\n${fields}\n---\n`);
+/** An application started some days ago and last written to then. */
+const add = (fx: Fx, name: string, age: number, fields: string) => {
+  const path = fx.write(`people/pat-lee/applications/${day(-age)}_${name}_role/record.md`, `---\ntype: application\nperson: pat-lee\ncompany: ${name}\nrole: Role\nurl: https://${name}.example/1\nupdated: "${day(-age)}"\n${fields}\n---\n`);
+  const then = new Date(Date.now() - Math.max(age, 0.5) * 86400000);
+  utimesSync(path, then, then);
+  return path;
+};
 const records = (fx: Fx) => Object.fromEntries(readdirSync(join(fx.root, "people/pat-lee/applications")).map((d) => [d.split("_")[1], readDoc<any>(join(fx.root, "people/pat-lee/applications", d, "record.md")).data]));
 const statuses = (fx: Fx) => Object.fromEntries(Object.entries(records(fx)).map(([k, r]) => [k, r.status]));
 const queue = (fx: Fx, items: string) => fx.write("people/pat-lee/queue.md", `---\ntype: queue\nperson: pat-lee\nitems:\n${items}---\n`);
@@ -110,6 +116,63 @@ test("queue clear --all closes everything open, and status has nothing left to w
   assert.match(cli(["queue", "clear", "--all"]).out, /nothing to close/);
   cli(["check"]);
   cli(["queue", "clear", "--all", "--older-than", "3"], 1);
+}));
+
+test("nothing a worker has in hand is closed: an application just started, or a claimed step", fixture((fx, cli) => {
+  fx.write("custom/pipeline.yaml", "open_limit: 1\n");
+  for (const n of ["zeta", "zulu"]) add(fx, n, 0, "status: blocked");
+  const dir = cli(["app", "new", "--company", "Acme", "--role", "Analyst", "--url", "https://acme.example/jobs/1", "--worker", "brave"]).out.trim();
+  add(fx, "step", 40, `status: submitted\napplied: "${day(-40)}"\nfollow_up: "${day(-1)}"\npending: a questionnaire\npending_since: "${day(-20)}"\nstep_claim: { worker: brave, claimed: "${new Date().toISOString()}" }`);
+  cli(["run", "start", "--worker", "chrome"]);
+  assert.deepEqual(statuses(fx), { acme: "drafted", step: "submitted", zeta: "skipped", zulu: "blocked" });
+  assert.equal(records(fx).step.pending, "a questionnaire");
+  assert.match(cli(["queue", "clear", "--all", "--worker", "chrome"]).out, /closed 1 application\(s\); 2 a worker has in hand right now left alone/);
+  assert.equal(records(fx).step.follow_up, day(-1));
+  cli(["app", "skip", dir, "--reason", "filled", "--worker", "brave"]);
+  assert.match(cli(["app", "submitting", dir, "--worker", "brave"], 1).err, /scam review|app reopen it before sending/);
+}));
+
+test("a step held again and again on a sent application still ends with its age", fixture((fx, cli) => {
+  add(fx, "step", 40, `status: submitted\napplied: "${day(-40)}"\npending: a questionnaire\npending_since: "${day(-13)}"\npending_held: "${day(-8)}"`);
+  assert.match(cli(["queue", "next"]).out, /\[pending\] step/);
+  cli(["app", "hold", "step_role", "--reason", "still waiting", "--kind", "person-step"]);
+  assert.equal(records(fx).step.pending_since, day(-13), "its age runs from the first time");
+  assert.match(cli(["queue", "next"]).out, /nothing left to work/, "and it waits its turn again");
+  const path = `people/pat-lee/applications/${day(-40)}_step_role/record.md`;
+  fx.write(path, readFileSync(join(fx.root, path), "utf8").replace(/pending_since: .*/, `pending_since: "${day(-15)}"`));
+  assert.match(cli(["queue", "next"]).out, /closed 1 pending step\(s\)/);
+}));
+
+test("no kind of open work grows without limit, and one item without a date stops nothing", fixture((fx, cli) => {
+  fx.write("custom/pipeline.yaml", "open_limit: 2\nqueue_limit: 2\n");
+  for (let i = 1; i <= 4; i++) add(fx, `far${i}`, i, `status: blocked\ncloses: "${day(200)}"`);
+  add(fx, "near", 30, `status: blocked\ncloses: "${day(3)}"`);
+  queue(fx, `  - { url: "https://undated.example/1", status: queued }\n  - { url: "https://pick.example/1", found: "${day(-9)}", status: queued, pick: true }\n${[1, 2, 3].map((i) => `  - { url: "https://q${i}.example/1", found: "${day(-i)}", status: queued }\n`).join("")}`);
+  assert.match(cli(["queue", "next"]).out, /closed 2 application\(s\), 3 queued posting\(s\)/);
+  assert.deepEqual(statuses(fx), { far1: "blocked", far2: "blocked", far3: "skipped", far4: "skipped", near: "blocked" });
+  assert.deepEqual(items(fx), { undated: "queued", pick: "queued", q1: "done", q2: "done", q3: "done" });
+}));
+
+test("what the person reopens stays open", fixture((fx, cli) => {
+  queue(fx, `  - { url: "https://old.example/1", found: "${day(-40)}", status: queued }\n`);
+  cli(["queue", "next"]);
+  assert.deepEqual(items(fx), { old: "done" });
+  cli(["queue", "reopen", "https://old.example/1"]);
+  assert.match(cli(["queue", "next"]).out, /old\.example/);
+}));
+
+test("the person's own sections in the inbox stay, whatever leaves around them", fixture((fx, cli) => {
+  fx.write("people/pat-lee/inbox.md", `---\ntype: inbox\nperson: pat-lee\n---\n\n# Inbox\n\n### ${day(-20)} Old (site): "Old question?"\n- Answer used: No\n\n## My own notes\n\nCall Kim.\n\n### ${day(-20)} Older (site): "Another?"\n- Answer used: No\n`);
+  cli(["run", "start"]);
+  assert.equal(readFileSync(join(fx.root, "people/pat-lee/inbox.md"), "utf8"), "---\ntype: inbox\nperson: pat-lee\n---\n\n# Inbox\n\n## My own notes\n\nCall Kim.\n");
+}));
+
+test("questions that differ, or got a different answer, each wait in the inbox", fixture((_fx, cli) => {
+  const ask = (question: string, answer: string) => cli(["inbox", "add", "--company", "Acme", "--site", "x", "--question", question, "--answer", answer, "--decided", "person"]).out;
+  assert.match(ask("Years of experience with C++?", "8"), /^added/);
+  assert.match(ask("Years of experience with C#?", "8"), /^added/);
+  assert.match(ask("Years of experience with C++?", "3"), /^added/);
+  assert.match(ask("years of experience with C++", "8"), /^not added: the same question/);
 }));
 
 test("the same question from many forms waits in the inbox once", fixture((fx, cli) => {

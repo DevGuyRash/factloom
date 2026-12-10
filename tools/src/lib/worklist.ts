@@ -8,7 +8,7 @@ import { loadPipelineConfig } from "./pipeline-config.ts";
 import { trimInbox } from "./inbox.ts";
 import { claimApplication, CLEARED, CLOSED_OUT, EXPIRED, heldClaim, loadQueue, rankQueue, saveQueue, updateFor, withQueueLock, type Claim, type QueueItem, type Ranked } from "./queue.ts";
 import { rel, repoRoot, today } from "./repo.ts";
-import { TERMINAL_APPLICATION_STATUS } from "./schema.ts";
+import { DATE, TERMINAL_APPLICATION_STATUS } from "./schema.ts";
 import { requireScamClear, scamBlocked } from "./scam.ts";
 import { heldReason, wasSent } from "./stats.ts";
 import { postingLinkKeys } from "./text.ts";
@@ -177,7 +177,7 @@ export type CloseOut = { expire: true } | { olderThan: number } | { all: true };
 /** When an application was last new: found, or brought back by the person (a worker taking it up again is not that). */
 function openSince(app: Application): string {
   const events = Array.isArray(app.record?.events) ? app.record.events : [];
-  const back = events.filter((e) => e?.kind === "reopened" && !e.note?.includes("taken up again")).map((e) => e.on.slice(0, 10));
+  const back = events.filter((e) => e?.kind === "reopened" && typeof e.on === "string" && !e.note?.includes("taken up again")).map((e) => e.on.slice(0, 10));
   return [app.name.slice(0, 10), ...back].sort().at(-1)!;
 }
 
@@ -186,13 +186,17 @@ function openSince(app: Application): string {
  * late, so work that stays open only grows into a pile nobody can clear; every posting stays on record as skipped, is
  * never offered again, and comes back with `app reopen` or `queue reopen`. Expiring leaves what has a deadline ahead.
  */
-export function closeOut(person: string, how: CloseOut, dryRun = false, root = repoRoot()): ClosedOut {
+export function closeOut(person: string, how: CloseOut, dryRun = false, root = repoRoot(), keepInbox = false): ClosedOut {
   const cfg = loadPipelineConfig(root);
   const todayStr = today();
   const all = "all" in how, expire = "expire" in how;
   const days = expire ? cfg.open_days : "olderThan" in how ? how.olderThan : 0;
-  const old = (since: string) => all || addDays(since.slice(0, 10), days) < todayStr;
-  const ahead = (date: unknown) => !all && typeof date === "string" && date.slice(0, 10) >= todayStr;
+  // What has no readable date counts as new: the limits on number still reach it.
+  const dayOf = (v: unknown) => (DATE.test(String(v ?? "").slice(0, 10)) ? String(v).slice(0, 10) : todayStr);
+  const old = (since: unknown) => all || addDays(dayOf(since), days) < todayStr;
+  // Only a deadline that is near keeps old work open: one months away would keep it for months.
+  const near = expire ? addDays(todayStr, cfg.closing_soon_days) : "9999-12-31";
+  const ahead = (date: unknown) => !all && typeof date === "string" && date.slice(0, 10) >= todayStr && date.slice(0, 10) <= near;
   const isOpen = (r: Record_) => (r.status === "blocked" || r.status === "drafted") && !wasSent(r);
   const step = (r: Record_) => !!r.pending && wasSent(r) && !TERMINAL_APPLICATION_STATUS.includes(r.status);
   const apps = listApplications(person, root).filter((a) => a.record && !a.recordError && (isOpen(a.record) || step(a.record) || (all && a.record.follow_up)));
@@ -203,15 +207,17 @@ export function closeOut(person: string, how: CloseOut, dryRun = false, root = r
     const keys = (list: QueueItem[]) => new Set(list.flatMap((i) => [...postingLinkKeys(i), ...(i.application ? [`name ${i.application}`] : [])]));
     const busy = keys(items.filter(claimed)), dated = keys(items.filter((i) => i.status !== "done" && ahead(i.closes)));
     const named = (set: Set<string>, a: Application) => set.has(`name ${a.name}`) || postingLinkKeys(a.record!).some((k) => set.has(k));
+    // An application on a posting that was never queued has no claim: one being worked was written to a moment ago.
+    const inHand = (a: Application) => named(busy, a) || (a.record!.status === "drafted" && !!a.recordPath && Date.now() - statSync(a.recordPath).mtimeMs < cfg.queue_lease_minutes * 60000);
     const closing = new Map<Application, string>();
     const staying: Application[] = [];
     for (const app of apps.filter((a) => isOpen(a.record!))) {
       const r = app.record!;
-      if (named(busy, app)) { out.inHand++; continue; }
+      if (inHand(app)) { out.inHand++; continue; }
       const shut = expire && r.status === "blocked" && !r.submit_clicked && typeof r.closes === "string" && r.closes < todayStr;
       if (shut) closing.set(app, `close date ${r.closes} passed`);
       else if (all) closing.set(app, "everything open was closed on the person's word");
-      else if (deadlineOf(r, todayStr) || named(dated, app)) continue;
+      else if (ahead(r.due) || ahead(r.closes) || named(dated, app)) continue;
       else if ("olderThan" in how && r.submit_clicked) { if (old(openSince(app))) out.clicked++; }
       else if (old(openSince(app))) closing.set(app, `open for more than ${days} days`);
       else if (!r.submit_clicked) staying.push(app);
@@ -223,14 +229,17 @@ export function closeOut(person: string, how: CloseOut, dryRun = false, root = r
     const gone = keys([]);
     for (const app of closing.keys()) for (const k of [...postingLinkKeys(app.record!), `name ${app.name}`]) gone.add(k);
     const label = expire ? EXPIRED : CLEARED;
+    // Queued postings have a limit of their own; the person's picks, then the newest, stay.
+    const waiting = items.filter((i) => i.status === "queued" && !ahead(i.closes)).sort((x, y) => Number(!!y.pick) - Number(!!x.pick) || dayOf(y.found).localeCompare(dayOf(x.found)));
+    const over = new Set(expire ? waiting.slice(cfg.queue_limit) : []);
     const next = items.map((i): QueueItem => {
       if (i.status === "done" || claimed(i)) return i;
       const withApp = gone.has(`name ${i.application}`) || postingLinkKeys(i).some((k) => gone.has(k));
       const alone = !withApp && old(i.found) && !ahead(i.closes) && !apps.some((a) => isOpen(a.record!) && !closing.has(a) && named(keys([i]), a));
       const shut = !withApp && expire && i.status === "queued" && !!i.closes && i.closes < todayStr;
-      if (!withApp && !alone && !shut) return i;
+      if (!withApp && !alone && !shut && !over.has(i)) return i;
       if (!withApp) out.postings++;
-      return { ...i, status: "done", outcome: "skipped", note: shut ? `${label} close date ${i.closes} passed` : `${label} ${all ? "on the person's word" : `open for more than ${days} days`}` };
+      return { ...i, status: "done", outcome: "skipped", note: shut ? `${label} close date ${i.closes} passed` : !withApp && !alone ? `${label} only ${cfg.queue_limit} postings stay queued` : `${label} ${all ? "on the person's word" : `open for more than ${days} days`}` };
     });
     // Each record is read again under the lock, and left alone when a worker changed it meanwhile.
     const change = (app: Application, still: (r: Record_) => boolean, write: (data: Record_, body: string) => void) => {
@@ -255,10 +264,12 @@ export function closeOut(person: string, how: CloseOut, dryRun = false, root = r
       const lapsed = step(r) && old(String(r.pending_since ?? r.updated)) && !ahead(r.due);
       const dropFollowUp = all && !!r.follow_up;
       if (!lapsed && !dropFollowUp) continue;
+      const taken = Date.parse((r.step_claim as Claim | undefined)?.claimed ?? "");
+      if (Date.now() - taken < cfg.queue_lease_minutes * 60000) { out.inHand++; continue; }
       const said = [lapsed ? `pending step closed — ${String(r.pending).slice(0, 200)}` : "", dropFollowUp ? "no follow-up" : ""].filter(Boolean).join("; ");
       const line = `${label} ${all ? "on the person's word" : `open for more than ${days} days`}: ${said}`;
       if (!change(app, (d) => (lapsed ? step(d) : !!d.follow_up), (data, body) => {
-        if (lapsed) for (const key of ["pending", "pending_kind", "pending_waits_on", "pending_unsettled", "pending_refused", "pending_since", "due"]) delete data[key];
+        if (lapsed) for (const key of ["pending", "pending_kind", "pending_waits_on", "pending_unsettled", "pending_refused", "pending_since", "pending_held", "due"]) delete data[key];
         if (dropFollowUp) delete data.follow_up;
         delete data.step_claim;
         data.updated = todayStr;
@@ -268,7 +279,7 @@ export function closeOut(person: string, how: CloseOut, dryRun = false, root = r
       if (lapsed) out.steps++;
       if (dropFollowUp) out.followUps++;
     }
-    out.inbox = trimInbox(person, all ? null : addDays(todayStr, -days), dryRun, root);
+    if (!keepInbox) out.inbox = trimInbox(person, all ? null : addDays(todayStr, -days), dryRun, root);
   });
   return out;
 }

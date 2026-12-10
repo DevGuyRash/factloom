@@ -57,11 +57,12 @@ hold_limit: 4
 
 # Open work closes itself, in code, whenever a run starts or ends and whenever the queue is read: an unsent application, a
 # queued posting, or a step pending on a sent one after open_days (counted from when it was found, or the person reopened
-# it), and the oldest unsent applications beyond open_limit. Jobs close, so old open work is rarely worth its cost, and
-# this keeps it from piling up. What has a deadline ahead, or a worker has in hand, stays. Inbox entries older than
+# it), and the oldest unsent applications beyond open_limit and queued postings beyond queue_limit. Jobs close, so old open work is rarely worth its cost, and
+# this keeps it from piling up. What has a deadline within closing_soon_days, or a worker has in hand, stays. Inbox entries older than
 # open_days leave the inbox too. Everything stays on record, and `app reopen` or `queue reopen` brings it back.
 open_days: 14
 open_limit: 50
+queue_limit: 100
 
 # How many unfinished applications (held, started but never finished, follow-ups due) `queue next` hands out in a day
 # among the new postings, besides those with a deadline near. `queue next --all-due` hands out the rest once the leads run out.

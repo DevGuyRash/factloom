@@ -244,7 +244,11 @@ test("runs push only on the owner's word, and only past the guard to a private r
 
 test("clearing out closes what is old and never sent, and nothing that may have been or still has time", fixture((fx, cli, git) => {
   const day = (n: number) => new Date(Date.now() + n * 86400000).toLocaleDateString("en-CA");
-  const app = (name: string, age: number, fields: string) => fx.write(`people/pat-lee/applications/${day(-age)}_${name}_role/record.md`, `---\ntype: application\nperson: pat-lee\ncompany: ${name}\nrole: Role\nurl: https://${name}.example/1\nupdated: "${day(-age)}"\n${fields}\n---\n`);
+  const app = (name: string, age: number, fields: string) => {
+    const path = fx.write(`people/pat-lee/applications/${day(-age)}_${name}_role/record.md`, `---\ntype: application\nperson: pat-lee\ncompany: ${name}\nrole: Role\nurl: https://${name}.example/1\nupdated: "${day(-age)}"\n${fields}\n---\n`);
+    const then = new Date(Date.now() - age * 86400000);
+    utimesSync(path, then, then);
+  };
   app("oldheld", 40, "status: blocked");
   app("olddraft", 40, "status: drafted");
   app("recent", 10, "status: blocked");

@@ -31,6 +31,8 @@ export type PipelineConfig = {
   open_days: number;
   /** Unsent applications that stay open at most; past that the oldest close themselves. */
   open_limit: number;
+  /** Queued postings that stay at most; past that the oldest close themselves, the person's picks last. */
+  queue_limit: number;
   /** The try at which `app hold` closes the application instead of holding it again. */
   hold_limit: number;
   /** Unfinished applications `queue next` hands out in a day before it leaves the rest for when leads run out. */
@@ -68,6 +70,7 @@ const DEFAULTS: PipelineConfig = {
   hold_person_days: 7,
   open_days: 14,
   open_limit: 50,
+  queue_limit: 100,
   hold_limit: 4,
   revisits_per_day: 20,
   checkpoint_minutes: 10,

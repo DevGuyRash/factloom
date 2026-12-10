@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { flag, has, parseArgs } from "../lib/args.ts";
 import { describeApplication, findApplication, findDuplicate } from "../lib/applications.ts";
+import { checkpoint, notSaving } from "../lib/checkpoint.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { claimItem, enqueue, loadQueue, skipsByRule, syncQueue, updateItem, type QueueItem } from "../lib/queue.ts";
-import { rel, resolvePerson } from "../lib/repo.ts";
+import { rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { DATE } from "../lib/schema.ts";
 import { normalizeUrl } from "../lib/text.ts";
@@ -203,7 +204,8 @@ const command: Command = {
       const url = resolveUrl(items, ref);
       if (sub === "reopen") {
         // A skipped or dropped posting comes back when what ruled it out has changed.
-        updateItem(person, url, { status: "queued", outcome: undefined, rule: undefined, note: flag(a, "note") });
+        // Its age counts from now, or it would close again for being old.
+        updateItem(person, url, { status: "queued", outcome: undefined, rule: undefined, note: flag(a, "note"), found: today() });
         console.log(`reopened ${url}`);
         return 0;
       }
@@ -236,10 +238,14 @@ const command: Command = {
       const all = has(a, "all"), days = Number(flag(a, "older-than"));
       if (all === has(a, "older-than") || (!all && (!Number.isInteger(days) || days < 1))) throw new Error("queue clear needs --all, or --older-than <days> with a whole number of at least 1");
       const dry = has(a, "dry-run");
-      const r = closeOut(person, all ? { all: true } : { olderThan: days }, dry);
-      console.log(`${closedOutLine(r, dry) ?? "nothing to close"}${r.clicked ? `; ${r.clicked} whose submit was clicked stay open, since they may have been sent` : ""}${r.inHand ? `; ${r.inHand} a worker has in hand right now left alone` : ""}${r.unreadable.length ? `; not closed, their records need repair: ${r.unreadable.join(", ")}` : ""}`);
-      if (dry) for (const name of r.applications) console.log(`  ${name}`);
-      return 0;
+      return (async () => {
+        // Git keeps what leaves the inbox, so it is saved first; when that fails, the inbox stays as it is.
+        const unsaved = !dry && !notSaving(repoRoot()) && (await checkpoint()).state === "failed";
+        const r = closeOut(person, all ? { all: true } : { olderThan: days }, dry, undefined, unsaved);
+        console.log(`${closedOutLine(r, dry) ?? "nothing to close"}${r.clicked ? `; ${r.clicked} whose submit was clicked stay open, since they may have been sent` : ""}${r.inHand ? `; ${r.inHand} a worker has in hand right now left alone` : ""}${r.unreadable.length ? `; not closed, their records need repair: ${r.unreadable.join(", ")}` : ""}${unsaved ? "; the inbox stays until Git can save it" : ""}`);
+        if (dry) for (const name of r.applications) console.log(`  ${name}`);
+        return 0;
+      })();
     }
 
     console.error(`unknown queue subcommand ${sub ?? ""}`.trim());

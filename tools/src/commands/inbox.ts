@@ -27,7 +27,8 @@ const command: Command = {
     const held = !answer || /^held\b/i.test(answer);
     const decided = flag(a, "decided") ?? (held ? "person" : undefined);
     if (!decided) { console.error("an answer that was used needs --decided person|derived:<source>, saying where it came from"); return 2; }
-    console.log(`added to ${rel(addInboxEntry(person, { company: flag(a, "company"), site: flag(a, "site"), question: q, answer, decided, id: flag(a, "id"), suggest: flag(a, "suggest") }))}`);
+    const r = addInboxEntry(person, { company: flag(a, "company"), site: flag(a, "site"), question: q, answer, decided, id: flag(a, "id"), suggest: flag(a, "suggest") });
+    console.log(r.added ? `added to ${rel(r.path)}` : `not added: the same question with the same answer already waits in ${rel(r.path)}`);
     return 0;
   },
 };
