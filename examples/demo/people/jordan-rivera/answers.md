@@ -57,6 +57,11 @@ Answers kept across sessions, keyed by the ids in the onboarding catalog. Sessio
 - Policy: auto
 - Confirmed: 2026-09-01
 
+### consent.standing-approval
+- Answer: "Upload my resume and cover letters and enter my contact details and saved answers on the forms of employers whose postings pass screening."
+- Policy: person
+- Confirmed: 2026-09-01
+
 ### work-auth.us-authorized
 - Answer: Yes
 - Policy: auto
