@@ -106,7 +106,7 @@ Submit when the person's standing instruction or their word in this session allo
 - terms the form requires were settled by the person's `consent.*` answers or the default in [forms](forms.md), "Terms and consents";
 - typed signatures use the person's legal name.
 
-Otherwise hold it with `./resumes app hold <dir> --reason "<what it waits on>" --tried "<what you attempted on this posting>" --kind <kind>` (the question, the person-only step, or the site problem; `--waits <catalog-id>` when an answer would settle it, `--retry` for what reopens it): it sets `status: blocked` and appends the reason, dated, as the record's last line, which `status` and the dashboard show by kind. Add it to the session's waiting list, and continue with the next posting.
+Otherwise hold it with `./resumes app hold <dir> --reason "<what it waits on>" --tried "<what you attempted on this posting>" --kind <kind>` (the question, the person-only step, or the site problem; `--waits <catalog-id>` when an answer would settle it, `--retry` for what reopens it): it sets `status: blocked` and appends the reason, dated, as the record's last line, which `status` and the dashboard show. Add steps you need the person to take to the session's waiting list. Report CAPTCHA holds in the routine summary, and continue with the next posting.
 
 Just before the final click, run `./resumes app submitting <dir> --artifact <uploaded-docx-or-pdf>` when the exact selected tailored upload is known. It freezes the available spec and document bytes with hashes, declared mode/batch identity, and captured build sources/revision where available. An explicit `--artifact` that cannot be captured stops the command without marking the click; restore the exact selected file and its tailored spec before retrying. Without `--artifact`, candidate bytes can be retained but the exact upload selection remains unknown; absent historical bytes or source identity remain unknown rather than being reconstructed from today's facts. The moment the site confirms, record it before screenshots of other pages, mail, or cleanup: `./resumes app submit <dir> --confirmation "<number or message>" --proof <screenshot or saved page>` associates the capture with the confirmed event, sets `status: submitted`, `applied`, `follow_up`, and `updated`, and saves the proof as `confirmation.*`. Other screenshots expose addresses, phone numbers, and answers: keep them outside the repository or in ignored `*.local.png` files. If a run stops between click and recording, check the site and mail for confirmation before recording it; preserve the possible-click snapshot and never resubmit merely because confirmation is missing. Historical comparison uses the recorded selected file and preserved identity/source revision. Current evidence can inform recovery without reconstructing sent files.
 
@@ -122,7 +122,7 @@ When the person asks to see applications before they go, stop at the final step 
 
 ```
 Submitted: <company — role> (<confirmation>) …
-Held: <company — role>: <what is needed, e.g. "enter the ADP code", "solve the CAPTCHA", "answer the non-compete question"> …
+Held: <company — role>: <reason and what reopens it, e.g. "ADP code pending" or "interactive CAPTCHA on the only verified route"> …
 Skipped: <company — role>: <reason> …
 Inbox: <count> new entries — review now?
 ```
