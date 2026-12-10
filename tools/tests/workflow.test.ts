@@ -54,7 +54,7 @@ test(
     const made = await output(() =>
       app.run(["new", "--company", "Acme", "--role", "Senior Analyst", "--posting-file", `${fx.root}/posting.txt`, "--location", "Remote (US)", "--arrangement", "remote", "--pay-min", "60", "--pay-max", "70", "--pay-period", "hour", "--posted", "2026-10-01", "--person", "pat-lee"]),
     );
-    const dir = `${fx.root}/${made.trim()}`;
+    const dir = `${fx.root}/${made.trim().split("\n").at(-1)}`;
     const posting = readDoc(`${dir}/posting.md`);
     assert.deepEqual([posting.data.location, posting.data.arrangement, posting.data.pay_min, posting.data.pay_max, posting.data.pay_period, posting.data.posted], ["Remote (US)", "remote", 60, 70, "hour", "2026-10-01"]);
     assert.match(posting.body, /Remote, contract, \$60-\$70 an hour\./);
@@ -114,7 +114,7 @@ test(
   "a record whose YAML no longer parses is reported by name instead of vanishing",
   withFixture({}, async (fx) => {
     const made = await output(() => app.run(["new", "--company", "Epsilon", "--role", "Analyst", "--person", "pat-lee"]));
-    const path = `${fx.root}/${made.trim()}/record.md`;
+    const path = `${fx.root}/${made.trim().split("\n").at(-1)}/record.md`;
     writeFileSync(path, readFileSync(path, "utf8").replace("resume:", "resume: a\nresume: b"));
     assert.match(await output(() => status.run(["--person", "pat-lee"])), /unreadable record: .*epsilon_analyst: /);
     assert.throws(() => app.run(["skip", "epsilon", "--reason", "x", "--person", "pat-lee"]), /does not parse .*duplicated key/);
