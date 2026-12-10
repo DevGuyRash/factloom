@@ -108,10 +108,11 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
      --person <p>` — sets submitted, `applied`, and `follow_up` (the pipeline's `follow_up_days`
      unless the posting gives its own timeline), saves the proof, and closes the matching queue
      item.
-   - `resumes app hold <dir> --reason TEXT --tried TEXT [--retry TEXT] [--kind answer|person-step|account|
+   - `resumes app hold <dir> --reason TEXT --tried TEXT [--refused TEXT] [--retry TEXT] [--kind answer|person-step|account|
      captcha|upload|site|confirmation|other] [--waits <catalog-id>] --person <p>` — sets blocked, appends
      the reason with what was tried on this posting (`--tried`, required: a blocker seen elsewhere is not
-     an attempt here) and what reopens it (`--retry`), which `status` and the dashboard show, grouped by
+     an attempt here), what refused it (`--refused`, required for `--kind account` while `accounts.handling`
+     hands accounts to the agent), and what reopens it (`--retry`), which `status` and the dashboard show, grouped by
      kind, and closes the matching queue item as held; `onboarding answer <catalog-id>` later names the
      holds it frees. `status` lists upload, site, and captcha holds to retry once per activation. On an
      application already submitted it records the step still pending and keeps it submitted.

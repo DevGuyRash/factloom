@@ -59,3 +59,18 @@ test("a step waiting for the person keeps its form tab only while they are there
   assert.match(cli(["app", "submit", sent, "--confirmation", "Thanks for applying"]).out, /tabs: close the tabs this posting opened \(https:\/\/gamma\.example\/jobs\/3\)/);
   assert.match(cli(["app", "hold", sent, "--reason", "assessment link emailed", "--kind", "person-step"]).out, /stays submitted; pending: assessment link emailed/);
 }));
+
+test("an account step handed to the agent is held only with the refusal an attempt met; the person's own account steps hold as before", fixture((fx, cli) => {
+  cli(["onboarding", "answer", "accounts.handling", "The agent with a session password"]);
+  const dir = cli(["app", "new", "--company", "Acme", "--role", "Analyst", "--url", "https://acme.example/jobs/1"]).out.trim();
+  const before = readFileSync(join(fx.root, dir, "record.md"), "utf8");
+  assert.match(cli(["app", "hold", dir, "--reason", "needs an account", "--tried", "reached the sign-in page", "--kind", "account"], 1).err, /accounts\.handling hands sign-ins and new accounts to you[\s\S]*--refused/);
+  assert.equal(readFileSync(join(fx.root, dir, "record.md"), "utf8"), before);
+  cli(["app", "hold", dir, "--reason", "sign-up blocked", "--tried", "filled the sign-up form", "--refused", "the site said account creation is unavailable", "--kind", "account"]);
+  const { data, body } = readDoc<{ hold_refused: string }>(join(fx.root, dir, "record.md"));
+  assert.equal(data.hold_refused, "the site said account creation is unavailable");
+  assert.match(body, /held — sign-up blocked; tried: filled the sign-up form; refused: the site said account creation is unavailable/);
+  cli(["onboarding", "answer", "accounts.handling", "The person"]);
+  const theirs = cli(["app", "new", "--company", "Beta", "--role", "Analyst", "--url", "https://beta.example/jobs/2"]).out.trim();
+  cli(["app", "hold", theirs, "--reason", "needs the person's account", "--tried", "found the account step at capture", "--kind", "account"]);
+}));
