@@ -202,12 +202,17 @@ export function clearOld(person: string, days: number, dryRun: boolean, root = r
     const { items } = loadQueue(person, root);
     const inHand = items.filter((i) => heldClaim(i, undefined, cfg.queue_lease_minutes) || (i.status === "in-progress" && i.claimed && Date.now() - Date.parse(i.claimed) < cfg.queue_lease_minutes * 60000));
     const busy = new Set(inHand.flatMap((i) => [...postingLinkKeys(i), ...(i.application ? [`name ${i.application}`] : [])]));
+    // A deadline can be on the application or on the queued posting it came from.
+    const ahead = items.filter((i) => i.status !== "done" && i.closes && i.closes >= today());
+    const kept = new Set(ahead.flatMap((i) => [...postingLinkKeys(i), ...(i.application ? [`name ${i.application}`] : [])]));
+    const named = (set: Set<string>, a: Application) => set.has(`name ${a.name}`) || postingLinkKeys(a.record!).some((k) => set.has(k));
     const old = listApplications(person, root).filter((a) => a.record && !a.recordError && (a.record.status === "blocked" || a.record.status === "drafted") && !wasSent(a.record) &&
-      a.name.slice(0, 10) < before && !deadlineOf(a.record) && !busy.has(`name ${a.name}`) && !postingLinkKeys(a.record).some((k) => busy.has(k)));
+      a.name.slice(0, 10) < before && !deadlineOf(a.record) && !named(busy, a) && !named(kept, a));
     const applications = old.filter((a) => !a.record!.submit_clicked);
     const postings = items.filter((i) => i.status === "queued" && i.found < before && !(i.closes && i.closes >= today()));
     if (!dryRun) {
-      const gone = new Set(postings);
+      const closing = new Set(applications.flatMap((a) => [...postingLinkKeys(a.record!), `name ${a.name}`]));
+      const gone = new Set([...postings, ...items.filter((i) => i.status !== "done" && (closing.has(`name ${i.application}`) || postingLinkKeys(i).some((k) => closing.has(k))))]);
       saveQueue(person, items.map((i) => (gone.has(i) ? { ...i, status: "done" as const, outcome: "skipped", note: reason } : i)), root);
       for (const app of applications) {
         const { data, body } = loadRecord(app);

@@ -27,7 +27,7 @@ export function answerLookup(person: string, root = repoRoot()): AnswerLookup {
 }
 
 /** Questions that ask for leave: who takes a step, or whether the agent may act without asking each time. */
-export const LEAVE_QUESTIONS: ReadonlySet<string> = new Set(["accounts.handling", "mail.verification", "consent.standing-approval", "consent.required-terms", "records.push"]);
+export const LEAVE_QUESTIONS: ReadonlySet<string> = new Set(["accounts.handling", "mail.verification", "consent.standing-approval", "consent.required-terms"]);
 
 /**
  * Whether an answer to one of those gives the agent leave: as recorded with it (`onboarding answer --grants yes|no`),

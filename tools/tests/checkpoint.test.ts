@@ -1,7 +1,8 @@
 // Records commit themselves, whoever wrote them, and a commit that fails is made good by the next one.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { answerEssentials, makeFixture, REAL_ROOT, verifyFixtureApplication } from "./helpers/fixture.ts";
@@ -76,10 +77,72 @@ test("while signing fails nothing is lost, staged, or repeated at every command,
   assert.doesNotMatch(cli(["status", ...p]).out, /git: /);
 }));
 
+/** The repository's own hooks, run by this checkout's tools. */
+function useRealHooks(fx: Fx, git: (...args: string[]) => string) {
+  cpSync(join(REAL_ROOT, ".githooks"), join(fx.root, ".githooks"), { recursive: true });
+  symlinkSync(join(REAL_ROOT, "tools"), join(fx.root, "tools"));
+  git("config", "core.hooksPath", ".githooks");
+}
+
+test("a save that was killed never stops the next one", { skip: process.platform === "win32" }, fixture((fx, cli, git) => {
+  const note = (name: string) => fx.write(`people/pat-lee/notes/${name}.md`, "---\ntype: notes\nperson: pat-lee\n---\n\nNew.\n");
+  const lock = join(fx.root, ".git/factloom-checkpoint.lock"), index = join(fx.root, ".git/index.lock");
+  const gone = spawnSync("true").pid; // a process that has ended
+  const left = (minutesAgo: number, pid = gone, host = hostname()) => {
+    const at = new Date(Date.now() - minutesAgo * 60000);
+    writeFileSync(lock, JSON.stringify({ host, pid, started: at.toISOString() }));
+    writeFileSync(index, "");
+    utimesSync(index, at, at);
+  };
+  note("one");
+  git("add", "people/pat-lee/notes/one.md");
+  left(20);
+  assert.match(cli(["checkpoint"]).out, /saved 1 record file/);
+  assert.deepEqual([existsSync(lock), existsSync(index), uncommitted(git)], [false, false, ""]);
+
+  // Anyone else's lock is left alone: a process still running, another computer, or Git possibly still at it.
+  note("two");
+  for (const [minutes, pid, host] of [[20, process.pid, hostname()], [20, gone, "elsewhere"], [1, gone, hostname()]] as const) {
+    left(minutes, pid, host);
+    assert.notEqual(cli(["checkpoint"], 1).err, "");
+    assert.deepEqual([existsSync(lock), existsSync(index)], [true, true]);
+  }
+}));
+
+test("one file the check objects to stays behind with its real reason, and the rest are saved", { skip: process.platform === "win32" }, fixture((fx, cli, git) => {
+  useRealHooks(fx, git);
+  fx.write(".gitignore", "*.local.*\n*.lock\ntools\n.githooks\n");
+  fx.write("people/pat-lee/notes/fine.md", "---\ntype: notes\nperson: pat-lee\n---\n\nNew.\n");
+  fx.write("people/pat-lee/applications/2026-01-02_acme_designer/record.md", "---\ntype: application\nperson: pat-lee\ncompany: Acme\nrole: Designer\nstatus: skipped\nupdated: never\n---\n\nBroken date.\n");
+  const out = cli(["checkpoint"]).out;
+  assert.match(out, /saved 1 record file[\s\S]*left out until it is put right: .*acme_designer\/record\.md \(the repository check objects: .*date/);
+  assert.doesNotMatch(out, /signed|signing/);
+  assert.match(git("show", "--name-only", "--format=", "HEAD"), /notes\/fine\.md$/);
+  fx.write("people/pat-lee/applications/2026-01-02_acme_designer/record.md", "---\ntype: application\nperson: pat-lee\ncompany: Acme\nrole: Designer\nstatus: skipped\nupdated: 2026-01-02\n---\n\nFixed.\n");
+  assert.match(cli(["checkpoint"]).out, /saved 1 record file\(s\) to Git \(\w+\)\n$/);
+}));
+
+test("workers saving at the same moment neither fail nor report a failure", { skip: process.platform === "win32" }, fixture((fx, _cli, git) => {
+  for (let i = 0; i < 20; i++) fx.write(`people/pat-lee/notes/n${i}.md`, "---\ntype: notes\nperson: pat-lee\n---\n\nNew.\n");
+  const script = `for i in 1 2 3; do "${process.execPath}" "${join(REAL_ROOT, "tools/src/cli.ts")}" checkpoint & done; wait`;
+  const r = spawnSync("sh", ["-c", script], { cwd: fx.root, encoding: "utf8", env: { ...process.env, RESUMES_ROOT: fx.root, NODE_NO_WARNINGS: "1" } });
+  assert.doesNotMatch(r.stdout + r.stderr, /not saved/);
+  assert.equal((r.stdout.match(/saved 20 record file/g) ?? []).length, 1, r.stdout);
+  assert.equal(uncommitted(git), "");
+}));
+
+test("what Git cannot read is never called saved", fixture((fx, cli) => {
+  fx.write("people/pat-lee/notes/n.md", "---\ntype: notes\nperson: pat-lee\n---\n\nNew.\n");
+  writeFileSync(join(fx.root, ".git/index"), "broken");
+  assert.match(cli(["checkpoint"], 1).err, /Git could not say what is uncommitted/);
+  assert.match(cli(["status", ...p]).out, /git: .*Git could not say/);
+}));
+
 test("a file the privacy scan flags stays behind by name, and never stops the others", fixture((fx, cli, git) => {
   fx.write("people/pat-lee/notes/flagged.md", `---\ntype: notes\nperson: pat-lee\n---\n\nLives at ${["12", "Juniper", "Hollow", "Lane"].join(" ")}.\n`);
   fx.write("people/pat-lee/notes/fine.md", "---\ntype: notes\nperson: pat-lee\n---\n\nPrefers mornings.\n");
-  assert.match(cli(["checkpoint"]).out, /saved 1 record file[\s\S]*left out, flagged by the privacy scan .*notes\/flagged\.md/);
+  assert.match(cli(["checkpoint"]).out, /saved 1 record file[\s\S]*left out until it is put right: .*notes\/flagged\.md \(the privacy scan flags it/);
+  assert.match(cli(["status", ...p]).out, /git: 1 record file\(s\) not committed, the oldest from \S+; left out until put right: .*flagged\.md/);
   assert.equal(uncommitted(git), "?? people/pat-lee/notes/flagged.md");
 }));
 
@@ -100,9 +163,14 @@ test("other changes and their staging are left as they were", fixture((fx, cli, 
   fx.write("AGENTS.md", "# edited, not staged\n");
   fx.write("people/pat-lee/notes/n.md", "---\ntype: notes\nperson: pat-lee\n---\n\nNew.\n");
   fx.write("people/pat-lee/resumes/source/facts.yaml", "half: edited\n");
+  const facts = join(fx.root, "people/pat-lee/resumes/source/facts.yaml");
   cli(["onboarding", "answer", "comp.minimum", "$70,000", "--save", ...p]);
-  assert.deepEqual(uncommitted(git).split("\n").sort(), ["?? people/pat-lee/resumes/source/facts.yaml", "A  shared/pipeline.yaml", "M AGENTS.md"].sort(), "a resume being edited waits for the run's end");
-  cli(["checkpoint"]);
+  assert.deepEqual(uncommitted(git).split("\n").sort(), ["?? people/pat-lee/resumes/source/facts.yaml", "A  shared/pipeline.yaml", "M AGENTS.md"].sort(), "a resume file waits for a run's start or end");
+  cli(["run", "start", ...p]);
+  assert.match(uncommitted(git), /facts\.yaml/, "and there too while someone may be editing it");
+  const hourAgo = new Date(Date.now() - 3600000);
+  utimesSync(facts, hourAgo, hourAgo);
+  cli(["run", "end", ...p]);
   assert.deepEqual(uncommitted(git).split("\n").sort(), ["A  shared/pipeline.yaml", "M AGENTS.md"].sort());
 }));
 
@@ -119,16 +187,18 @@ test("nothing is committed in an engine checkout, off a branch, in the middle of
   git("config", "--unset", "factloom.role");
   git("checkout", "-q", "--detach");
   untouched(/no branch is checked out/);
+  assert.match(cli(["status", ...p]).out, /git: \d+ record file\(s\) not committed, the oldest from \S+: no branch is checked out/);
+  assert.match(cli(["run", "start", ...p]).err, /records are not being saved to Git: no branch is checked out/);
   git("checkout", "-q", "main");
   writeFileSync(join(fx.root, ".git/MERGE_HEAD"), `${head}\n`);
   untouched(/merge, rebase, or cherry-pick is unfinished/);
   rmSync(join(fx.root, ".git/MERGE_HEAD"));
   fx.write("custom/pipeline.yaml", "checkpoint_minutes: 0\n");
-  cli(["run", "start", ...p]);
+  cli(["run", "start", "--takeover", ...p]);
   assert.equal(git("rev-parse", "HEAD"), head);
 }));
 
-test("runs push only on the person's yes, and only past the guard to a private repository", { skip: process.platform === "win32" }, fixture((fx, cli, git) => {
+test("runs push only on the owner's word, and only past the guard to a private repository", { skip: process.platform === "win32" }, fixture((fx, cli, git) => {
   const bare = `${fx.root}-private.git`;
   spawnSync("git", ["init", "-q", "--bare", bare]);
   try {
@@ -138,21 +208,23 @@ test("runs push only on the person's yes, and only past the guard to a private r
     const before = pushed();
     cli(["run", "start", ...p]);
     assert.equal(pushed(), before, "nobody said yes");
-    assert.match(cli(["status", ...p]).out, /1 commit\(s\) only on this computer \(records\.push lets runs push them\)/);
-    assert.match(cli(["onboarding", "answer", "records.push", "sure, keep it backed up", ...p], 2).err, /--grants yes/);
-    cli(["onboarding", "answer", "records.push", "sure, keep it backed up", "--grants", "yes", "--save", ...p]);
+    assert.match(cli(["status", ...p]).out, /1 commit\(s\) only on this computer \(checkpoint --push sends them/);
+    assert.match(cli(["checkpoint", "--auto-push", "maybe"], 1).err, /takes on or off/);
+    cli(["checkpoint", "--auto-push", "on"]);
     assert.match(cli(["run", "end", ...p]).err, /not pushed, and nothing is lost: the push guard is not on/);
     assert.equal(pushed(), before);
 
-    cpSync(join(REAL_ROOT, ".githooks"), join(fx.root, ".githooks"), { recursive: true });
-    symlinkSync(join(REAL_ROOT, "tools"), join(fx.root, "tools"));
-    git("config", "core.hooksPath", ".githooks");
+    useRealHooks(fx, git);
     cli(["run", "start", ...p]);
     assert.match(cli(["run", "end", ...p]).err, /not pushed, and nothing is lost: .*(?:guard|private)/, "an unverified destination is refused");
     assert.equal(pushed(), before);
     cli(["guard", "allow", "origin", "--force"]);
     cli(["run", "start", ...p]);
     assert.equal(pushed(), git("rev-parse", "HEAD"));
+    cli(["checkpoint", "--auto-push", "off"]);
+    const sent = pushed();
+    cli(["run", "end", ...p]);
+    assert.equal(pushed(), sent);
   } finally { rmSync(bare, { recursive: true, force: true }); }
 }));
 
@@ -164,9 +236,10 @@ test("clearing out closes what is old and never sent, and nothing that may have 
   app("recent", 10, "status: blocked");
   app("clicked", 40, "status: blocked\nsubmit_clicked: 2026-01-01T10:00:00-07:00");
   app("deadline", 40, `status: blocked\ndue: "${day(3)}"`);
+  app("queuedate", 40, "status: drafted");
   app("sent", 40, `status: submitted\napplied: "${day(-40)}"`);
-  fx.write("people/pat-lee/queue.md", `---\ntype: queue\nperson: pat-lee\nitems:\n  - { url: "https://q1.example/1", found: "${day(-40)}", status: queued }\n  - { url: "https://q2.example/1", found: "${day(-5)}", status: queued }\n---\n`);
-  const statuses = () => Object.fromEntries(["oldheld", "olddraft", "recent", "clicked", "deadline", "sent"].map((n) => {
+  fx.write("people/pat-lee/queue.md", `---\ntype: queue\nperson: pat-lee\nitems:\n  - { url: "https://q1.example/1", found: "${day(-40)}", status: queued }\n  - { url: "https://q2.example/1", found: "${day(-5)}", status: queued }\n  - { url: "https://queuedate.example/1", found: "${day(-40)}", status: in-progress, closes: "${day(3)}" }\n  - { url: "https://olddraft.example/1", found: "${day(-40)}", status: in-progress }\n---\n`);
+  const statuses = () => Object.fromEntries(["oldheld", "olddraft", "recent", "clicked", "deadline", "queuedate", "sent"].map((n) => {
     const file = git("ls-files", "-o", "-c", "--exclude-standard", "people/pat-lee/applications").split("\n").find((f) => f.includes(`_${n}_`))!;
     return [n, readFileSync(join(fx.root, file), "utf8").match(/^status: (\S+)/m)![1]];
   }));
@@ -176,7 +249,7 @@ test("clearing out closes what is old and never sent, and nothing that may have 
   cli(["queue", "clear", "--older-than", "30", ...p]);
   assert.deepEqual(statuses(), { ...before, oldheld: "skipped", olddraft: "skipped" });
   const queue = readFileSync(join(fx.root, "people/pat-lee/queue.md"), "utf8");
-  assert.match(queue, /q1\.example\/1\n[\s\S]*?outcome: skipped[\s\S]*q2\.example\/1\n[\s\S]*?status: queued/);
+  assert.match(queue, /q1\.example\/1\n[\s\S]*?outcome: skipped[\s\S]*q2\.example\/1\n[\s\S]*?status: queued[\s\S]*queuedate\.example\/1\n[\s\S]*?status: in-progress[\s\S]*olddraft\.example\/1\n[\s\S]*?status: done/);
   assert.match(cli(["queue", "clear", ...p], 1).err, /needs --older-than/);
   assert.ok(existsSync(join(fx.root, "people/pat-lee/queue.md")));
 }));

@@ -157,8 +157,8 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
 
 ## End of session
 
-1. `resumes run end --person <p>` — closes the run log and commits every record, pushing when `records.push`
-   allows it. `resumes checkpoint [--push]` does the same at any time.
+1. `resumes run end --person <p>` — closes the run log and commits every record, pushing when
+   the repository's owner turned that on (`checkpoint --auto-push on`, only on their words). `resumes checkpoint [--push]` does the same at any time.
 2. `resumes dashboard --person <p>` — writes `people/<p>/dashboard.md` (status counts, applications
    per week, held reasons, follow-ups due, queue/stale counts, searches due, guides needing review,
    and the stats tables below) entirely from records — never hand-edit its numbers.

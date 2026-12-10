@@ -16,12 +16,6 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 - Default: No limit
 - Policy: auto
 
-### records.push (core)
-- Ask: Runs save your records to Git on this computer by themselves. May they also send those commits to your private repository when a run starts and ends, so a lost computer loses nothing?
-- Use: the push guard still refuses any destination that is not verified as private
-- Shape: yes / no
-- Policy: confirm
-
 ### browser.choice (core)
 - Ask: Which browsers may agents apply in for you (for example Chrome, Brave, or the host's built-in browser), and how many agents in each? Every agent shares your answers and records; each works one of these browsers.
 - Use: the browsers a worker may take. An agent works the browser the person named to it, otherwise one from this list that no running worker has (`run start` lists the workers' run logs), and names its worker for it (`chrome`, or `brave-codex` when several agents share Brave).
