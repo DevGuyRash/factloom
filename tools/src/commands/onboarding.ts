@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
 import { DEFAULT_SOURCE, defaultsInEffect, formatAnswer, loadAnswers, loadCatalog, loadKeptAnswers, openCoreQuestions, privateAnswersPath, savedAnswersPath, sessionAnswersPath, sessionHeader, type Answer, type CatalogEntry, type Policy } from "../lib/catalog.ts";
 import type { Command } from "../lib/command.ts";
+import { findCredentials } from "./credentials.ts";
 import { peek } from "../lib/frontmatter.ts";
 import { listApplications } from "../lib/applications.ts";
 import { withFileLock } from "../lib/lock.ts";
@@ -210,6 +211,12 @@ const command: Command = {
         return notes;
       });
       console.log(`${id}: ${answer}${has(a, "save") ? (entry?.local ? " (saved in the private file, which git ignores)" : " (saved)") : ""}${notes ? `\n  notes: ${notes}` : ""}`);
+      // An account needs a password from somewhere, and a run nobody attends cannot ask for it later.
+      if (id === "accounts.handling" && grants) {
+        if (!/password manager|session password/i.test(answer)) console.log("note: this names no source for passwords: ask whether they come from the person's password manager or a session password, and record the answer with it");
+        else if (/session password/i.test(answer) && !findCredentials(person, repoRoot())) console.log("note: no session password is saved: have the person run `./resumes credentials set` in a terminal (open one for them when you can), before the run starts");
+      }
+      if (id === "accounts.handling" && grants && !answerLookup(person)("accounts.email")) console.log("note: ask now which email new accounts use, and record it as accounts.email: without it no account can be made");
       // Held applications waiting on this answer come back through `queue next`. One that weighed the earlier answer
       // (`app hold --unsettled`, `--refused`) is freed only when the answer changed.
       const apps = listApplications(person);
