@@ -269,6 +269,69 @@ test("keyword comparison uses final tailored bytes and produces a real before-af
 });
 
 
+test("explicit keyword specs use retained bytes without ranking current variants", async () => {
+  const fx = makeFixture();
+  try {
+    const dir = seed(fx);
+    const recordPath = join(dir, "record.md");
+    const record = readDoc(recordPath).data;
+    delete record.resume;
+    writeDoc(recordPath, record);
+    const variantPath = join(fx.root, "people/pat-lee/resumes/source/variants/data-analyst.yaml");
+    const variantBytes = readFileSync(variantPath);
+    const variant = loadVariant("pat-lee", "data-analyst", fx.root);
+    const facts = loadFacts("pat-lee", fx.root);
+    const theme = loadTheme("classic-blue", fx.root);
+    const spec = {
+      ...variant, variant: "explicit-spec-base", output: "retained",
+      sections: [{ title: "Systems", labeled: ["systems"] }],
+    };
+    const revisionDir = join(dir, "revisions", "selected");
+    const yamlFor = (person: string) => YAML.stringify({ ...spec, type: "tailored-resume", person });
+    const specPath = fx.write(relative(fx.root, join(revisionDir, "resume-tailored.yaml")), yamlFor("pat-lee"));
+    const retained = join(revisionDir, "retained.docx");
+    await render(theme, resolveContent(facts, spec), retained);
+    const retainedHash = createHash("sha256").update(readFileSync(retained)).digest("hex");
+    const explicit = join(dir, "explicit.docx");
+    await render(theme, resolveContent(facts, variant), explicit);
+    unlinkSync(variantPath);
+
+    for (const withCurrentVariant of [false, true]) {
+      if (withCurrentVariant) writeFileSync(variantPath, variantBytes);
+      const report = await keywordReport(dir, fx.root, undefined, { spec: specPath });
+      const { data, body } = readDoc(report.path);
+      assert.equal(report.compared, relative(fx.root, retained));
+      assert.ok(report.matched.includes("rust") && !report.matched.includes("python"));
+      assert.equal(report.ranking, undefined);
+      assert.ok(!Object.hasOwn(data, "resume"));
+      assert.match(body, /Resume variant: not specified/);
+      assert.ok(body.includes("Artifact SHA256: " + retainedHash));
+      assert.doesNotMatch(body, /Variant ranking/);
+
+      const saved = readFileSync(report.path);
+      writeFileSync(specPath, yamlFor("fictional-other"));
+      for (const artifact of [undefined, explicit]) {
+        await assert.rejects(keywordReport(dir, fx.root, undefined, { spec: specPath, artifact }), /expected this person's tailored-resume spec/);
+        assert.deepEqual(readFileSync(report.path), saved);
+      }
+      writeFileSync(specPath, yamlFor("pat-lee"));
+    }
+
+    const chosen = await keywordReport(dir, fx.root, "manually-chosen", { spec: specPath, artifact: explicit });
+    assert.equal(chosen.compared, relative(fx.root, explicit));
+    assert.ok(chosen.matched.includes("python") && !chosen.matched.includes("rust"));
+    assert.equal(readDoc(chosen.path).data.resume, "manually-chosen");
+
+    const saved = readFileSync(chosen.path);
+    writeDoc(recordPath, { ...record, status: "rejected" });
+    unlinkSync(variantPath);
+    unlinkSync(retained);
+    await assert.rejects(keywordReport(dir, fx.root, undefined, { spec: specPath }), /historical tailored spec has no exact retained artifact/);
+    assert.deepEqual(readFileSync(chosen.path), saved);
+  } finally { fx.cleanup(); }
+});
+
+
 test("retained historical keywords use the frozen artifact without ranking current variants", async () => {
   const fx = makeFixture();
   try {
