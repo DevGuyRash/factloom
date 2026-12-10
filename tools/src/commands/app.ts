@@ -4,13 +4,15 @@ import { flag, has, parseArgs } from "../lib/args.ts";
 import { createApplication, describeApplication, findApplication, findDuplicate, loadRecord, type Application } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
-import { writeDoc } from "../lib/frontmatter.ts";
+import { readDoc, writeDoc } from "../lib/frontmatter.ts";
+import { letterProblems } from "../checks/cover-letter-lint.ts";
 import { normalizePayPeriod, PAY_PERIOD_USAGE } from "../lib/pay-period.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { claimFor, updateFor } from "../lib/queue.ts";
-import { rel, repoRoot, resolvePerson, stamp, today } from "../lib/repo.ts";
+import { findByType, rel, repoRoot, resolvePerson, stamp, today } from "../lib/repo.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { applicationNotePlacement, appendEvent, DETAILS_USAGE, detailsFromArgs, eventDate, onFromArgs, writeApplicationNote } from "../lib/application-history.ts";
+import { openCoreQuestions } from "../lib/catalog.ts";
 import { requireScamClear } from "../lib/scam.ts";
 import { wasSent } from "../lib/stats.ts";
 import { normalizeAt } from "../lib/when.ts";
@@ -77,7 +79,7 @@ const command: Command = {
   summary: "Record applications, employer details, contacts, milestones, and notes",
   usage: [
     `resumes app new --company <name> --role <title> [--url U] [--source S] [--site Z] [--requisition R] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N] [--pay-max N] [--pay-period ${PAY_PERIOD_USAGE}] [--distinct-from <dir> --because TEXT] [--worker w] [--person p] ${DETAILS_USAGE}`,
-    "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--worker w] [--person p]",
+    "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--no-tailor TEXT] [--no-letter TEXT] [--worker w] [--person p]",
     "resumes app submit <dir> [--confirmation TEXT] [--proof <file>] [--answers <file|->] [--follow-up <days|YYYY-MM-DD>] [--on <date>] [--no-log] [--worker w] [--person p]",
     "resumes app hold <dir> --reason TEXT --tried TEXT [--retry TEXT] [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--worker w] [--person p]",
     "resumes app resolve <dir> [--note TEXT] [--no-log] [--person p]",
@@ -180,10 +182,29 @@ const command: Command = {
       if (wasSent(data)) throw new Error("this application already has sent history; never record another submit click");
       const artifact = flag(a, "artifact");
       if (has(a, "artifact") && !artifact?.trim()) throw new Error("--artifact needs the selected uploaded DOCX/PDF file");
+      // What goes out is the person's best application: their onboarding settled, a resume tailored to the posting,
+      // and a cover letter. Sending without either says why, and the reason stays in the record.
+      const missing: string[] = [];
+      const essentials = openCoreQuestions(person).filter((q) => q.essential).map((q) => q.id);
+      if (essentials.length) missing.push(`the person's essential onboarding answers are open (${essentials.join(", ")}): settle them (onboarding answer), or hold this application with --kind answer`);
+      for (const field of ["no-tailor", "no-letter"]) if (has(a, field) && !flag(a, field)?.trim()) throw new Error(`--${field} needs the reason`);
+      const untailored = flag(a, "no-tailor") ?? (data.untailored_reason as string | undefined);
+      const noLetter = flag(a, "no-letter") ?? (data.no_letter_reason as string | undefined);
+      if (!existsSync(join(app.dir, "resume-tailored.yaml")) && !untailored) missing.push(`no tailored resume: run tailor for this posting, or pass --no-tailor "<why>" (a quick apply that sends the site's saved resume, a form with no resume upload)`);
+      // A letter goes out finished: the same problems `letter` refuses to render (draft markers, the wrong employer).
+      for (const path of noLetter ? [] : findByType(app.dir, "cover-letter")) {
+        const letter = readDoc(path);
+        missing.push(...letterProblems({ rel: rel(path), body: letter.body, data: letter.data, record: data, person, root: repoRoot() }).map((p) => `cover letter not finished: ${p}`));
+      }
+      if (!findByType(app.dir, "cover-letter").length && !noLetter) missing.push(`no cover letter: write one (letter), or pass --no-letter "<why>" (the form has no place for one, or documents.cover-letter leaves it out for this posting)`);
+      if (missing.length) {
+        console.error(`not ready to submit ${rel(app.dir)}:\n${missing.map((m) => `  - ${m}`).join("\n")}`);
+        return 1;
+      }
       const release = lockArtifact(app.dir);
       try {
         const submission_artifact = freezeSubmissionArtifact(app.dir, data, artifact);
-        writeDoc(app.recordPath!, { ...data, submission_artifact, submit_clicked: data.submit_clicked ?? stamp(), updated: today() }, body);
+        writeDoc(app.recordPath!, { ...data, submission_artifact, submit_clicked: data.submit_clicked ?? stamp(), updated: today(), ...(untailored ? { untailored_reason: untailored } : {}), ...(noLetter ? { no_letter_reason: noLetter } : {}) }, body);
       } finally { release(); }
       log("note", `submitting ${label(app)}`);
       console.log(`${rel(app.dir)}: submit marked; run app submit as soon as the site confirms`);

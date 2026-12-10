@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { findApplication, type Record_ } from "../../src/lib/applications.ts";
 import { readDoc, writeDoc } from "../../src/lib/frontmatter.ts";
 import { hostOf, resolveScam } from "../../src/lib/scam.ts";
+import { loadCatalog } from "../../src/lib/catalog.ts";
 import { fileURLToPath } from "node:url";
 
 export const REAL_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -33,4 +34,11 @@ export function verifyFixtureApplication(root: string, ref: string): void {
   const { data, body } = readDoc<Record_>(app.recordPath!);
   data.scam_review = resolveScam(data.scam_review, "cleared", "Fictional test employer and application route independently verified", "Fictional official careers fixture", "https://employer.example/careers", data.url ? [hostOf(data.url)!] : [], data.url);
   writeDoc(app.recordPath!, data, body);
+}
+
+/** Saved answers for every essential onboarding question, so a fixture person can reach the submit click. */
+export function answerEssentials(root: string, person = "pat-lee"): void {
+  const ids = loadCatalog(root).filter((e) => e.essential).map((e) => e.id);
+  const blocks = ids.map((id) => `### ${id}\n- Answer: Fixture answer\n- Policy: auto\n- Confirmed: 2026-01-01`);
+  writeFileSync(join(root, "people", person, "answers.md"), `---\ntype: answers\nperson: ${person}\n---\n\n# Answers\n\n${blocks.join("\n\n")}\n`);
 }

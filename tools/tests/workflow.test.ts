@@ -9,11 +9,12 @@ import queue from "../src/commands/queue.ts";
 import sitenote from "../src/commands/sitenote.ts";
 import status from "../src/commands/status.ts";
 import { readDoc } from "../src/lib/frontmatter.ts";
-import { makeFixture, verifyFixtureApplication } from "./helpers/fixture.ts";
+import { makeFixture, verifyFixtureApplication, answerEssentials } from "./helpers/fixture.ts";
 
 function withFixture(files: Record<string, string>, fn: (fx: ReturnType<typeof makeFixture>) => Promise<void> | void) {
   return async () => {
     const fx = makeFixture(files);
+    answerEssentials(fx.root);
     const prev = process.env.RESUMES_ROOT;
     process.env.RESUMES_ROOT = fx.root;
     try {
@@ -60,7 +61,7 @@ test(
 
     verifyFixtureApplication(fx.root, dir);
     // A short reference finds the application.
-    await app.run(["submitting", "acme_senior", "--person", "pat-lee"]);
+    await app.run(["submitting", "acme_senior", "--no-tailor", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"]);
     assert.match(await output(() => status.run(["--person", "pat-lee"])), /SUBMIT CLICKED, NOT RECORDED: .*Acme — Senior Analyst.*never send it again/);
 
     writeFileSync(`${fx.root}/confirm.png`, "png");
