@@ -31,6 +31,11 @@ capability_failure_limit: 3
 capability_backoff_minutes: 30
 capability_backoff_max_minutes: 240
 
+# `risk resolve` keeps an employer's independent verification on its dossier in custom/companies/. For this many days,
+# `app new` clears a later application to that employer from it, when the route is on the employer's own site or the
+# same employer page of an applicant system, and the posting raises no scam indicator of its own.
+employer_verification_days: 90
+
 # `queue start` and `app new` claim a posting for the worker working it; for this many minutes other workers'
 # `queue next` leaves it out and their `queue start` and `app new` refuse it. Each claim renews it. A lapsed claim
 # (a worker that stopped mid-posting) is open to any worker, which continues the application already started.

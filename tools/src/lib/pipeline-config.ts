@@ -17,6 +17,8 @@ export type PipelineConfig = {
   /** The first backoff after the limit, doubled with each further failure, up to the maximum. */
   capability_backoff_minutes: number;
   capability_backoff_max_minutes: number;
+  /** How long an employer's independent verification clears later applications on the same route. */
+  employer_verification_days: number;
   /** A queue item one worker claimed stays out of other workers' way for this many minutes. */
   queue_lease_minutes: number;
   /** A queued posting whose stated close date is within this many days is suggested ahead of the rest. */
@@ -39,6 +41,7 @@ const DEFAULTS: PipelineConfig = {
   hours_per_year: 2080,
   guide_research_days: 90,
   run_active_minutes: 15,
+  employer_verification_days: 90,
   queue_lease_minutes: 60,
   capability_failure_limit: 3,
   capability_backoff_minutes: 30,

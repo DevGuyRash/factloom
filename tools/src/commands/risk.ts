@@ -6,6 +6,7 @@ import type { Command } from "../lib/command.ts";
 import { readDoc, writeDoc } from "../lib/frontmatter.ts";
 import { rel, resolvePerson, today } from "../lib/repo.ts";
 import { assessScam, resolveScam, scamState, scamReasons } from "../lib/scam.ts";
+import { forgetVerification, rememberVerification } from "../lib/verified-employers.ts";
 import type { ScamReview } from "../lib/schema.ts";
 
 export function riskSummary(review: ScamReview | undefined, url?: string): string {
@@ -51,6 +52,9 @@ const command: Command = {
       const aliases = (flag(a, "trusted-domains") ?? "").split(",").map((x) => x.trim()).filter(Boolean);
       data.scam_review = resolveScam(data.scam_review, decision as "cleared" | "false-positive" | "confirmed-scam", reason, source, flag(a, "official-url"), aliases, data.url);
       appendEvent(data, { kind: "scam-resolved", on: today(), note: `${decision}: ${reason}; source ${source}` });
+      // The next application to this employer starts from this verification; a confirmed scam withdraws it.
+      if (decision === "confirmed-scam") forgetVerification(String(data.company));
+      else rememberVerification(String(data.company), data.scam_review, data.url);
     }
     data.updated = today();
     writeDoc(app.recordPath!, data, body);
