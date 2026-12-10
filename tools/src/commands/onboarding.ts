@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
 import { DEFAULT_SOURCE, defaultsInEffect, formatAnswer, loadAnswers, loadCatalog, loadKeptAnswers, openCoreQuestions, privateAnswersPath, savedAnswersPath, sessionAnswersPath, sessionHeader, type Answer, type CatalogEntry, type Policy } from "../lib/catalog.ts";
 import type { Command } from "../lib/command.ts";
@@ -8,7 +8,8 @@ import { listApplications } from "../lib/applications.ts";
 import { withFileLock } from "../lib/lock.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { skipsByRule } from "../lib/queue.ts";
-import { personDir, rel, resolvePerson, today } from "../lib/repo.ts";
+import { personDir, rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
+import { addInboxEntry } from "../lib/inbox.ts";
 import { anyActiveRun } from "../lib/runlog.ts";
 import { similarity } from "../lib/text.ts";
 import { POLICIES } from "../lib/schema.ts";
@@ -19,6 +20,33 @@ function upsert(path: string, header: string, entry: string, id: string) {
   const i = blocks.findIndex((b) => b.startsWith(`### ${id}\n`));
   if (i >= 0) blocks[i] = `${entry}\n\n`; else blocks.push(`${blocks[blocks.length - 1].endsWith("\n\n") ? "" : "\n"}${entry}\n`);
   writeFileSync(path, blocks.join(""));
+}
+
+/** Longer than this, an "answer" is usually an explanation; the value goes in the answer and the rest in --notes. */
+const MAX_ANSWER = 200;
+/** An onboarding-catalog id: lowercase dotted words, such as company.relatives or prefs.schedule.weekends. */
+const CATALOG_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/;
+
+/** The wordings an answer settled, earlier ones first, without repeats, keeping the most recent dozen. */
+function unionPhrasings(...lists: (string[] | undefined)[]): string[] | undefined {
+  const all = [...new Set(lists.flatMap((l) => l ?? []).map((p) => p.trim()).filter(Boolean))];
+  return all.length ? all.slice(-12) : undefined;
+}
+
+/**
+ * Adds a question met during a run to this repository's catalog additions, worded for any employer, so later forms
+ * and onboarding find it. It is marked for the person's review; the engine's catalog stays as it is.
+ */
+function addCustomEntry(id: string, ask: string, seen: string | undefined, policy: Policy): void {
+  const path = join(repoRoot(), "custom", "onboarding.md");
+  withFileLock(join(repoRoot(), "custom", ".catalog.local.lock"), (lock) => `the catalog additions are busy: ${lock}; retry`, () => {
+    const text = existsSync(path) ? readFileSync(path, "utf8") : "---\ntype: onboarding-catalog\n---\n\n# Onboarding catalog additions\n\nQuestions this repository adds to the engine's catalog (shared/onboarding.md).\n";
+    if (new RegExp(`^### ${id.replace(/\./g, "\\.")}\\b`, "m").test(text)) return;
+    const section = /^## Added during runs$/m.test(text) ? "" : "\n## Added during runs\n";
+    const entry = [`### ${id}`, `- Ask: ${ask}`, ...(seen ? [`- Seen as: "${seen.replace(/"/g, "'")}"`] : []), `- Shape: the value forms take`, `- Policy: ${policy}`, `- Added: ${today()}, during a run; for the person's review`].join("\n");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `${text.replace(/\s*$/, "")}\n${section}\n${entry}\n`);
+  });
 }
 
 /** Every worker applying for one person reads and writes the same answer files: their writes take turns. */
@@ -35,9 +63,9 @@ function withAnswersLock<T>(person: string, work: () => T): T {
 const command: Command = {
   name: "onboarding",
   summary: "Show open core questions, start the session-answers file, record answers",
-  usage: 'resumes onboarding [--person p] | onboarding start [--fresh] [--person p] | onboarding find "<question as asked>" [--person p] | onboarding answer <catalog-id> <answer> [--notes <text>] [--policy auto|confirm|ask|person] [--save] [--person p]',
+  usage: 'resumes onboarding [--person p] | onboarding start [--fresh] [--person p] | onboarding find "<question as asked>" [--person p] | onboarding answer <catalog-id> <answer> [--seen "<question as asked>"] [--ask "<question for any employer>"] [--notes <text>] [--policy auto|confirm|ask|person] [--free-text] [--save] [--person p]',
   run(argv) {
-    const a = parseArgs(argv, ["save", "fresh"]);
+    const a = parseArgs(argv, ["save", "fresh", "free-text"]);
     const person = resolvePerson(flag(a, "person"));
     const sub = a._[0] ?? "status";
     const savedPath = savedAnswersPath(person), sessionPath = sessionAnswersPath(person);
@@ -58,7 +86,7 @@ const command: Command = {
         const previousDate = existsSync(sessionPath) ? String(peek(sessionPath)?.session ?? "") : "";
         const merged = new Map<string, Answer>();
         // Notes (per-employer exceptions, wording for free-text fields) travel with their answers.
-        for (const x of saved.values()) if (x.answer) merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes, source: x.source });
+        for (const x of saved.values()) if (x.answer) merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes, source: x.source, phrasings: x.phrasings });
         let carried = 0;
         for (const x of previous.values()) {
           // A default is the catalog's, not the person's: it is written fresh below, so a changed default takes effect.
@@ -67,7 +95,7 @@ const command: Command = {
           const newerSaved = s?.confirmed && previousDate && s.confirmed > previousDate;
           if (newerSaved) continue;
           if (s?.answer !== x.answer) carried++;
-          merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes ?? (s?.answer === x.answer ? s.notes : undefined), source: x.source });
+          merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes ?? (s?.answer === x.answer ? s.notes : undefined), source: x.source, phrasings: unionPhrasings(x.phrasings, s?.phrasings) });
         }
         const defaulted: string[] = [];
         for (const e of catalog.values()) {
@@ -89,14 +117,19 @@ const command: Command = {
       // The catalog entries a form's question most likely is, with this session's answer: no reading 400 lines.
       const asked = a._.slice(1).join(" ");
       if (!asked) throw new Error('onboarding find needs "<question as asked>"');
-      const session = loadAnswers(sessionPath), saved = loadAnswers(savedPath);
+      const session = loadAnswers(sessionPath), saved = loadAnswers(savedPath), kept = loadAnswers(privateAnswersPath(person));
       const words = (s: string) => s.replace(/[._<>-]/g, " ");
-      const ranked = [...catalog.values()]
-        .map((e) => ({ e, s: Math.max(similarity(asked, words(e.id)), similarity(asked, e.ask), ...(e.seenAs ?? "").split(/",\s*"/).map((p) => similarity(asked, p))) }))
+      // Every wording a form used that an answer already settled counts, so the next form's wording finds the same answer.
+      const phrasings = (id: string) => [session, saved, kept].flatMap((m) => m.get(id)?.phrasings ?? []);
+      const years = catalog.get("experience.years.<skill>");
+      const answeredOnly = [...new Set([...session.keys(), ...saved.keys()])].filter((id) => !catalog.has(id) && years && /^experience\.years\./.test(id))
+        .map((id): CatalogEntry => ({ ...years!, id, ask: `${years!.ask} (${id.slice("experience.years.".length)})` }));
+      const ranked = [...catalog.values(), ...answeredOnly]
+        .map((e) => ({ e, s: Math.max(similarity(asked, words(e.id)), similarity(asked, e.ask), ...(e.seenAs ?? "").split(/",\s*"/).map((p) => similarity(asked, p)), ...phrasings(e.id).map((p) => similarity(asked, p))) }))
         .sort((x, y) => y.s - x.s)
         .slice(0, 5);
       for (const { e, s } of ranked) {
-        const answer = session.get(e.id)?.answer ?? saved.get(e.id)?.answer ?? loadAnswers(privateAnswersPath(person)).get(e.id)?.answer;
+        const answer = session.get(e.id)?.answer ?? saved.get(e.id)?.answer ?? kept.get(e.id)?.answer;
         const shown = answer && e.local ? "answered (kept privately; read it from the private file)" : answer ? `answer: ${answer}` : e.default ? `no answer yet; the default applies: ${e.default}` : "no answer yet";
         console.log(`${e.id} (${e.policy}, match ${s.toFixed(2)}): ${shown}\n  ask: ${e.ask}`);
       }
@@ -109,29 +142,44 @@ const command: Command = {
       const entry = catalog.get(id) ?? (/^experience\.years\./.test(id) ? catalog.get("experience.years.<skill>") : undefined);
       const policy = (flag(a, "policy") ?? entry?.policy ?? "confirm") as Policy;
       if (!POLICIES.includes(policy)) { console.error(`policy must be one of ${POLICIES.join(", ")}`); return 2; }
-      if (!entry) {
-        // An id made up on the spot is never found again by a later form; name the entries it most resembles.
-        const spaced = (s: string) => s.replace(/[._<>-]/g, " ");
-        const near = [...catalog.values()].map((e) => ({ id: e.id, s: Math.max(similarity(spaced(id), spaced(e.id)), similarity(spaced(id), e.ask)) }))
-          .filter((x) => x.s > 0).sort((x, y) => y.s - x.s).slice(0, 3).map((x) => x.id);
-        console.error(`note: ${id} is not in the catalog${near.length ? `; closest: ${near.join(", ")}` : ""}. Use a catalog id when one fits (onboarding find "<question as asked>"); a new question goes to the inbox for the catalog.`);
-      }
+      const seen = flag(a, "seen")?.trim();
       const answer = words.join(" ");
+      if (!entry) {
+        // A question the catalog lacks becomes an entry worded for any employer, so every later form finds this answer;
+        // an id made up on the spot without one is never found again.
+        const ask = flag(a, "ask")?.trim();
+        if (!ask || !CATALOG_ID.test(id)) {
+          const spaced = (s: string) => s.replace(/[._<>-]/g, " ");
+          const near = [...catalog.values()].map((e) => ({ id: e.id, s: Math.max(similarity(spaced(id), spaced(e.id)), similarity(spaced(id), e.ask), seen ? similarity(seen, e.ask) : 0) }))
+            .filter((x) => x.s > 0).sort((x, y) => y.s - x.s).slice(0, 3).map((x) => x.id);
+          console.error(`${id} is not in the catalog${near.length ? `; closest: ${near.join(", ")}` : ""}. Use a catalog id when one fits (onboarding find "<question as asked>"); for a new question, give a lowercase dotted id and --ask "<the question worded for any employer>", with --seen "<the question as this form asked it>", to add it to custom/onboarding.md.`);
+          return 2;
+        }
+        addCustomEntry(id, ask, seen, policy);
+        addInboxEntry(person, { question: seen ?? ask, answer, decided: "derived:session answer", id, suggest: `review the catalog entry added to custom/onboarding.md during a run: "${ask}"` });
+        console.log(`added ${id} to custom/onboarding.md, for the person's review (inbox)`);
+      }
+      // An answer is the value a form takes; who said it, why, and its basis go in --notes.
+      if (answer.length > MAX_ANSWER && !has(a, "free-text") && !entry?.local) {
+        console.error(`an answer is the value a form takes (${answer.length} characters here, more than ${MAX_ANSWER}): give the value, and put its basis, conditions, and the person's words in --notes; pass --free-text for a free-text field's wording`);
+        return 2;
+      }
       // Other workers may be answering at the same moment: read and write the answer files under one lock.
       const notes = withAnswersLock(person, () => {
         // Notes stay with an answer until replaced (--notes "<text>") or cleared (--notes "").
         const sessionPrev = loadAnswers(sessionPath).get(id), savedPrev = loadAnswers(savedPath).get(id);
         const notes = flag(a, "notes") ?? sessionPrev?.notes ?? (savedPrev?.answer === answer ? savedPrev.notes : undefined);
+        const phrasings = unionPhrasings(sessionPrev?.phrasings ?? savedPrev?.phrasings, seen ? [seen] : undefined);
         // The person's own answer replaces a default, and with it the default's source.
         const source = sessionPrev?.source === DEFAULT_SOURCE ? undefined : sessionPrev?.source;
-        upsert(sessionPath, sessionHeader(person), formatAnswer({ id, answer, policy, notes, source }), id);
+        upsert(sessionPath, sessionHeader(person), formatAnswer({ id, answer, policy, notes, source, phrasings }), id);
         if (has(a, "save")) {
           // A private detail is kept, but only in the git-ignored private file, never in the committed answers file.
           const keepPath = entry?.local ? privateAnswersPath(person) : savedPath;
           const header = entry?.local ? `---\ntype: private\nperson: ${person}\n---\n\n# Private details (kept out of git)\n` : `---\ntype: answers\nperson: ${person}\n---\n\n# Answers\n`;
           const keptPrev = loadAnswers(keepPath).get(id);
           const savedNotes = flag(a, "notes") ?? notes ?? keptPrev?.notes;
-          upsert(keepPath, header, formatAnswer({ id, answer, policy, confirmed: today(), notes: savedNotes, source: keptPrev?.source }), id);
+          upsert(keepPath, header, formatAnswer({ id, answer, policy, confirmed: today(), notes: savedNotes, source: keptPrev?.source, phrasings: unionPhrasings(keptPrev?.phrasings, phrasings) }), id);
         }
         return notes;
       });
