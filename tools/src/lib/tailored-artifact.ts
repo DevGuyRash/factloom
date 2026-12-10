@@ -234,6 +234,14 @@ function requireSendable(build: Build | null, raw: unknown): void {
 }
 
 /** Called immediately before a real click; legacy artifacts retain unknown source/identity. */
+/** The built DOCX/PDF files a tailored spec stands for; the spec alone is nothing anyone can upload. */
+export function tailoredDocuments(dir: string): string[] {
+  const path = join(dir, SPEC);
+  const raw: unknown = existsSync(path) ? YAML.parse(readFileSync(path, "utf8")) : null;
+  if (!object(raw) || typeof raw.output !== "string") return [];
+  return ["docx", "pdf"].map((ext) => `${raw.output}.${ext}`).filter((name) => existsSync(join(dir, name)));
+}
+
 export function freezeSubmissionArtifact(dir: string, record: Record<string, unknown>, selected?: string): Association {
   if (record.submission_artifact !== undefined) {
     const frozen = readSubmissionArtifact(dir, record);

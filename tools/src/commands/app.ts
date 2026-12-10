@@ -23,7 +23,7 @@ import { closeHeld, reopenApplication } from "../lib/worklist.ts";
 import { normalizeAt } from "../lib/when.ts";
 import { DATE, APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } from "../lib/schema.ts";
 import { parseWhen } from "../lib/when.ts";
-import { associateSubmissionArtifact, freezeSubmissionArtifact, validateApplication, withArtifactLock } from "../lib/tailored-artifact.ts";
+import { associateSubmissionArtifact, freezeSubmissionArtifact, tailoredDocuments, validateApplication, withArtifactLock } from "../lib/tailored-artifact.ts";
 
 /** Appends a dated line to Notes, applying a frontmatter patch (a key set to undefined is removed). */
 function note(app: Application, line: string, patch: Record<string, unknown> = {}, event: Partial<ApplicationEvent> = {}, answersFile?: string) {
@@ -233,7 +233,7 @@ const command: Command = {
       for (const field of ["no-tailor", "no-letter"]) if (has(a, field) && !flag(a, field)?.trim()) throw new Error(`--${field} needs the reason`);
       const untailored = flag(a, "no-tailor") ?? (data.untailored_reason as string | undefined);
       const noLetter = flag(a, "no-letter") ?? (data.no_letter_reason as string | undefined);
-      if (!existsSync(join(app.dir, "resume-tailored.yaml")) && !untailored) missing.push(`no tailored resume: run tailor for this posting, or pass --no-tailor "<why>" (a quick apply that sends the site's saved resume, a form with no resume upload)`);
+      if (!tailoredDocuments(app.dir).length && !untailored) missing.push(`no tailored resume${existsSync(join(app.dir, "resume-tailored.yaml")) ? " file (resume-tailored.yaml is there, its DOCX or PDF is not)" : ""}: run tailor for this posting, or pass --no-tailor "<why>" (a quick apply that sends the site's saved resume, a form with no resume upload)`);
       // A letter goes out finished: the same problems `letter` refuses to render (draft markers, the wrong employer).
       for (const path of noLetter ? [] : findByType(app.dir, "cover-letter")) {
         const letter = readDoc(path);

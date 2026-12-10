@@ -50,6 +50,17 @@ test("submitting waits for the essential answers, then for a tailored resume and
   assert.ok(data.submit_clicked);
 }));
 
+test("a tailoring spec without its built document is no tailored resume", fixture((fx, cli) => {
+  const dir = cli(["app", "new", "--company", "Acme", "--role", "Analyst", "--url", "https://acme.example/jobs/1"]).out.trim();
+  verifyFixtureApplication(fx.root, dir);
+  fx.write(join(dir, "resume-tailored.yaml"), "type: tailored-resume\nperson: pat-lee\nvariant: general\noutput: Pat_Lee_Resume_acme\n");
+  const submitting = ["app", "submitting", dir, "--no-letter", "no place for one"];
+  assert.match(cli(submitting, 1).err, /no tailored resume file \(resume-tailored\.yaml is there, its DOCX or PDF is not\)/);
+  assert.equal(readDoc<any>(join(fx.root, dir, "record.md")).data.submit_clicked, undefined);
+  fx.write(join(dir, "Pat_Lee_Resume_acme.docx"), "built");
+  cli(submitting);
+}));
+
 test("a cover letter goes out finished: an unfinished one stops the submit click, a finished one passes", fixture((fx, cli) => {
   const dir = cli(["app", "new", "--company", "Acme", "--role", "Analyst", "--url", "https://acme.example/jobs/1"]).out.trim();
   verifyFixtureApplication(fx.root, dir);
