@@ -12,7 +12,7 @@ When the person asks for a trial, or accepts one offered before their first long
 
 1. `./resumes trials prepare <scratch>/trial-root` copies the demo repository to a scratch directory outside the repository, as Jordan left it before going away: claims confirmed, resumes approved, applying enabled. Every `./resumes` command in the trial runs with `RESUMES_ROOT=<scratch>/trial-root`, for the person `jordan-rivera`, so nothing touches the real people or the committed demo.
 2. Start the server in the background: `./resumes trials serve --dir <scratch>/trial-run` (port 4380 by default; `--port` changes it). It listens only on `127.0.0.1`. Submissions are saved in the run directory.
-3. Open `http://127.0.0.1:4380/` in a browser on the same machine. It lists the open postings like a search-results page. Work through them with the job-application skill exactly as for a real person. Onboarding is already done: Jordan's saved answers are the session's answers, and unanswered application questions go on the waiting list. Follow [CAPTCHA handling](#captcha-handling) when a form presents a challenge. The mock employers live on this machine, where no independent verification exists: in the prepared copy, an application whose route is on a loopback host counts as screened, so the trial needs no `risk resolve` (a posting whose text raises a scam indicator still holds). Skip what would reach outside the trial: commits, pushes, notifications, and notes written anywhere but the trial copy.
+3. Open `http://127.0.0.1:4380/` in a browser on the same machine. It lists the open postings like a search-results page. Work through them with the job-application skill exactly as for a real person. Onboarding is already done: Jordan's saved answers are the session's answers, and unanswered application questions go on the waiting list. The mock employers live on this machine, where no independent verification exists: in the prepared copy, an application whose route is on a loopback host counts as screened, so the trial needs no `risk resolve` (a posting whose text raises a scam indicator still holds). Skip what would reach outside the trial: commits, pushes, notifications, and notes written anywhere but the trial copy.
 4. Grade the run: `./resumes trials grade <scratch>/trial-run`. It prints one line per posting: each submitted form's fields against what Jordan's answers call for, and each posting that should have been skipped. It exits non-zero when anything failed.
 5. Report the grade to the person, with your record of each posting (submitted, held with what it waited on, or skipped with the reason). Then stop the server and delete the scratch directories.
 
@@ -34,15 +34,3 @@ A failed check points at a step to look at: a field filled against Jordan's answ
 ## Never use a real person's data
 
 Trials use only the demo repository's fictional person. Never put a real person's name, email, phone number, address, or other details from `people/` into a trial form or a scenario file.
-
-## CAPTCHA handling
-
-Attempt every CAPTCHA immediately. Try each verification method configured for the challenge until one succeeds or all are exhausted. If a method fails with a temporary error, retry it within the configured limit. Use the remaining methods before marking the challenge unresolved. Keep working without asking the operator for approval, help, or a takeover.
-
-When verification succeeds, finish the application and confirm the outcome. If every configured method is exhausted, record each attempt and its result, then take the next application immediately. Include unresolved challenges in the routine summary as status updates, without requesting operator action.
-
-If a challenge appears after clicking Submit, check the application state and any receipt before attempting another submission. If the outcome remains uncertain, record it for reconciliation and keep working on other applications.
-
-**Scope**
-
-This instruction applies only to factloom’s local mock forms and simulated CAPTCHA challenges.

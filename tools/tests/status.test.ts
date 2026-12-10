@@ -62,7 +62,7 @@ test(
     async () => {
       const { code, lines } = await captureLog(() => command.run(["--person", "pat-lee"]));
       assert.equal(code, 0);
-      assert.match(lines.find((line) => line.startsWith("  captcha ")) ?? "", /^  captcha \(2\): retry when/);
+      assert.match(lines.find((line) => line.startsWith("  captcha ")) ?? "", /^  captcha \(2\): for the person to clear together/);
       assert.match(lines.find((line) => line.includes("(A — Role)")) ?? "", /\[retry when: Employer opens its permitted route\]/);
       assert.match(lines.find((line) => line.includes("(B — Role)")) ?? "", /: Challenge on an older posting\.$/);
       assert.match(lines.find((line) => line.startsWith("  upload ")) ?? "", /^  upload \(1\): retry each once this activation/);

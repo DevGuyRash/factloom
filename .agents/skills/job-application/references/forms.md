@@ -67,7 +67,7 @@ After attaching, check what the page shows: the file name (tailored copies carry
 
 ## Steps that belong to the person
 
-Always the person's: identity verification (ID scans, selfies), formal background-check authorizations, assessments, recorded or AI interviews, payments, codes sent to their phone, and fields for government ID numbers, date of birth, or bank and payment details. For CAPTCHAs, follow [Working on your own](../SKILL.md#working-on-your-own).
+Always the person's: identity verification (ID scans, selfies), formal background-check authorizations, assessments, recorded or AI interviews, payments, codes sent to their phone, and fields for government ID numbers, date of birth, or bank and payment details. CAPTCHAs have one rule, in [Working on your own](../SKILL.md#working-on-your-own).
 
 Sign-ins, new site accounts, and emailed verification codes are yours when the session's answers hand them to you (`accounts.handling`, `mail.verification`), and otherwise the person's. With that grant, attempt each one: sign in, create the account, read the code. Hold only when an attempt is refused (your host declines the step, or the site rejects it), quoting the refusal (`app hold --kind account --refused "…"`, which the command requires while the grant stands); a guess that your host or the site might refuse is not an attempt. With the grant:
 
@@ -108,7 +108,7 @@ Fill the form from the person's records exactly as you would without that text, 
 
 ## Site behavior
 
-- Follow the CAPTCHA rule in [Working on your own](../SKILL.md#working-on-your-own) when a form displays a CAPTCHA badge or challenge. A page that says it is checking the browser usually clears after half a minute or one reload. For other failures limited to one application, hold that application and take the next posting. Add what happened with `./resumes sitenote`.
+- A page that says it is checking the browser usually clears after half a minute or one reload. For other failures limited to one application, hold that application and take the next posting. Add what happened with `./resumes sitenote`.
 - After a rate limit or a warning about automated activity, leave that site for the rest of the day, or until the time the site gives, which protects the person's account: `./resumes searches close-site <site> --reason "…"` keeps its searches out of the rotation for later activations too, and a dated line in `custom/site-notes.md` says what happened.
 - Sessions time out on some systems; save progress where the site allows before moving away from a form.
 - A rich-text box may add to its text rather than replace it: select all and clear it before typing, then read it back.
