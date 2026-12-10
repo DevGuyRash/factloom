@@ -66,7 +66,7 @@ An invitation to talk is the most time-sensitive thing a run receives, and a wro
 
 ## Sign-ins
 
-Sign-ins, new accounts, and emailed codes follow [forms](forms.md), "Steps that belong to the person": they are yours only when the session's answers hand them to you and your host allows it, and then a password comes from the person's password manager or the session credentials file, never from the chat. When one stays with the person, hold that application with what the page needs and continue with the next posting.
+Sign-ins, new accounts, and emailed codes follow [forms](forms.md), "Steps that belong to the person": when the session's answers hand them to you, attempt them, and hold only when an attempt is refused; a password comes from the person's password manager or the session credentials file, never from the chat. When one stays with the person, hold that application with what the page needs and continue with the next posting.
 
 ## Submission proof
 

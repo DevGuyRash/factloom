@@ -12,7 +12,7 @@ import { claimFor, updateFor } from "../lib/queue.ts";
 import { findByType, rel, repoRoot, resolvePerson, stamp, today } from "../lib/repo.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { applicationNotePlacement, appendEvent, DETAILS_USAGE, detailsFromArgs, eventDate, onFromArgs, writeApplicationNote } from "../lib/application-history.ts";
-import { openCoreQuestions } from "../lib/catalog.ts";
+import { loadAnswers, loadKeptAnswers, openCoreQuestions, sessionAnswersPath } from "../lib/catalog.ts";
 import { agentDirected, quotedForRecord } from "../lib/page-content.ts";
 import { requireScamClear } from "../lib/scam.ts";
 import { wasSent } from "../lib/stats.ts";
@@ -66,6 +66,12 @@ function closeTabs(record: { url?: unknown; source?: unknown }, kind?: string): 
     : `tabs: close the tabs this posting opened${which}; the record keeps the links`;
 }
 
+/** Whether the person's answers hand sign-ins and new accounts to the agent (`accounts.handling` names the agent). */
+function accountsHandedToAgent(person: string): boolean {
+  const answer = loadAnswers(sessionAnswersPath(person)).get("accounts.handling")?.answer ?? loadKeptAnswers(person).get("accounts.handling")?.answer ?? "";
+  return /\bagent\b/i.test(answer);
+}
+
 const label = (app: Application) => `${app.record?.company ?? "?"} — ${app.record?.role ?? "?"}`;
 
 /**
@@ -82,7 +88,7 @@ const command: Command = {
     `resumes app new --company <name> --role <title> [--url U] [--source S] [--site Z] [--requisition R] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N] [--pay-max N] [--pay-period ${PAY_PERIOD_USAGE}] [--distinct-from <dir> --because TEXT] [--worker w] [--person p] ${DETAILS_USAGE}`,
     "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--no-tailor TEXT] [--no-letter TEXT] [--worker w] [--person p]",
     "resumes app submit <dir> [--confirmation TEXT] [--proof <file>] [--answers <file|->] [--follow-up <days|YYYY-MM-DD>] [--on <date>] [--no-log] [--worker w] [--person p]",
-    "resumes app hold <dir> --reason TEXT --tried TEXT [--retry TEXT] [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--worker w] [--person p]",
+    "resumes app hold <dir> --reason TEXT --tried TEXT [--refused TEXT] [--retry TEXT] [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--worker w] [--person p]",
     "resumes app resolve <dir> [--note TEXT] [--no-log] [--person p]",
     "resumes app skip <dir> --reason TEXT [--rule <catalog-id>] [--no-log] [--worker w] [--person p]",
     "resumes app reopen <dir> --reason TEXT [--person p]",
@@ -300,7 +306,12 @@ const command: Command = {
       // A hold costs the person an application, so it records what was attempted on this posting itself: a blocker
       // seen on another posting, or earlier, is a reason to try this one, not a reason to hold it.
       if (!tried) throw new Error('app hold needs --tried "<what you attempted on this posting: the route, the method, the retry>". A blocker recorded on another posting or an earlier activation is not an attempt on this one: try this posting first.');
-      note(app, `held — ${reason}${due ? ` (due ${due})` : ""}; tried: ${tried}${retry ? `; retry when: ${retry}` : ""}`, { status: "blocked", hold_kind: kind, waits_on: waits, due, hold_tried: tried, retry_when: retry }, { kind: "held", status: "blocked" }, answersFile);
+      // A sign-in, sign-up, or emailed code the person handed to the agent is attempted, and held only on a refusal.
+      const refused = flag(a, "refused")?.trim();
+      if (kind === "account" && accountsHandedToAgent(person) && !refused) {
+        throw new Error('accounts.handling hands sign-ins and new accounts to you: attempt the sign-in or sign-up (and read the emailed code when mail.verification is yours), and hold only with --refused "<what your host or the site said when it refused, or that no mail route works>"');
+      }
+      note(app, `held — ${reason}${due ? ` (due ${due})` : ""}; tried: ${tried}${refused ? `; refused: ${refused}` : ""}${retry ? `; retry when: ${retry}` : ""}`, { status: "blocked", hold_kind: kind, waits_on: waits, due, hold_tried: tried, retry_when: retry, ...(refused ? { hold_refused: refused } : {}) }, { kind: "held", status: "blocked" }, answersFile);
       // The record now carries the posting; its queue entry is done, so it does not come back from `queue next`.
       updateFor(person, loadRecord(app).data, { status: "done", outcome: "held", note: reason, application: app.name });
       log("held", `${label(app)}: ${reason} (tried: ${tried})${due ? ` (due ${due})` : ""}`);
