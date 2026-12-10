@@ -533,6 +533,12 @@ Optional, kept apart from hiring decisions, and always open to declining. Record
 - Shape: yes / no
 - Policy: auto
 
+### consent.standing-approval (essential)
+- Ask: So agents can apply without asking you each time, do you approve, in your own words, uploading your resume and cover letters and entering your contact details and saved answers on the application forms of employers whose postings pass screening? Name any limits (employers, sites, kinds of data).
+- Use: the person's words go into the profile's standing instruction verbatim (`./resumes person instruct "…"`), where hosts that accept a standing approval naming the data and its destination read it
+- Shape: the person's own words
+- Policy: person
+
 ### consent.required-terms (essential)
 - Ask: Applications often require accepting terms before they can be sent: a privacy notice or consent to process your data, the applicant system's or job board's terms (sometimes with an account or talent profile it registers), an accuracy certification signed with your typed name, AI-screening or at-will acknowledgements, and sometimes an arbitration agreement. Should the agent accept these for you when an application requires them? Any kind to exclude (arbitration is the usual one)? Optional extras follow `consent.sms` and `consent.talent-pool`, and anything that costs money or binds you beyond applying waits for you.
 - Seen as: "Do you consent to … processing your personal information…?", "Please review and acknowledge … candidate privacy policy", "Please confirm receipt of the above linked global data privacy notice and US arbitration agreement", "I agree to the Terms of Use and Privacy Policy", "By clicking Apply, you agree to the Terms and Privacy Notice", "Applicant agreement: I certify that the information is true and complete…", "By submitting, you agree to be contacted about this application by phone or text"
