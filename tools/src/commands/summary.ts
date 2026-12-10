@@ -38,7 +38,11 @@ export function reviewSummary(person: string, id: string, channel: string, expec
 const command: Command = {
   name: "summary",
   summary: "Inspect, explicitly record review, or export a named summary channel from facts.yaml",
-  usage: "resumes summary inspect|show|review --person <slug> --summary <id> --channel <name> [--format text|json] [--allow-unreviewed] [--expected <digest>]",
+  usage: [
+    "resumes summary inspect --person <slug> --summary <id> --channel <name> (always emits JSON)",
+    "       resumes summary show --person <slug> --summary <id> --channel <name> [--format text|json] [--allow-unreviewed] (previews require JSON)",
+    "       resumes summary review --person <slug> --summary <id> --channel <name> --expected <digest>",
+  ].join("\n"),
   run(argv) {
     const args = parseArgs(argv, ["allow-unreviewed"]);
     const action = args._[0];
