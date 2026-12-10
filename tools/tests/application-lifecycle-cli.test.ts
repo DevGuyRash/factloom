@@ -410,7 +410,8 @@ test("CLI refuses to mark a submit click when an explicit artifact cannot be cap
   assert.equal(manifest.selected_file, "Recovery_Resume.docx");
   assert.deepEqual(readFileSync(join(snapshot, "..", "files", manifest.selected_file)), readFileSync(selected));
   const recorded = readFileSync(record);
-  assert.equal(cli([...mark, "--artifact", unmatched], 1, /immutable or unknown upload selection/), "");
+  assert.equal(cli([...mark, "--artifact", unmatched], 1, /already clicked at/), "");
+  assert.equal(cli([...mark, "--not-sent", "the form was still open, unsent", "--artifact", unmatched], 1, /immutable or unknown upload selection/), "");
   assert.deepEqual(readFileSync(record), recorded);
   assert.deepEqual(readFileSync(queue), queueBefore);
   assert.match(cli(["status"]), /SUBMIT CLICKED, NOT RECORDED/);

@@ -45,16 +45,17 @@ queue_lease_minutes: 60
 # this many days. A queued posting whose close date has passed is closed as skipped, with the date as the reason.
 closing_soon_days: 7
 
-# A held application always comes back. `queue next` hands it out again once the answer it waits on is settled, or after
+# A held application comes back (one held for a CAPTCHA follows the skill's CAPTCHA rule instead). `queue next` hands it out again once the answer it waits on is settled, or after
 # these many days: for a blocker of the site or the tools (upload, site, other), by how often it has been held; for one
 # that waits on the person, hold_person_days. One whose posting's close date has passed is closed, and the hold_limit-th
-# `app hold` closes it as skipped instead of holding it again, so no hold waits forever. `app reopen` brings one back.
+# `app hold` closes it as skipped instead of holding it again, so a blocker that never clears does not wait forever. A deadline brings a hold
+# back the day before it. `app reopen` brings a closed one back.
 hold_retry_days: [1, 3, 7]
 hold_person_days: 14
 hold_limit: 4
 
 # How many unfinished applications (held, started but never finished, follow-ups due) `queue next` hands out in a day
-# among the new postings. `queue next --all-due` hands out the rest once the leads run out.
+# among the new postings, besides those with a deadline near. `queue next --all-due` hands out the rest once the leads run out.
 revisits_per_day: 40
 
 # Follow-ups on one application at most, when `app follow-up` is not told otherwise, and how many days after its date

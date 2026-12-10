@@ -186,16 +186,17 @@ const command: Command = {
       const ref = a._[0];
       if (!ref) throw new Error(`queue ${sub} needs <url|#>`);
       const { items } = loadQueue(person);
-      const queued = items.some((i) => normalizeUrl(i.url) === normalizeUrl(ref)) || /^\d+$/.test(ref);
-      if (sub === "start" && !queued) {
+      const queued = items.some((i) => normalizeUrl(i.url) === normalizeUrl(ref)) || /^\d+$/.test(ref) ? items.find((i) => i.url === resolveUrl(items, ref)) : undefined;
+      const started = sub !== "start" || !queued ? null : findDuplicate(person, { url: queued.url, source: queued.source });
+      if (sub === "start" && (!queued || started?.app.record?.status === "blocked")) {
         // An unfinished application (held, or started and left) goes back to being this worker's work in progress.
-        const app = findApplication(person, ref);
+        const app = started?.app ?? findApplication(person, ref);
         const by = startApplication(person, app, worker);
         if (by) {
           console.error(`${rel(app.dir)} is being worked by ${by.worker ? `worker ${by.worker}` : "the unnamed worker"} (claimed ${by.claimed}); take something else (queue next)`);
           return 1;
         }
-        console.log(`started ${rel(app.dir)}${worker ? ` for worker ${worker}` : ""}: finish it with app submit, app hold, or app skip`);
+        console.log(`started ${rel(app.dir)}${worker ? ` for worker ${worker}` : ""}: finish it with app submit, app hold, or app skip (a follow-up with app follow-up)`);
         return 0;
       }
       const url = resolveUrl(items, ref);
@@ -218,6 +219,8 @@ const command: Command = {
       if (sub === "done") {
         const outcome = flag(a, "outcome");
         if (!outcome || !["submitted", "skipped", "held"].includes(outcome)) throw new Error("queue done needs --outcome submitted|skipped|held");
+        // A hold lives on its application, which brings it back; without one the posting would be lost.
+        if (outcome === "held" && !findDuplicate(person, { url })) throw new Error("only an application can be held, so that it comes back: app new, then app hold; or leave the posting queued, or queue skip it");
         updateItem(person, url, { status: "done", outcome, note: flag(a, "note") });
         console.log(`done ${url} (${outcome})`);
         return 0;

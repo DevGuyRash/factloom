@@ -207,8 +207,9 @@ const command: Command = {
       if (changed && settles(id, answer)) for (const x of waiting) if (x.record!.hold_unsettled || x.record!.hold_refused) freeHold(x);
       const freed = settles(id, answer) ? waiting.filter((x) => changed || !(x.record!.hold_unsettled || x.record!.hold_refused)) : [];
       if (freed.length) console.log(`frees ${freed.length} held application(s) waiting on ${id}; queue next hands them out: ${freed.slice(0, 5).map((x) => x.name).join(", ")}${freed.length > 5 ? `, and ${freed.length - 5} more` : ""}`);
-      const pendingOn = apps.filter((x) => x.record?.status === "submitted" && x.record.pending_waits_on === id);
-      if (pendingOn.length) console.log(`sent applications with a step waiting on ${id}: ${pendingOn.map((x) => x.name).join(", ")}`);
+      const pendingOn = settles(id, answer) ? apps.filter((x) => x.record?.status === "submitted" && x.record.pending && x.record.pending_waits_on === id && (changed || !x.record.pending_unsettled)) : [];
+      for (const x of pendingOn) if (x.record!.pending_unsettled) freeHold(x);
+      if (pendingOn.length) console.log(`sent applications with a step waiting on ${id}: ${pendingOn.map((x) => x.name).join(", ")} (queue next hands them out too)`);
       // What the earlier answer ruled out, to screen again when the new one widens it.
       const ruledOut = skipsByRule(person).get(id);
       const n = ruledOut ? ruledOut.queue.length + ruledOut.apps.length : 0;

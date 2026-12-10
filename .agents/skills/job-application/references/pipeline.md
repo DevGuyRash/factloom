@@ -51,7 +51,7 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
 1. `resumes queue next [--count N] [--all-due] --person <p>` — everything there is to work, in a suggested
    order, each with why: a submit clicked but never recorded, work in progress, the person's own picks
    (`queue add --pick`) and priority employers, held applications with a deadline near, those an answer
-   has freed and those started and left, fresh postings (higher scores and newer ones, `queue add
+   has freed, those started and left, and sent ones with a step to do, fresh postings (higher scores and newer ones, `queue add
    --posted`, first), follow-ups due, holds whose retry time has come, then stale postings. Unfinished
    applications come up to `revisits_per_day`; `--all-due` hands out the rest once the leads run out.
    `searches next` refuses while this list holds anything (`--anyway "<why>"` searches first all the same). An
@@ -95,7 +95,7 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
    `queue next` leaves those out, and `app new` claims its posting the same way; a lapsed claim is open to
    any worker, which continues the application already started. `queue start <application>` takes up a held or
    unfinished one the same way: it reopens it and puts it in the queue as your work in progress, so it comes
-   back if you stop.
+   back if you stop. On a sent application it claims the follow-up that is due.
 5. `resumes app new --company X --role Y [--url U] [--source S] [--site Z] [--requisition R]
    [--posted DATE] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N]
    [--pay-max N] [--pay-period hour|week|month|year] --person <p>` to create the application directory, with
@@ -108,10 +108,11 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
    and warns about unsupported periods in older snapshots instead of including their amounts.
 6. Submit or hold per [records](records.md). Each of these writes the run log (`--no-log` skips
    it), so a separate `run log` is only for notes:
-   - `resumes app submitting <dir> [--no-tailor TEXT] [--no-letter TEXT] [--not-asked <ids>] --person <p>` — just before the final
+   - `resumes app submitting <dir> [--no-tailor TEXT] [--no-letter TEXT] [--not-asked <ids>] [--not-sent TEXT] --person <p>` — just before the final
      click: until `app submit` records the outcome, `status` warns that the submit was clicked, so it is checked
      on the site and never sent twice. It refuses while the person's essential onboarding answers are open
-     (`--not-asked` names the ones this form does not ask; `consent.standing-approval` covers every form), and
+     (`--not-asked` names the ones this form does not ask; `consent.standing-approval` covers every form), when the submit was already clicked and `--not-sent` does not say
+     what shows it did not go through, and
      without a tailored resume (`tailor`) or a cover letter in the application directory unless the reason for
      leaving it out is given; the reasons go into the record.
    - `resumes app submit <dir> [--confirmation TEXT] [--proof FILE] [--follow-up <days|date>]
@@ -125,8 +126,9 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
      hands accounts to the agent), and what reopens it (`--retry`). It closes the matching queue item as held.
      `--kind answer` needs `--waits`, and a hold for a question already answered needs `--unsettled`, what the
      answer leaves open. The hold comes back through `queue next` as soon as that answer is given or changes,
-     otherwise after `hold_retry_days` (upload, site, other) or `hold_person_days` (what waits on the person).
-     The `hold_limit`-th day it is still blocked closes it as skipped; `app reopen` starts its tries over.
+     otherwise after `hold_retry_days` (upload, site, other) or `hold_person_days` (what waits on the person), and
+     the day before a deadline.
+     The `hold_limit`-th day it is still blocked closes it as skipped, unless its submit was clicked; `app reopen` starts its tries over.
      CAPTCHA holds follow the skill's CAPTCHA rule instead. On an
      application already submitted it records the step still pending and keeps it submitted.
    - `app submit`, `app hold`, and `app skip` end by naming the posting's tabs to close.

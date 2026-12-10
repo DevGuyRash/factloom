@@ -79,7 +79,7 @@ const command: Command = {
   summary: "Record applications, employer details, contacts, milestones, and notes",
   usage: [
     `resumes app new --company <name> --role <title> [--url U] [--source S] [--site Z] [--requisition R] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N] [--pay-max N] [--pay-period ${PAY_PERIOD_USAGE}] [--distinct-from <dir> --because TEXT] [--worker w] [--person p] ${DETAILS_USAGE}`,
-    "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--no-tailor TEXT] [--no-letter TEXT] [--not-asked <catalog-id,...>] [--worker w] [--person p]",
+    "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--no-tailor TEXT] [--no-letter TEXT] [--not-asked <catalog-id,...>] [--not-sent TEXT] [--worker w] [--person p]",
     "resumes app submit <dir> [--confirmation TEXT] [--proof <file>] [--answers <file|->] [--follow-up <days|YYYY-MM-DD>] [--on <date>] [--no-log] [--worker w] [--person p]",
     "resumes app hold <dir> --reason TEXT --tried TEXT [--refused TEXT] [--unsettled TEXT] [--retry TEXT] [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--worker w] [--person p]",
     "resumes app resolve <dir> [--note TEXT] [--no-log] [--person p]",
@@ -207,6 +207,12 @@ const command: Command = {
       if (data.person !== person) throw new Error("application record owner does not match this person");
       requireScamClear(data, "Marking a submit click");
       if (wasSent(data)) throw new Error("this application already has sent history; never record another submit click");
+      // A second click can send it twice: the first one is looked up before anything is clicked again.
+      const notSent = flag(a, "not-sent")?.trim();
+      if (data.submit_clicked && !notSent) {
+        console.error(`${rel(app.dir)} was already clicked at ${data.submit_clicked} and never recorded: look for a confirmation on the site and in the mail. If it went through, record it with app submit; if it did not, pass --not-sent "<where you looked and what shows it was not sent>".`);
+        return 1;
+      }
       const artifact = flag(a, "artifact");
       if (has(a, "artifact") && !artifact?.trim()) throw new Error("--artifact needs the selected uploaded DOCX/PDF file");
       // What goes out is the person's best application: their onboarding settled, a resume tailored to the posting,
@@ -214,7 +220,8 @@ const command: Command = {
       const missing: string[] = [];
       // An open question stops the forms that ask it, not every form; the standing approval covers them all.
       const notAsked = new Set((flag(a, "not-asked") ?? "").split(",").map((id) => id.trim()).filter((id) => id && id !== "consent.standing-approval"));
-      const essentials = openCoreQuestions(person).filter((q) => q.essential && !notAsked.has(q.id)).map((q) => q.id);
+      const openEssentials = openCoreQuestions(person).filter((q) => q.essential).map((q) => q.id);
+      const essentials = openEssentials.filter((id) => !notAsked.has(id)), waived = openEssentials.filter((id) => notAsked.has(id));
       if (essentials.length) missing.push(`the person's essential onboarding answers are open (${essentials.join(", ")}): settle them (onboarding answer); for the ones this form does not ask, pass --not-asked <id,...>; when it asks one, hold it with --kind answer --waits <id>`);
       for (const field of ["no-tailor", "no-letter"]) if (has(a, field) && !flag(a, field)?.trim()) throw new Error(`--${field} needs the reason`);
       const untailored = flag(a, "no-tailor") ?? (data.untailored_reason as string | undefined);
@@ -232,7 +239,7 @@ const command: Command = {
       }
       withArtifactLock(app.dir, () => {
         const submission_artifact = freezeSubmissionArtifact(app.dir, data, artifact);
-        writeDoc(app.recordPath!, { ...data, submission_artifact, submit_clicked: data.submit_clicked ?? stamp(), updated: today(), ...(untailored ? { untailored_reason: untailored } : {}), ...(noLetter ? { no_letter_reason: noLetter } : {}) }, body);
+        writeDoc(app.recordPath!, { ...data, submission_artifact, submit_clicked: stamp(), ...(notSent ? { not_sent_check: notSent } : {}), ...(waived.length ? { questions_not_asked: waived } : {}), updated: today(), ...(untailored ? { untailored_reason: untailored } : {}), ...(noLetter ? { no_letter_reason: noLetter } : {}) }, body);
       });
       log("note", `submitting ${label(app)}`);
       console.log(`${rel(app.dir)}: submit marked; run app submit as soon as the site confirms`);
@@ -309,17 +316,6 @@ const command: Command = {
       const tried = flag(a, "tried");
       const retry = flag(a, "retry");
       if (has(a, "retry") && !retry) throw new Error("--retry needs the condition that reopens the application");
-      if (wasSent(record)) {
-        // Sent, with a step still to come (an assessment, an account at the employer): it stays submitted, and keeps
-        // what the step waits on, so an answer that settles it points back here.
-        note(app, `pending — ${reason}${due ? ` (due ${due})` : ""}`, { pending: reason, pending_kind: kind, pending_waits_on: waits, due }, {}, answersFile);
-        log("note", `${label(app)}: sent, pending ${reason}${due ? ` (due ${due})` : ""}`);
-        console.log(`${rel(app.dir)} stays ${status}; pending: ${reason}${due ? ` (due ${due})` : ""}`);
-        return 0;
-      }
-      // A hold costs the person an application, so it records what was attempted on this posting itself: a blocker
-      // seen on another posting, or earlier, is a reason to try this one, not a reason to hold it.
-      if (!tried) throw new Error('app hold needs --tried "<what you attempted on this posting: the route, the method, the retry>". A blocker recorded on another posting or an earlier activation is not an attempt on this one: try this posting first.');
       // A hold that waits on an answer names it, so the answer brings the application back by itself.
       if (kind === "answer" && !waits) throw new Error('a hold for an answer needs --waits <catalog-id>: the question as one for any employer (onboarding find "<question as asked>"), so that answering it once frees every application that waits on it');
       const answers = answerLookup(person);
@@ -332,11 +328,23 @@ const command: Command = {
       if (id && !refused && !unsettled && settles(id, answers(id))) {
         throw new Error(`${id} is already answered (onboarding find, or the session's answers): use the answer and finish the application. Hold only for what it leaves open, with --unsettled "<what this form needs that the answer does not cover>"`);
       }
+      if (wasSent(record)) {
+        // Sent, with a step still to come (an assessment, an account at the employer): it stays submitted, and keeps
+        // what the step waits on, so an answer that settles it points back here.
+        note(app, `pending — ${reason}${due ? ` (due ${due})` : ""}`, { pending: reason, pending_kind: kind, pending_waits_on: waits, pending_unsettled: unsettled, pending_since: today(), due }, {}, answersFile);
+        log("note", `${label(app)}: sent, pending ${reason}${due ? ` (due ${due})` : ""}`);
+        console.log(`${rel(app.dir)} stays ${status}; pending: ${reason}${due ? ` (due ${due})` : ""}`);
+        return 0;
+      }
+      // A hold costs the person an application, so it records what was attempted on this posting itself: a blocker
+      // seen on another posting, or earlier, is a reason to try this one, not a reason to hold it.
+      if (!tried) throw new Error('app hold needs --tried "<what you attempted on this posting: the route, the method, the retry>". A blocker recorded on another posting or an earlier activation is not an attempt on this one: try this posting first.');
       const tries = `tried: ${tried}${refused ? `; refused: ${refused}` : ""}${unsettled ? `; not settled by ${id}: ${unsettled}` : ""}`;
       note(app, `held — ${reason}${due ? ` (due ${due})` : ""}; ${tries}${retry ? `; retry when: ${retry}` : ""}`, { status: "blocked", hold_kind: kind, waits_on: waits, due, hold_tried: tried, retry_when: retry, hold_refused: refused, hold_unsettled: unsettled }, { kind: "held", status: "blocked" }, answersFile);
       // Every hold ends: after `hold_limit` tries on different days, the application closes instead of waiting on.
       const days = holdDates(loadRecord(app).data).length;
-      if (kind !== "captcha" && days >= loadPipelineConfig().hold_limit) {
+      // One whose submit was clicked may have been sent, so it stays open until someone has checked.
+      if (kind !== "captcha" && !record.submit_clicked && days >= loadPipelineConfig().hold_limit) {
         closeHeld(person, app, `still blocked after ${days} tries: ${reason}`);
         log("skipped", `${label(app)}: still blocked after ${days} tries: ${reason}`);
         console.log(`closed ${rel(app.dir)} as skipped: still blocked after ${days} tries (app reopen brings it back)`);
@@ -387,8 +395,10 @@ const command: Command = {
       const { data } = loadRecord(app);
       if (data.status !== "submitted") throw new Error(`${rel(app.dir)} is ${data.status}; only a sent application without an answer is followed up`);
       if (!none) requireScamClear(data, "Following up");
+      // Two workers handed the same follow-up, or one that lost its place, must not write to someone twice in a day.
+      if (!none && Array.isArray(data.events) && data.events.some((e) => e?.kind === "followed-up" && e.on?.slice(0, 10) === today())) throw new Error(`${rel(app.dir)} was already followed up today; the next one is ${data.follow_up ?? "none"}`);
       if (none) {
-        note(app, `no follow-up — ${none}`, { follow_up: undefined });
+        note(app, `no follow-up — ${none}`, { follow_up: undefined, follow_up_claim: undefined });
         console.log(`${rel(app.dir)}: no follow-up (${none})`);
         return 0;
       }
@@ -397,7 +407,7 @@ const command: Command = {
       const last = has(a, "last") || (!next && count >= cfg.follow_up_limit);
       const followUp = last ? undefined : next && DATE.test(next) ? next : addDays(today(), next ? Number(next) : cfg.follow_up_days);
       const what = sent ? `follow-up ${count} sent — ${sent}` : `follow-up ${count} drafted for the person to send`;
-      note(app, what, { follow_up: followUp, ...(drafted && !data.pending ? { pending: "send the drafted follow-up", pending_kind: "person-step" } : {}) }, { kind: "followed-up" });
+      note(app, what, { follow_up: followUp, follow_up_claim: undefined, ...(drafted && !data.pending ? { pending: "send the drafted follow-up", pending_kind: "person-step", pending_since: today() } : {}) }, { kind: "followed-up" });
       log("note", `${label(app)}: ${what}`);
       console.log(`${rel(app.dir)}: ${what}; ${followUp ? `next follow-up ${followUp}` : "no further follow-up"}`);
       return 0;
@@ -412,7 +422,7 @@ const command: Command = {
       if (!wasSent(data) || !data.pending) throw new Error(`${rel(app.dir)} has no pending step to resolve (a held application is finished with app reopen or app submit)`);
       const done = String(data.pending);
       const text = flag(a, "note");
-      note(app, `pending step done — ${done}${text ? ` — ${text}` : ""}`, { pending: undefined, pending_kind: undefined, pending_waits_on: undefined, due: undefined }, { kind: "pending-resolved" });
+      note(app, `pending step done — ${done}${text ? ` — ${text}` : ""}`, { pending: undefined, pending_kind: undefined, pending_waits_on: undefined, pending_unsettled: undefined, pending_since: undefined, due: undefined }, { kind: "pending-resolved" });
       log("note", `${label(app)}: pending step done, ${done}`);
       console.log(`${rel(app.dir)}: pending step done (${done})`);
       return 0;

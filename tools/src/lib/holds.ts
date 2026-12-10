@@ -21,14 +21,21 @@ export function answerLookup(person: string, root = repoRoot()): AnswerLookup {
   return (id) => session.get(id)?.answer || kept.get(id)?.answer || defaults.get(id) || undefined;
 }
 
+/** Questions that ask who takes a step: the answer has to hand it to the agent, or the step stays the person's. */
+const HANDOVERS = new Set(["accounts.handling", "mail.verification"]);
+/** Questions that ask for leave: a refusal is an answer, but not one the agent can go ahead on. */
+const APPROVALS = new Set(["consent.standing-approval", "consent.required-terms"]);
+
 /**
- * Whether an answer lets the agent go ahead. Any answer does, except `accounts.handling`: it has to hand the step to
- * the agent, and one that splits the work ("the agent signs in; the person creates accounts") leaves part to them.
+ * Whether an answer lets the agent go ahead. One that fills a form's field does, whatever it says. One that hands a
+ * step over has to name the agent first and leave no part of it to the person ("the agent signs in; I create the
+ * accounts" does not); one that gives leave has to give it.
  */
 export function settles(id: string, answer: string | undefined): boolean {
   if (!answer) return false;
-  if (id !== "accounts.handling") return true;
-  return /\bagent\b/i.test(answer) && !/\bperson\b[^.;]*\b(?:handles?|creates?|signs?|does|approves?)\b/i.test(answer);
+  if (HANDOVERS.has(id)) return /^\s*(?:yes[,:;]?\s+)?(?:the\s+)?agent\b/i.test(answer) && !/\b(?:the\s+person|person|i|i'll|me)\s+(?:(?:will|would|can|also|always|still|just|only)\s+)?(?:handles?|creates?|signs?|does|do|approves?|keeps?|takes?|reads?|enters?)\b/i.test(answer);
+  if (APPROVALS.has(id)) return !/^\s*(?:no|not|never|none|don'?t|do not|ask|only (?:after|when|if))\b|\bask (?:me|first)\b[^.;]*\b(?:each|every|before)\b/i.test(answer);
+  return true;
 }
 
 /** The catalog id a held application waits on: the one it names, else the one its kind implies. */
@@ -49,6 +56,17 @@ export function holdDates(r: Record_): string[] {
   const events = Array.isArray(r.events) ? r.events : [];
   const closed = events.findLastIndex((e) => e?.kind === "skipped");
   return [...new Set(events.slice(closed + 1).filter((e) => e?.kind === "held" && typeof e.on === "string").map((e) => e.on.slice(0, 10)))].sort();
+}
+
+/** The nearest date an application has to be finished by (its step's due date, its posting's close date), if not past. */
+export function deadlineOf(r: Record_, todayStr = today()): string | undefined {
+  return [r.due, r.closes].filter((d): d is string => typeof d === "string" && !!d).map((d) => d.slice(0, 10)).filter((d) => d >= todayStr).sort()[0];
+}
+
+/** The step a sent application still waits on, in the terms of a hold, so it comes back the same way. */
+export function pendingPlan(r: Record_, answers: AnswerLookup, cfg: PipelineConfig, todayStr = today()): HoldPlan {
+  const held = { ...r, events: [], updated: String(r.pending_since ?? r.updated), hold_kind: r.pending_kind ?? "person-step", waits_on: r.pending_waits_on, hold_unsettled: r.pending_unsettled, hold_refused: undefined, closes: undefined };
+  return holdPlan(held, answers, cfg, todayStr);
 }
 
 /**
@@ -72,7 +90,10 @@ export function holdPlan(r: Record_, answers: AnswerLookup, cfg: PipelineConfig,
   const person = !RETRY_KINDS.has(kind);
   const days = person ? cfg.hold_person_days : cfg.hold_retry_days[Math.min(tries, cfg.hold_retry_days.length) - 1] ?? 1;
   const on = id && !settled ? { on: id } : {};
-  const until = addDays(dates.at(-1) ?? String(r.updated), days);
+  const last = dates.at(-1) ?? String(r.updated);
+  // A deadline before that brings it back sooner: a last try on the day before, and never twice in one day.
+  const before = deadlineOf(r, todayStr);
+  const until = [addDays(last, days), ...(before ? [[addDays(before, -1), addDays(last, 1)].sort()[1]] : [])].sort()[0];
   if (until <= todayStr) return { state: "ready", why: `held ${dates.at(-1) ?? r.updated}, try ${tries + 1} of ${cfg.hold_limit}`, freed: false, ...on };
   return { state: "waiting", until, person, ...on };
 }

@@ -5,6 +5,7 @@ import { readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { readDoc, writeDoc } from "../src/lib/frontmatter.ts";
+import { settles } from "../src/lib/holds.ts";
 import type { QueueItem } from "../src/lib/queue.ts";
 import { answerEssentials, makeFixture, REAL_ROOT, verifyFixtureApplication } from "./helpers/fixture.ts";
 
@@ -133,12 +134,120 @@ test("an application started and left is picked up again, but not while another 
   const items = readDoc<{ items: QueueItem[] }>(join(fx.root, "people/pat-lee/queue.md")).data.items;
   assert.deepEqual(items.map((i) => [i.url, i.status]), [["https://acme.example/jobs/1", "in-progress"]]);
 
-  // One whose submit was clicked is checked, never sent again.
+}));
+
+/** Lets the claims on queued items lapse, as if their worker stopped two hours ago. */
+const lapse = (fx: Fx) => {
+  const path = join(fx.root, "people/pat-lee/queue.md");
+  fx.write("people/pat-lee/queue.md", readFileSync(path, "utf8").replace(/claimed: \S+/g, `claimed: ${new Date(Date.now() - 2 * 3600000).toISOString()}`));
+};
+
+test("a submit that was clicked and never recorded is checked by whoever comes next, and never clicked again unchecked", fixture((fx, cli) => {
+  cli(["queue", "add", "--url", "https://acme.example/jobs/1", "--company", "Acme", "--role", "Analyst"]);
+  const dir = cli(["app", "new", "--company", "Acme", "--role", "Analyst", "--url", "https://acme.example/jobs/1", "--worker", "chrome"]).out.trim();
+  verifyFixtureApplication(fx.root, dir);
+  const submitting = ["app", "submitting", dir, "--no-tailor", "no upload", "--no-letter", "no place for one"];
+  cli([...submitting, "--worker", "chrome"]);
+  assert.match(cli(["queue", "next", "--worker", "brave"]).out, /nothing left to work/, "chrome may be at the click right now");
+  lapse(fx);
+  const next = cli(["queue", "next", "--worker", "brave", "--count", "5"]).out;
+  assert.match(next, /^\[clicked\] Acme[\s\S]*never send it again unchecked/);
+  assert.equal(next.match(/Acme/g)?.length, 1, "not offered a second time as a posting to continue");
+  cli(["queue", "start", dir, "--worker", "brave"]);
+  assert.match(cli(submitting, 1).err, /already clicked at .*look for a confirmation/);
+  cli([...submitting, "--not-sent", "no mail, and the form is still open unsent"]);
+
+  // Held again and again, it stays open until someone has checked: it may have been sent.
+  for (let i = 0; i < 5; i++) {
+    cli(["app", "hold", dir, "--reason", "no confirmation either way", "--tried", "site and mail", "--kind", "other"]);
+    age(fx, dir, 8);
+    cli(["queue", "start", dir]);
+  }
+  assert.equal(readDoc<any>(recordPath(fx, dir)).data.status, "drafted");
+}));
+
+test("a worker that read the records before another took an application up never undoes that claim", fixture((fx, cli, hold) => {
+  const dir = hold("Acme", ["--kind", "site"]);
+  age(fx, dir, 2);
+  cli(["queue", "add", "--url", "https://beta.example/jobs/9"]);
+  // The posting's own link takes the application up too, record and all.
+  cli(["queue", "start", dir, "--worker", "chrome"]);
+  cli(["app", "hold", dir, "--reason", "again", "--tried", "x", "--kind", "site"]);
+  age(fx, dir, 8);
+  const queue = join(fx.root, "people/pat-lee/queue.md");
+  assert.match(readFileSync(queue, "utf8"), /acme\.example/);
+  cli(["queue", "start", "https://acme.example/jobs/1", "--worker", "chrome"]);
+  assert.equal(readDoc<any>(recordPath(fx, dir)).data.status, "drafted");
+  const before = readFileSync(queue, "utf8");
+  assert.doesNotMatch(cli(["queue", "next", "--count", "5", "--worker", "brave"]).out, /Acme|acme/);
+  assert.equal(readFileSync(queue, "utf8"), before);
+}));
+
+test("applications without a link each have their own place in the queue, and their outcome closes it", fixture((fx, cli) => {
+  const dirs = ["Acme", "Beta"].map((company) => {
+    const dir = cli(["app", "new", "--company", company, "--role", "Analyst", "--source", "Referral"]).out.trim();
+    verifyFixtureApplication(fx.root, dir);
+    cli(["app", "hold", dir, "--reason", "stuck", "--tried", "asked for the link", "--kind", "site"]);
+    age(fx, dir, 2);
+    cli(["queue", "start", dir]);
+    return dir;
+  });
+  cli(["app", "submit", dirs[0]]);
+  cli(["app", "skip", dirs[1], "--reason", "filled"]);
+  assert.match(cli(["queue", "next"]).out, /nothing left to work/);
+}));
+
+test("an answer that keeps a step or refuses leave never sends the agent ahead", () => {
+  const cases: [string, string, boolean][] = [
+    ["accounts.handling", "The agent with a session password", true],
+    ["accounts.handling", "The agent creates accounts for the person and signs in with a session password", true],
+    ["accounts.handling", "Agent handles authorized sign-ins; person handles creation of credentials", false],
+    ["accounts.handling", "Agent signs in; I create the accounts myself", false],
+    ["accounts.handling", "not the agent, I'll do it", false],
+    ["accounts.handling", "The person", false],
+    ["mail.verification", "the agent", true],
+    ["mail.verification", "Agent may read the newest relevant verification email in the signed-in session", true],
+    ["mail.verification", "the person", false],
+    ["consent.standing-approval", "I approve applications to any employer that passes screening", true],
+    ["consent.standing-approval", "No, ask me before each application", false],
+    ["consent.required-terms", "Yes, except arbitration", true],
+    ["consent.required-terms", "No", false],
+    ["background.drivers-license", "No", true],
+    ["consent.sms", "No", true],
+  ];
+  for (const [id, answer, expected] of cases) assert.equal(settles(id, answer), expected, `${id}: ${answer}`);
+});
+
+test("a deadline brings a hold back before it passes, and stays with the application while it is worked", fixture((fx, cli, hold) => {
+  const dir = hold("Acme", ["--kind", "person-step", "--due", day(2)]);
+  age(fx, dir, 1);
+  assert.match(cli(["queue", "next"]).out, /nothing left to work/);
   const { data, body } = readDoc<any>(recordPath(fx, dir));
-  writeDoc(recordPath(fx, dir), { ...data, submit_clicked: "2026-01-01T10:00:00-07:00" }, body);
-  cli(["queue", "drop", "https://acme.example/jobs/1"]);
-  utimesSync(recordPath(fx, dir), hoursAgo, hoursAgo);
-  assert.match(cli(["queue", "next"]).out, /^\[clicked\] Acme[\s\S]*never send it again unchecked/);
+  writeDoc(recordPath(fx, dir), { ...data, due: day(1) }, body);
+  assert.match(cli(["queue", "next"]).out, new RegExp(`\\[held\\] Acme[\\s\\S]*due ${day(1)}`), "the day before, not in two weeks");
+  cli(["queue", "add", "--url", "https://beta.example/jobs/1", "--company", "Beta", "--role", "Analyst"]);
+  cli(["queue", "start", dir, "--worker", "chrome"]);
+  lapse(fx);
+  assert.match(cli(["queue", "next", "--worker", "brave"]).out, /Acme/, "it still comes before a fresh posting when its worker stops");
+  assert.equal(readDoc<any>(recordPath(fx, dir)).data.due, day(1));
+}));
+
+test("a step a sent application waits on comes back as work until it is resolved", fixture((fx, cli) => {
+  const dir = cli(["app", "new", "--company", "Acme", "--role", "Analyst", "--url", "https://acme.example/jobs/1"]).out.trim();
+  verifyFixtureApplication(fx.root, dir);
+  cli(["app", "submit", dir]);
+  fx.write("people/pat-lee/session.local.md", "---\ntype: session-answers\nperson: pat-lee\n---\n");
+  cli(["app", "hold", dir, "--reason", "the recruiter asks for interview times", "--kind", "answer", "--waits", "availability.interview-times"]);
+  assert.match(cli(["queue", "next"]).out, /nothing left to work/);
+  assert.match(cli(["onboarding", "answer", "availability.interview-times", "Weekday mornings", "--ask", "When can you interview?"]).out, /sent applications with a step waiting on availability\.interview-times/);
+  assert.match(cli(["queue", "next"]).out, /^\[pending\] Acme[\s\S]*the recruiter asks for interview times[\s\S]*app resolve/);
+  cli(["app", "resolve", dir]);
+  assert.match(cli(["queue", "next"]).out, /nothing left to work/);
+}));
+
+test("only an application can be held, so that nothing held is lost", fixture((_fx, cli) => {
+  cli(["queue", "add", "--url", "https://acme.example/jobs/1"]);
+  assert.match(cli(["queue", "done", "https://acme.example/jobs/1", "--outcome", "held"], 1).err, /only an application can be held/);
 }));
 
 test("nothing is handed out to finish while the person's standing approval is open", fixture((fx, cli, hold) => {
@@ -177,11 +286,16 @@ test("a follow-up that is due is handed out, recorded, spaced, and ended; a moot
   sent("Delta", mail, day(-40));
   const all = cli(["queue", "next", "--count", "9"]).out;
   assert.match(all, /^\[follow-up\] Acme/);
+  cli(["queue", "start", dir, "--worker", "chrome"]);
+  assert.match(cli(["queue", "start", dir, "--worker", "brave"], 1).err, /being worked by worker chrome/);
+  assert.match(cli(["queue", "next", "--worker", "brave"]).out, /nothing left to work/, "one worker writes it");
   assert.doesNotMatch(all, /Beta|Gamma|Delta/);
   assert.match(cli(["status"]).out, /follow-ups due: 1 \(3 more have nobody to write to or are too late to help\)/);
   cli(["app", "follow-up", dir], 1);
   assert.match(cli(["app", "follow-up", dir, "--sent", "Kim, by email"]).out, new RegExp(`next follow-up ${day(7)}`));
   assert.match(cli(["queue", "next"]).out, /nothing left to work/);
+  assert.match(cli(["app", "follow-up", dir, "--sent", "Kim, by email"], 1).err, /already followed up today/, "never twice in a day");
+  age(fx, dir, 7);
   assert.match(cli(["app", "follow-up", dir, "--sent", "Kim, by email"]).out, /no further follow-up/, "two at most by default");
   assert.equal(readDoc<any>(recordPath(fx, dir)).data.follow_up, undefined);
 }));
