@@ -1,6 +1,7 @@
 import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { rel, resolvePerson } from "../lib/repo.ts";
+import { activationBrief, lastActivity } from "../lib/brief.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { endRun, logEvent, tryStartRun, workerOf } from "../lib/runlog.ts";
 
@@ -28,6 +29,7 @@ const command: Command = {
     if (sub === "start") {
       const cfg = loadPipelineConfig();
       const minutes = cfg.run_active_minutes;
+      const since = lastActivity(person, worker);
       const result = tryStartRun(person, minutes, { takeover: has(a, "takeover"), retryNow: has(a, "retry-now"), breaker: cfg }, undefined, worker);
       if (!result.started && "backoff" in result) {
         const b = result.backoff;
@@ -52,6 +54,7 @@ const command: Command = {
         return 1;
       }
       console.log(rel(result.path));
+      console.error(`since the last activation:\n${activationBrief(person, since)}`);
       return 0;
     }
     if (sub === "log") {

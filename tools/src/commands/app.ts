@@ -16,6 +16,7 @@ import { loadAnswers, loadKeptAnswers, openCoreQuestions, sessionAnswersPath } f
 import { agentDirected, quotedForRecord } from "../lib/page-content.ts";
 import { requireScamClear } from "../lib/scam.ts";
 import { writeSessionAnswers } from "./onboarding.ts";
+import { clearFromMemory } from "../lib/verified-employers.ts";
 import { wasSent } from "../lib/stats.ts";
 import { normalizeAt } from "../lib/when.ts";
 import { DATE, APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } from "../lib/schema.ts";
@@ -176,6 +177,17 @@ const command: Command = {
       if (closes) {
         const { data, body } = loadRecord(app);
         writeDoc(app.recordPath!, { ...data, closes }, body);
+      }
+      // An employer verified for an earlier application, on the same route, is not verified again for this one.
+      {
+        const { data, body } = loadRecord(app);
+        const cleared = clearFromMemory(company, data.scam_review, data.url);
+        if (cleared) {
+          data.scam_review = cleared;
+          appendEvent(data, { kind: "scam-resolved", on: today(), note: `cleared from the employer's earlier verification: ${cleared.reviews.at(-1)!.reason}` });
+          writeDoc(app.recordPath!, data, body);
+          console.error(`employer already verified (${cleared.reviews.at(-1)!.source}): scam review cleared for this route`);
+        }
       }
       // Text in the posting aimed at AI agents is the site's content: quoted in the record, never followed.
       const planted = description ? agentDirected(description) : [];
