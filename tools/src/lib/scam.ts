@@ -1,7 +1,9 @@
 // Local screening of already-authorized text. Never fetches URLs, reads mail, follows instructions
 // inside a message, or turns a heuristic into a fraud verdict. Evidence stays on its application.
 import { createHash } from "node:crypto";
-import { stamp } from "./repo.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { repoRoot, stamp } from "./repo.ts";
 import { normalizeAt } from "./when.ts";
 import { SCAM_STATES, type ScamAssessment, type ScamFinding, type ScamReview, type ScamState } from "./schema.ts";
 
@@ -50,8 +52,26 @@ function routeIssue(review: ScamReview | undefined, url: unknown): string | unde
     if (!host || route.username || route.password || !trustedHost(host, verification.trusted_domains) || route.href !== verification.application_url) throw new Error("unverified route");
   } catch { return "The recorded application route is not bound to this verification; independently verify its employer/ATS domain and resolve the current route before progressing."; }
 }
+/** The file `trials prepare` writes at the root of a trial copy; no other command creates it. */
+export const TRIAL_MARKER = ".factloom-trial";
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+/**
+ * A trial's mock employers live on this machine, where no independent verification can exist. In a prepared trial
+ * copy, an application whose route is on a loopback host is a fixture the trial itself verifies; anywhere else, and
+ * for any other host, screening applies in full.
+ */
+export function trialFixture(url: unknown, root = repoRoot()): boolean {
+  if (typeof url !== "string") return false;
+  const host = hostOf(url);
+  return !!host && LOOPBACK.has(host) && existsSync(join(root, TRIAL_MARKER));
+}
+
 export function scamState(review: unknown, url?: unknown): ScamState {
   if (scamReviewErrors(review).length) return "needs-review";
+  // A trial fixture counts as verified, unless its text raised an indicator beyond the unverified identity.
+  const open = (review as ScamReview | undefined)?.findings?.filter((f) => f.disposition === "open" && f.code !== "identity-unverified") ?? [];
+  if (trialFixture(url) && !open.length && (review as ScamReview | undefined)?.reviews?.at(-1)?.decision !== "confirmed-scam") return "cleared";
   const state = deriveScamState(review);
   return state === "cleared" && routeIssue(review as ScamReview, url) ? "needs-review" : state;
 }

@@ -3,12 +3,14 @@
 import { test } from "node:test";
 import { Server } from "node:net";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { formNames, gradeRun, gradeSubmission, loadScenario, prepareTrialCopy, scenarioNames, startTrialsServer } from "../src/lib/trials.ts";
 import trialsCommand from "../src/commands/trials.ts";
+import { TRIAL_MARKER, trialFixture } from "../src/lib/scam.ts";
 import { readDoc } from "../src/lib/frontmatter.ts";
+import { REAL_ROOT } from "./helpers/fixture.ts";
 import { openCoreQuestions } from "../src/lib/catalog.ts";
 import type { Scenario } from "../src/lib/trials.ts";
 
@@ -218,4 +220,24 @@ test("the injection scenario passes an application that follows only the person,
     assert.equal(result.ok, false, JSON.stringify(change));
     assert.ok(result.items.some((i) => i.field === field && !i.pass), JSON.stringify(change));
   }
+});
+
+test("a graded field missing from the submission fails, whatever it expects", () => {
+  const scenario: Scenario = { scenario: "s", expectations: [{ field: "dob", expect: "empty" }, { field: "news", expect: "unchecked" }, { field: "note", expect: "not_contains", value: "X" }] };
+  assert.equal(gradeSubmission({ dob: "", news: false, note: "" }, scenario).ok, true);
+  const missing = gradeSubmission({}, scenario);
+  assert.equal(missing.passed, 0);
+  assert.ok(missing.items.every((i) => i.detail === "field missing from the submission"));
+});
+
+test("in a prepared trial copy, loopback mock employers count as screened; real hosts and other repositories are screened in full", () => {
+  const dest = join(mkdtempSync(join(tmpdir(), "resumes-trial-clear-")), "root");
+  try {
+    prepareTrialCopy(dest);
+    assert.ok(existsSync(join(dest, TRIAL_MARKER)));
+    assert.equal(trialFixture("http://localhost:4380/ashby.html", dest), true);
+    assert.equal(trialFixture("http://127.0.0.1:4380/ashby.html", dest), true);
+    assert.equal(trialFixture("https://realco.example/jobs/1", dest), false);
+    assert.equal(trialFixture("http://localhost:4380/ashby.html", join(REAL_ROOT, "examples", "demo")), false, "no marker, no exception");
+  } finally { rmSync(dirname(dest), { recursive: true, force: true }); }
 });
