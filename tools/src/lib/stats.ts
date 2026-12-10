@@ -119,8 +119,8 @@ export function aggregatePay(person: string, by: "variant" | "role" | "site" = "
 export type PendingSnapshot = {
   statusCounts: Record<string, number>;
   scamReviews: { dir: string; company: string; role: string; state: string; reasons: string[] }[];
-  /** Held applications, with the kind of hold, the catalog id one waits on, and when it is due or its posting closes, when `app hold` and `app new` recorded them. */
-  held: { dir: string; company: string; role: string; reason: string; kind?: string; waitsOn?: string; due?: string; closes?: string }[];
+  /** Held applications and their recorded retry conditions, dependencies, and deadlines. */
+  held: { dir: string; company: string; role: string; reason: string; kind?: string; waitsOn?: string; retryWhen?: string; due?: string; closes?: string }[];
   /** Applications whose final submit was clicked (`app submitting`) but never recorded as sent: check the site, never resend. */
   submitClicked: { dir: string; company: string; role: string; at: string }[];
   /** Sent applications with a step still to come (an assessment, an account at the employer), and when it is due. */
@@ -188,7 +188,15 @@ export function pendingSnapshot(person: string, root = repoRoot()): PendingSnaps
     if (r.submit_clicked && r.status !== "submitted") submitClicked.push({ ...who, at: String(r.submit_clicked) });
     if (wasSent(r) && !TERMINAL_APPLICATION_STATUS.includes(r.status) && r.pending) pendingSteps.push({ ...who, pending: `${r.pending}${r.pending_waits_on ? ` [waits on ${r.pending_waits_on}]` : ""}`, ...(r.due ? { due: String(r.due) } : {}) });
     if (r.status === "blocked") {
-      held.push({ ...who, reason: heldReason(app.recordPath), ...(r.hold_kind ? { kind: String(r.hold_kind) } : {}), ...(r.waits_on ? { waitsOn: String(r.waits_on) } : {}), ...(r.due ? { due: String(r.due) } : {}), ...(r.closes ? { closes: String(r.closes) } : {}) });
+      held.push({
+        ...who,
+        reason: heldReason(app.recordPath),
+        ...(r.hold_kind ? { kind: String(r.hold_kind) } : {}),
+        ...(r.waits_on ? { waitsOn: String(r.waits_on) } : {}),
+        ...(typeof r.retry_when === "string" && r.retry_when.trim() ? { retryWhen: r.retry_when } : {}),
+        ...(r.due ? { due: String(r.due) } : {}),
+        ...(r.closes ? { closes: String(r.closes) } : {}),
+      });
     }
     if (Array.isArray(r.interviews) && !TERMINAL_APPLICATION_STATUS.includes(r.status)) {
       const now = Date.now();

@@ -49,6 +49,28 @@ test(
 );
 
 test(
+  "status shows CAPTCHA retry conditions and keeps per-activation retries for transient holds",
+  withFixture(
+    {
+      "people/pat-lee/applications/2026-01-01_a_role/record.md":
+        "---\ntype: application\nperson: pat-lee\ncompany: A\nrole: Role\nstatus: blocked\nhold_kind: captcha\nretry_when: Employer opens its permitted route\nupdated: 2026-01-01\n---\n\nInteractive challenge.\n",
+      "people/pat-lee/applications/2026-01-01_b_role/record.md":
+        "---\ntype: application\nperson: pat-lee\ncompany: B\nrole: Role\nstatus: blocked\nhold_kind: captcha\nupdated: 2026-01-01\n---\n\nChallenge on an older posting.\n",
+      "people/pat-lee/applications/2026-01-01_c_role/record.md":
+        "---\ntype: application\nperson: pat-lee\ncompany: C\nrole: Role\nstatus: blocked\nhold_kind: upload\nupdated: 2026-01-01\n---\n\nUpload failed.\n",
+    },
+    async () => {
+      const { code, lines } = await captureLog(() => command.run(["--person", "pat-lee"]));
+      assert.equal(code, 0);
+      assert.match(lines.find((line) => line.startsWith("  captcha ")) ?? "", /^  captcha \(2\): retry when/);
+      assert.match(lines.find((line) => line.includes("(A — Role)")) ?? "", /\[retry when: Employer opens its permitted route\]/);
+      assert.match(lines.find((line) => line.includes("(B — Role)")) ?? "", /: Challenge on an older posting\.$/);
+      assert.match(lines.find((line) => line.startsWith("  upload ")) ?? "", /^  upload \(1\): retry each once this activation/);
+    },
+  ),
+);
+
+test(
   "status lists guides never researched or researched longer ago than guide_research_days",
   withFixture(
     {

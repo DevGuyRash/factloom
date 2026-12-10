@@ -5,8 +5,7 @@ import { closures, loadSearchesDoc, passStatus } from "../lib/searches.ts";
 import { pendingSnapshot } from "../lib/stats.ts";
 import { relative, whenMs } from "../lib/when.ts";
 
-/** Hold kinds that record a failed attempt rather than a step only the person can take. */
-const CAPABILITY_HOLDS = ["upload", "site", "captcha"];
+const ACTIVATION_RETRY_HOLDS = ["upload", "site"];
 
 /**
  * One-screen "what's pending": submits clicked but not recorded (first, since resending is the worst mistake), held
@@ -53,10 +52,14 @@ const command: Command = {
     const kinds = [...new Set(s.held.map((h) => h.kind ?? "unsorted"))];
     for (const kind of kinds) {
       const group = soonest(s.held.filter((h) => (h.kind ?? "unsorted") === kind));
-      // A capability blocker (an upload, a site error, a challenge) is a fact about one attempt, not a standing rule.
-      const retryNow = CAPABILITY_HOLDS.includes(kind) ? ": retry each once this activation on a fresh page before holding it again" : "";
-      if (kinds.length > 1 || kind !== "unsorted") console.log(`  ${kind} (${group.length})${retryNow}:`);
-      for (const h of group) console.log(`  - ${rel(h.dir, root)} (${h.company} — ${h.role}): ${h.reason || "no reason recorded"}${h.waitsOn ? ` [waits on ${h.waitsOn}]` : ""}${clock(h.due, "due")}${clock(h.closes, "posting closes")}`);
+    let retryHint = "";
+    if (kind === "captcha") retryHint = ": retry when the condition is met or a permitted route becomes available";
+    if (ACTIVATION_RETRY_HOLDS.includes(kind)) retryHint = ": retry each once this activation on a fresh page before holding it again";
+    if (kinds.length > 1 || kind !== "unsorted") console.log(`  ${kind} (${group.length})${retryHint}:`);
+    for (const h of group) {
+      const retry = kind === "captcha" && h.retryWhen ? ` [retry when: ${h.retryWhen}]` : "";
+      console.log(`  - ${rel(h.dir, root)} (${h.company} — ${h.role}): ${h.reason || "no reason recorded"}${h.waitsOn ? ` [waits on ${h.waitsOn}]` : ""}${retry}${clock(h.due, "due")}${clock(h.closes, "posting closes")}`);
+    }
     }
     if (s.pendingSteps.length) console.log(`sent, with a step pending: ${s.pendingSteps.length}`);
     for (const p of soonest(s.pendingSteps)) console.log(`  - ${rel(p.dir, root)} (${p.company} — ${p.role}): ${p.pending}${clock(p.due, "due")}`);
