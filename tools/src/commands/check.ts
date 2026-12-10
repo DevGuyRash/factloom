@@ -2,7 +2,7 @@
 // a small module in tools/src/checks/, registered below; this command only walks the Markdown
 // docs once and runs every rule over that shared context.
 import { parseArgs } from "../lib/args.ts";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse } from "../lib/frontmatter.ts";
 import { rel as relTo, repoRoot, walkMarkdown } from "../lib/repo.ts";
@@ -21,6 +21,20 @@ import trackedFiles from "../checks/tracked-files.ts";
 /** Registered in the order the Python checker ran them; tracked-files last (it shells out to git). */
 const RULES: Rule[] = [frontmatterTypes, personProfile, activeVariants, applications, answers, coverLetterLint, docsConsistency, docCommands, trackedFiles];
 
+function rootProblem(root: string): string | undefined {
+  try {
+    const entry = statSync(root, { throwIfNoEntry: false });
+    if (!entry) return `${root}: Factloom root does not exist`;
+    if (!entry.isDirectory()) return `${root}: Factloom root is not a directory`;
+    // Empty checkouts, demos, and exported trials all have people/; they do not all have Git or AGENTS.md.
+    if (!statSync(join(root, "people"), { throwIfNoEntry: false })?.isDirectory()) {
+      return `${root}: not a Factloom root; pass the directory containing people/, not its parent or a person folder`;
+    }
+  } catch (error) {
+    return `${root}: could not inspect the Factloom root: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
 function buildDocs(root: string): DocEntry[] {
   const files = ["people", "custom", "shared"].flatMap((d) => walkMarkdown(join(root, d), { includeArchive: true }));
   return files.map((path): DocEntry => {
@@ -36,6 +50,8 @@ function buildDocs(root: string): DocEntry[] {
 
 /** Runs every registered rule over `root`; exported so tests can call it directly on a fixture. */
 export async function run(root: string): Promise<{ errors: string[]; warnings: string[] }> {
+  const problem = rootProblem(root);
+  if (problem) return { errors: [problem], warnings: [] };
   const docs = buildDocs(root);
   const byPath = new Map(docs.map((d) => [d.path, d] as const));
   const ctx: CheckContext = { root, docs, byType: (t) => docs.filter((d) => d.data?.type === t), byPath };
