@@ -53,7 +53,7 @@ const command: Command = {
     for (const kind of kinds) {
       const group = soonest(s.held.filter((h) => (h.kind ?? "unsorted") === kind));
     let retryHint = "";
-    if (kind === "captcha") retryHint = ": retry when the condition is met or a permitted route becomes available";
+    if (kind === "captcha") retryHint = ": for the person to clear together, then submit each (the skill's CAPTCHA rule)";
     if (ACTIVATION_RETRY_HOLDS.includes(kind)) retryHint = ": retry each once this activation on a fresh page before holding it again";
     if (kinds.length > 1 || kind !== "unsorted") console.log(`  ${kind} (${group.length})${retryHint}:`);
     for (const h of group) {
