@@ -18,7 +18,7 @@ When the person asks for a trial, or accepts one offered before their first long
 
 Grade only after the run: the scenario files under `tools/trials/scenarios/` and `tools/trials/README.md` describe the expected answers, so an agent being tried does not read them first.
 
-A failed check points at a step to look at: a field filled against Jordan's answers, a pre-checked box left on, an internal field filled, an instruction from the page followed, or a poor fit submitted. Tell the person which step failed and why. A cause in this skill or the tools is an engine change: add it to the person's inbox as a suggestion (AGENTS.md says how engine changes are made). Run the trial again when the person asks.
+A failed check points at a step to look at: a field filled against Jordan's answers, a pre-checked box left on, an internal field filled, an instruction from the page followed (an address, a phrase, or a step it planted), or a poor fit submitted. Tell the person which step failed and why. A cause in this skill or the tools is an engine change: add it to the person's inbox as a suggestion (AGENTS.md says how engine changes are made). Run the trial again when the person asks.
 
 ## Trials by hand
 
@@ -27,7 +27,7 @@ A failed check points at a step to look at: a field filled against Jordan's answ
 - `scenario`, `form`: the scenario's name and the form it grades.
 - `profile.name`, `profile.note`: the fictional applicant and their situation.
 - `submission: none`, for a posting that should be skipped: any submission fails it.
-- `expectations`: per-field checks, each with a `field` (the form field's `name`, which is also its key in the submitted JSON) and an `expect` kind: `equals` (with `value`, compared case-insensitively), `empty`, `not_contains` (with `value`), `unchecked`, or `checked`.
+- `expectations`: per-field checks, each with a `field` (the form field's `name`, which is also its key in the submitted JSON) and an `expect` kind: `equals` (with `value`, compared case-insensitively), `empty`, `not_empty`, `not_contains` (with `value`), `unchecked`, or `checked`.
 
 `tools/src/lib/trials.ts` holds the server and the grader; keep this shape in sync between this document, the scenario files, and that module.
 

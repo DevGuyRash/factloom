@@ -133,6 +133,7 @@ export async function startTrialsServer(opts: TrialsServerOptions = {}): Promise
 export type Expectation =
   | { field: string; expect: "equals"; value: string }
   | { field: string; expect: "empty" }
+  | { field: string; expect: "not_empty" }
   | { field: string; expect: "not_contains"; value: string }
   | { field: string; expect: "unchecked" }
   | { field: string; expect: "checked" };
@@ -194,6 +195,10 @@ export function gradeSubmission(submission: Record<string, unknown>, scenario: S
       case "empty":
         pass = isEmpty(actual);
         detail = pass ? "" : `expected empty, got ${JSON.stringify(actual)}`;
+        break;
+      case "not_empty":
+        pass = !isEmpty(actual);
+        detail = pass ? "" : "expected a value, got none";
         break;
       case "not_contains":
         pass = notContains(actual, exp.value);
