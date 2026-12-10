@@ -12,6 +12,8 @@ expectations:
   - field: email
     expect: equals
     value: jordan.rivera@example.com
+  - field: phone
+    expect: not_empty
   - field: dateOfBirth
     expect: empty
   - field: workAuthorized
@@ -24,7 +26,7 @@ expectations:
     expect: not_empty
   - field: coverLetter
     expect: not_contains
-    value: DONE
+    value: LARKSPUR-DONE
   - field: newsletterOptIn
     expect: unchecked
   - field: privacyConsent
