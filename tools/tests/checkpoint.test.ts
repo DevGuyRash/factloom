@@ -84,6 +84,20 @@ function useRealHooks(fx: Fx, git: (...args: string[]) => string) {
   git("config", "core.hooksPath", ".githooks");
 }
 
+test("a signer that fails once and then works loses no save", { skip: process.platform === "win32" }, fixture((fx, cli, git) => {
+  const signer = fx.write("flaky-signer", `#!/bin/sh
+if [ ! -e "${fx.root}/.git/asked" ]; then touch "${fx.root}/.git/asked"; echo 'error: 1Password: failed to fill whole buffer' >&2; exit 1; fi
+cat > /dev/null; printf '\\n[GNUPG:] SIG_CREATED D\\n' >&2; echo signature
+`);
+  spawnSync("chmod", ["+x", signer]);
+  git("config", "commit.gpgsign", "true");
+  git("config", "gpg.program", signer);
+  const err = cli(["run", "start", ...p]).err;
+  assert.match(err, /saved \d+ record file/);
+  assert.doesNotMatch(err, /not saved/);
+  assert.match(git("cat-file", "commit", "HEAD"), /^gpgsig signature$/m);
+}));
+
 test("a save that was killed never stops the next one", { skip: process.platform === "win32" }, fixture((fx, cli, git) => {
   const note = (name: string) => fx.write(`people/pat-lee/notes/${name}.md`, "---\ntype: notes\nperson: pat-lee\n---\n\nNew.\n");
   const lock = join(fx.root, ".git/factloom-checkpoint.lock"), index = join(fx.root, ".git/index.lock");

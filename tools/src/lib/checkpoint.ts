@@ -13,6 +13,8 @@ import { repoRoot } from "./repo.ts";
 /** How long git may take, hooks and a signing prompt included: short enough that an agent host's own limit on a command is not met first. */
 const COMMIT_TIMEOUT_MS = 60_000;
 const PUSH_TIMEOUT_MS = 45_000;
+/** How long to wait before asking a signing agent that failed once more. */
+const SIGNING_RETRY_MS = 2_000;
 /** A lock Git left behind is only ours to clear once no save of ours could still be at work. */
 const ABANDONED_MS = 10 * 60_000;
 /** Resume files touched more recently than this may be half-edited. */
@@ -150,6 +152,7 @@ export async function checkpoint(opts: { resumes?: "all" | "settled" } = {}, roo
       const r = spawnSync("git", ["--literal-pathspecs", ...args, "--pathspec-from-file=-", "--pathspec-file-nul"], { cwd: root, encoding: "utf8", input: paths.join("\0"), timeout: COMMIT_TIMEOUT_MS, maxBuffer: 1 << 28 });
       return { ok: r.status === 0 && !r.error, timedOut: (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT", err: `${r.stderr ?? ""}\n${r.stdout ?? ""}` };
     };
+    let retried = false;
     for (;;) {
       const going = files.filter((f) => !kept.has(f.path));
       if (!going.length) {
@@ -174,6 +177,12 @@ export async function checkpoint(opts: { resumes?: "all" | "settled" } = {}, roo
       }
       if (aside) continue;
       const { cause, why } = explain(committed.err, committed.timedOut);
+      // A signing agent often fails once and works a moment later; one that gives no answer at all is not asked twice.
+      if (cause === "signing" && !committed.timedOut && !retried) {
+        retried = true;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SIGNING_RETRY_MS);
+        continue;
+      }
       const same = before?.failing?.cause === cause && before.failing.head === headOf(root);
       remember(root, { failing: { since: same ? before!.failing!.since : new Date().toISOString(), cause, why, head: headOf(root) }, kept: keptNow() });
       return { state: "failed", why, files: going.length, kept: keptNow(), first: !same };
