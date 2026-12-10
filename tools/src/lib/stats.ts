@@ -193,7 +193,9 @@ export function pendingSnapshot(person: string, root = repoRoot()): PendingSnaps
     const who = { dir: app.dir, company: String(r.company), role: String(r.role) };
     const followUp = followUpState(r, cfg, todayStr);
     if (!r.scam_review && followUp === "due") scamReviews.push({ ...who, state: "unreviewed", reasons: ["Independent verification is needed before this due follow-up; the legacy record is unchanged."] });
-    if (r.scam_review && scamBlocked(r) && !TERMINAL_APPLICATION_STATUS.includes(r.status)) scamReviews.push({ ...who, state: scamState(r.scam_review, r.url), reasons: scamReasons(r.scam_review, r.url) });
+    // On a sent application the review matters only while something is still to be done there.
+    const settled = TERMINAL_APPLICATION_STATUS.includes(r.status) || (r.status === "submitted" && !r.follow_up && !r.pending);
+    if (r.scam_review && scamBlocked(r) && !settled) scamReviews.push({ ...who, state: scamState(r.scam_review, r.url), reasons: scamReasons(r.scam_review, r.url) });
     if (r.submit_clicked && r.status === "drafted") submitClicked.push({ ...who, at: String(r.submit_clicked) });
     if (wasSent(r) && !TERMINAL_APPLICATION_STATUS.includes(r.status) && r.pending) pendingSteps.push({ ...who, pending: `${r.pending}${r.pending_waits_on ? ` [waits on ${r.pending_waits_on}]` : ""}`, ...(r.due ? { due: String(r.due) } : {}) });
     if (r.status === "blocked") {

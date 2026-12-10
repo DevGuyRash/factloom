@@ -75,7 +75,7 @@ export function deadlineOf(r: Record_, todayStr = today()): string | undefined {
 
 /** The step a sent application still waits on, in the terms of a hold, so it comes back the same way. */
 export function pendingPlan(r: Record_, answers: AnswerLookup, cfg: PipelineConfig, todayStr = today()): HoldPlan {
-  const held = { ...r, events: [], updated: String(r.pending_since ?? r.updated), hold_kind: r.pending_kind ?? "person-step", waits_on: r.pending_waits_on, hold_unsettled: r.pending_unsettled, hold_refused: r.pending_refused, closes: undefined };
+  const held = { ...r, events: [], updated: String(r.pending_held ?? r.pending_since ?? r.updated), hold_kind: r.pending_kind ?? "person-step", waits_on: r.pending_waits_on, hold_unsettled: r.pending_unsettled, hold_refused: r.pending_refused, closes: undefined };
   return holdPlan(held, answers, cfg, todayStr);
 }
 
