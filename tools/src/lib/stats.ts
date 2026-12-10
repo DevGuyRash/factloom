@@ -101,6 +101,9 @@ export function aggregatePay(person: string, by: "variant" | "role" | "site" = "
       warnings.push(`${rel(app.postingPath ?? app.dir, root)}: skipped pay with unsupported pay_period${detail}; expected ${PAY_PERIOD_USAGE}`);
       continue;
     }
+    if (period === "hour" && (!Number.isFinite(hours_per_year) || hours_per_year <= 0)) {
+      throw new Error("hours_per_year must be a finite positive number for hourly pay; fix the pipeline.yaml value or omit the custom override.");
+    }
     const vals = endpoints.map((amount) => annualize(amount, period, hours_per_year));
     const key = String(by === "variant" ? r?.resume ?? "(none)" : by === "role" ? r?.role ?? "(unknown)" : r?.site ?? "(unknown)");
     let arr = groups.get(key);
