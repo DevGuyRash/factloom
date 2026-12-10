@@ -33,12 +33,16 @@ export function listApplications(person: string, root = repoRoot()): Application
       if (fm?.type === "application" && !recordPath) { recordPath = p; record = fm as Record_; }
       if (fm?.type === "posting" && !postingPath) { postingPath = p; posting = fm; }
     }
-    // A record whose frontmatter no longer parses (a hand edit gone wrong) is reported, not silently ignored.
+    // Diagnose an invalid conventional record when none was found by type.
     let recordError: string | undefined;
     const conventional = join(dir, FILE_NAMES.record);
     if (!recordPath && existsSync(conventional)) {
       try {
-        readDoc(conventional);
+        const { data } = readDoc(conventional);
+        if (data.type !== "application") {
+          recordPath = conventional;
+          recordError = "expected frontmatter type: application";
+        }
       } catch (e) {
         recordPath = conventional;
         recordError = e instanceof Error ? e.message.split("\n")[0] : String(e);
@@ -196,6 +200,6 @@ export function createApplication(person: string, job: NewApplication, root = re
 
 export function loadRecord(app: Application) {
   if (!app.recordPath) throw new Error(`${app.dir}: no application record`);
-  if (app.recordError) throw new Error(`${app.recordPath}: the frontmatter does not parse (${app.recordError}); fix the YAML (a duplicated key is the usual cause)`);
+  if (app.recordError) throw new Error(`${app.recordPath}: invalid application frontmatter (${app.recordError}); fix the YAML before retrying`);
   return readDoc<Record_>(app.recordPath);
 }
