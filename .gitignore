@@ -5,6 +5,9 @@ node_modules/
 *.local.*
 *.local*
 
+# A running or interrupted tailor/app operation; ownership metadata is local to the writer.
+.tailored-artifact.lock/
+
 # Resumes dropped in for import (./resumes import); only the folder's README is tracked
 drop/*
 !drop/README.md

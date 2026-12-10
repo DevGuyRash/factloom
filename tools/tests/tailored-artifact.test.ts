@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { join, relative } from "node:path";
 import test from "node:test";
 import YAML from "yaml";
 import appCommand from "../src/commands/app.ts";
 import { rebuildTailored, tailorApplication } from "../src/commands/tailor.ts";
 import { readDoc, writeDoc } from "../src/lib/frontmatter.ts";
 import { extractDocumentText } from "../src/lib/pii.ts";
+import { lockArtifact } from "../src/lib/tailored-artifact.ts";
 import { makeFixture, verifyFixtureApplication, answerEssentials } from "./helpers/fixture.ts";
 
 function seed() {
@@ -323,5 +327,125 @@ test("an existing unsent revision can be edited and rebuilt without touching sen
     assert.ok(text !== null);
     assert.doesNotMatch(text, /Built a Python pipeline/);
     for (const [path, bytes] of originalBytes) assert.deepEqual(readFileSync(path), bytes);
+  } finally { fx.cleanup(); }
+});
+
+// A failed owner is a human recovery decision, never permission for a contender to take over.
+test("artifact lock: a killed native holder leaves identifiable evidence and contenders stay out", {
+  skip: process.platform === "win32", // Test an actual POSIX SIGKILL, not a simulated stale PID.
+}, async () => {
+  const fx = makeFixture();
+  const lock = join(fx.root, ".tailored-artifact.lock"), marker = join(lock, "owner.local.json");
+  const source = new URL("../src/lib/tailored-artifact.ts", import.meta.url);
+  const child = spawn(process.execPath, ["--input-type=module", "-e", `
+    import { lockArtifact } from ${JSON.stringify(source.href)};
+    lockArtifact(process.argv[1]);
+    process.once("disconnect", () => process.exit(0));
+    process.send("acquired");
+  `, fx.root], { stdio: ["ignore", "ignore", "inherit", "ipc"] });
+  const stopped = once(child, "exit");
+  try {
+    const [ready] = await Promise.race([
+      once(child, "message", { signal: AbortSignal.timeout(15_000) }),
+      stopped.then(([code, signal]) => { throw new Error(`lock fixture exited before acquisition: ${code ?? signal}`); }),
+    ]);
+    assert.equal(ready, "acquired");
+    const before = readFileSync(marker);
+    const owner = JSON.parse(before.toString());
+    assert.equal(owner.host, hostname());
+    assert.equal(owner.pid, child.pid);
+    assert.equal(new Date(owner.started).toISOString(), owner.started);
+    const contend = () => assert.throws(() => lockArtifact(relative(process.cwd(), fx.root)), (err: Error) => {
+      assert.ok(err.message.includes(marker), "show where to inspect the owner, even for a relative input");
+      assert.match(err.message, /host/i);
+      assert.match(err.message, /pid|process/i);
+      return true;
+    });
+    contend();
+    assert.deepEqual(readFileSync(marker), before, "a live owner was not displaced");
+
+    assert.ok(child.kill("SIGKILL"));
+    assert.deepEqual(await stopped, [null, "SIGKILL"]);
+    contend();
+    assert.deepEqual(readFileSync(marker), before, "the actual owner's identity survives its process");
+    // This test owns this temp dir and has observed that exact child exit. Model manual recovery only here.
+    unlinkSync(marker);
+    rmdirSync(lock);
+    lockArtifact(fx.root)();
+    assert.equal(existsSync(lock), false);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    try { await stopped; } finally { fx.cleanup(); }
+  }
+});
+
+test("artifact lock: legacy empty and corrupted owner records stay busy and unchanged", () => {
+  const fx = makeFixture();
+  const lock = join(fx.root, ".tailored-artifact.lock"), marker = join(lock, "owner.local.json");
+  try {
+    mkdirSync(lock);
+    for (const contents of [null, "{invalid OWNER_TEST_PAYLOAD"]) {
+      if (contents !== null) writeFileSync(marker, contents);
+      assert.throws(() => lockArtifact(fx.root), (err: Error) => {
+        assert.ok(err.message.includes(lock), "identify this exact lock, even when its owner cannot be read");
+        assert.doesNotMatch(err.message, /OWNER_TEST_PAYLOAD/);
+        return true;
+      });
+      assert.deepEqual(readdirSync(lock), contents === null ? [] : ["owner.local.json"]);
+      if (contents !== null) assert.equal(readFileSync(marker, "utf8"), contents);
+    }
+  } finally { fx.cleanup(); }
+});
+
+test("artifact lock: a failed rebuild and a successful local render both release the lock", async () => {
+  const fx = seed();
+  const lock = join(fx.dir, ".tailored-artifact.lock");
+  try {
+    await assert.rejects(rebuildTailored(fx.dir, {}, fx.root), /no resume-tailored\.yaml/i);
+    assert.equal(existsSync(lock), false);
+    // The renderer is asynchronous. A second call in the same process cannot enter during that await.
+    const [rendered, overlapping] = await Promise.allSettled([
+      tailorApplication(fx.dir, {}, fx.root),
+      rebuildTailored(fx.dir, {}, fx.root),
+    ]);
+    if (rendered.status === "rejected") throw rendered.reason;
+    assert.equal(overlapping.status, "rejected");
+    assert.match(overlapping.reason.message, /tailored.artifact/i);
+    assert.ok(existsSync(rendered.value.specPath));
+    assert.equal(existsSync(lock), false);
+  } finally { fx.cleanup(); }
+});
+
+test("artifact lock: release does not recursively remove unexpected contents", () => {
+  const fx = makeFixture();
+  const lock = join(fx.root, ".tailored-artifact.lock"), unexpected = join(lock, "preserve-me.txt");
+  try {
+    const release = lockArtifact(fx.root);
+    writeFileSync(unexpected, "fixture content not owned by the lock");
+    assert.throws(release);
+    assert.equal(readFileSync(unexpected, "utf8"), "fixture content not owned by the lock");
+    assert.throws(() => lockArtifact(fx.root), /tailored.artifact/i);
+  } finally { fx.cleanup(); }
+});
+
+test("artifact lock: a failed local render reports its work error before a simultaneous release failure", async () => {
+  const fx = seed();
+  const lock = join(fx.dir, ".tailored-artifact.lock"), unexpected = join(lock, "preserve-me.txt");
+  const manifest = join(fx.dir, "tailored-artifact.json");
+  try {
+    // The renderer writes this file after its first await. The directory makes that write fail.
+    mkdirSync(manifest);
+    const rendering = tailorApplication(fx.dir, {}, fx.root);
+    writeFileSync(unexpected, "unrelated fixture bytes"); // Also prevent nonrecursive release.
+    await assert.rejects(rendering, (err: Error) => {
+      assert.ok(err instanceof AggregateError, `expected both render and release errors, got: ${err.message}`);
+      const [work, cleanup] = err.errors;
+      assert.ok(work instanceof Error && work.message.includes(manifest), "keep the original manifest failure");
+      assert.ok(cleanup instanceof Error && cleanup.message.includes(lock), "identify the lock that remains");
+      assert.ok(err.message.includes(work.message) && err.message.includes(cleanup.message));
+      assert.ok(err.message.indexOf(work.message) < err.message.indexOf(cleanup.message), "lead with what failed to render");
+      return true;
+    });
+    assert.equal(readFileSync(unexpected, "utf8"), "unrelated fixture bytes");
   } finally { fx.cleanup(); }
 });

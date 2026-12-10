@@ -23,7 +23,7 @@ import { writeFitted } from "../render/fit.ts";
 import { belowFloor, extractionGaps, printFloor } from "../render/floor.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { loadTheme } from "../render/theme.ts";
-import { artifactIdentitySuffix, captureBuildSource, effectiveArtifactIdentity, lockArtifact, safeArtifactPath, tailoredDestination, validateApplication, validateOutput, writeBuildManifest } from "../lib/tailored-artifact.ts";
+import { artifactIdentitySuffix, captureBuildSource, effectiveArtifactIdentity, safeArtifactPath, tailoredDestination, validateApplication, validateOutput, withArtifactLock, writeBuildManifest } from "../lib/tailored-artifact.ts";
 import { factsPath, variantPath } from "../render/spec.ts";
 import { keywordReport } from "./keywords.ts";
 
@@ -61,8 +61,7 @@ type Tailored = { specPath: string; files: string[]; pages?: number; limit?: num
 export async function tailorApplication(dir: string, opts: { variant?: string; allowUnconfirmed?: boolean; theme?: string; neutral?: boolean; revision?: string } = {}, root = repoRoot()): Promise<Tailored> {
   const { person } = personOf(dir);
   validateApplication(dir, person, root);
-  const release = lockArtifact(dir);
-  try {
+  return withArtifactLock(dir, async () => {
     const posting = findDocInDir(dir, "posting");
     if (!posting) throw new Error(`${dir}: no posting snapshot (type: posting)`);
     const record = findDocInDir(dir, "application");
@@ -114,7 +113,7 @@ export async function tailorApplication(dir: string, opts: { variant?: string; a
     }
     const report = await keywordReport(dir, root, variantName, { artifact: files.find((f) => f.endsWith(".docx")), spec: specPath, reportDir: out });
     return { specPath, files, pages, reportPath: report.path, limit: tailored.pages, fits, floor: [...belowFloor(content, facts, tailored, loadPipelineConfig(root).resume_floor), ...(await extractionGaps(content, files))] };
-  } finally { release(); }
+  });
 }
 
 /**
@@ -151,8 +150,7 @@ function unreviewedText(facts: Facts, spec: Variant, person: string, root: strin
 export async function rebuildTailored(dir: string, opts: { allowUnconfirmed?: boolean; revision?: string } = {}, root = repoRoot()): Promise<Tailored> {
   const { person } = personOf(dir);
   validateApplication(dir, person, root);
-  const release = lockArtifact(dir);
-  try {
+  return withArtifactLock(dir, async () => {
     const record = findDocInDir(dir, "application");
     if (!record || record.data.person !== person || resolve(record.path, "..") !== resolve(dir)) throw new Error("application owner does not match this person");
     const out = tailoredDestination(dir, record.data, opts.revision, { reuseDraft: true });
@@ -191,7 +189,7 @@ export async function rebuildTailored(dir: string, opts: { allowUnconfirmed?: bo
     writeBuildManifest(dir, out, person, identity, source, files, confirms.length === 0);
     const report = await keywordReport(dir, root, spec.variant, { artifact: files.find((f) => f.endsWith(".docx")), spec: targetSpec, reportDir: out });
     return { specPath: targetSpec, files, pages, reportPath: report.path, limit: spec.pages, fits, floor: [...belowFloor(content, facts, spec, loadPipelineConfig(root).resume_floor), ...(await extractionGaps(content, files))] };
-  } finally { release(); }
+  });
 }
 
 const command: Command = {
