@@ -166,6 +166,11 @@ const command: Command = {
         console.error(`say whether this answer lets you go ahead without the person: --grants yes when it does, within whatever limits their words set, or --grants no when they keep the step or a say in each case. Go by their words, and ask them when those leave it open.`);
         return 2;
       }
+      // An answer is the value a form takes; who said it, why, and its basis go in --notes. Checked before anything is written.
+      if (answer.length > MAX_ANSWER && !has(a, "free-text") && !entry?.local) {
+        console.error(`an answer is the value a form takes (${answer.length} characters here, more than ${MAX_ANSWER}): give the value, and put its basis, conditions, and the person's words in --notes; pass --free-text for a free-text field's wording`);
+        return 2;
+      }
       if (!entry) {
         // A question the catalog lacks becomes an entry worded for any employer, so every later form finds this answer;
         // an id made up on the spot without one is never found again.
@@ -180,11 +185,6 @@ const command: Command = {
         addCustomEntry(id, ask, seen, policy);
         addInboxEntry(person, { question: seen ?? ask, answer, decided: "derived:session answer", id, suggest: `review the catalog entry added to custom/onboarding.md during a run: "${ask}"` });
         console.log(`added ${id} to custom/onboarding.md, for the person's review (inbox)`);
-      }
-      // An answer is the value a form takes; who said it, why, and its basis go in --notes.
-      if (answer.length > MAX_ANSWER && !has(a, "free-text") && !entry?.local) {
-        console.error(`an answer is the value a form takes (${answer.length} characters here, more than ${MAX_ANSWER}): give the value, and put its basis, conditions, and the person's words in --notes; pass --free-text for a free-text field's wording`);
-        return 2;
       }
       // Other workers may be answering at the same moment: read and write the answer files under one lock.
       const given = { answer, ...(grants !== undefined ? { grants } : {}) };

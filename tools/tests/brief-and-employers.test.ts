@@ -29,7 +29,7 @@ test("an employer verified once clears later applications on its own routes only
   const first = create("Analyst", "https://boards.greenhouse.io/acme/jobs/1");
   assert.equal(state(cli, first), "needs-review");
   cli(["risk", "resolve", first, "cleared", "--official-url", "https://acme.example/careers", "--trusted-domains", "boards.greenhouse.io", "--source", "The official careers page links this board", "--reason", "Verified"]);
-  assert.match(readFileSync(join(fx.root, "custom/companies/acme.md"), "utf8"), /verification:\n  official_url: https:\/\/acme\.example\/careers\n  routes:\n    - boards\.greenhouse\.io\/acme\n/);
+  assert.match(readFileSync(join(fx.root, "custom/companies/acme.md"), "utf8"), /verification:\n  official_url: https:\/\/acme\.example\/careers\n  routes:\n    - route: boards\.greenhouse\.io\/acme\n      verified_at: /);
 
   assert.equal(state(cli, create("Engineer", "https://boards.greenhouse.io/acme/jobs/2")), "cleared", "the same employer page");
   assert.equal(state(cli, create("Manager", "https://acme.example/careers/4")), "cleared", "the employer's own site");
@@ -40,6 +40,23 @@ test("an employer verified once clears later applications on its own routes only
 
   cli(["risk", "resolve", suspicious, "confirmed-scam", "--source", "The employer says it never posted this", "--reason", "Impersonation"]);
   assert.equal(state(cli, create("Director", "https://boards.greenhouse.io/acme/jobs/10")), "needs-review", "a confirmed scam under the name withdraws the verification");
+}));
+
+test("verifying one route never renews another: each is trusted from its own verification", fixture((fx, cli) => {
+  const create = (role: string, url: string) => cli(["app", "new", "--company", "Acme", "--role", role, "--url", url]).out.trim();
+  const verify = (dir: string, host: string) => cli(["risk", "resolve", dir, "cleared", "--official-url", "https://acme.example/careers", "--trusted-domains", host, "--source", "The official careers page links this board", "--reason", "Verified"]);
+  verify(create("Analyst", "https://boards.greenhouse.io/acme/jobs/1"), "boards.greenhouse.io");
+  const dossier = join(fx.root, "custom/companies/acme.md");
+  const old = new Date(Date.now() - 91 * 86400000).toISOString();
+  fx.write("custom/companies/acme.md", readFileSync(dossier, "utf8").replace(/verified_at: .*/g, `verified_at: ${old}`));
+  assert.equal(state(cli, create("Engineer", "https://boards.greenhouse.io/acme/jobs/2")), "needs-review", "91 days: past the 90");
+  verify(create("Manager", "https://jobs.lever.co/acme/3"), "jobs.lever.co");
+  assert.equal(state(cli, create("Clerk", "https://jobs.lever.co/acme/4")), "cleared");
+  assert.equal(state(cli, create("Director", "https://boards.greenhouse.io/acme/jobs/5")), "needs-review", "the older route still needs its own verification");
+
+  // A verification saved with one date for all its routes does not say when each was verified.
+  fx.write("custom/companies/acme.md", readFileSync(dossier, "utf8").replace(/  routes:\n(?: {4}.*\n)+/, "  routes:\n    - boards.greenhouse.io/acme\n    - jobs.lever.co/acme\n"));
+  assert.equal(state(cli, create("Planner", "https://jobs.lever.co/acme/6")), "needs-review");
 }));
 
 test("run start prints a brief, and says when the person's answers changed since the last activation", fixture((_fx, cli) => {
