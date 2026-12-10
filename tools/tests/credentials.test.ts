@@ -4,6 +4,7 @@ import { statSync } from "node:fs";
 import test from "node:test";
 import { run } from "../src/commands/check.ts";
 import command, { clearCredentials, findCredentials, saveCredentials } from "../src/commands/credentials.ts";
+import onboarding from "../src/commands/onboarding.ts";
 import { loadCatalog, openCoreQuestions } from "../src/lib/catalog.ts";
 import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
 
@@ -33,6 +34,26 @@ test("onboarding asks who handles accounts and which email they use; verificatio
     for (const id of ["accounts.handling", "accounts.email"]) assert.ok(open.includes(id), `${id} is asked of a new person`);
     assert.ok(!open.includes("mail.verification"), "a default is named once, not asked");
   } finally {
+    fx.cleanup();
+  }
+});
+
+test("handing accounts to the agent settles the email and where passwords come from before a run, and never talks it out of trying", async () => {
+  const entries = new Map(loadCatalog(REAL_ROOT).map((e) => [e.id, e]));
+  assert.doesNotMatch(entries.get("accounts.handling")!.ask, /own rules|forbid/);
+  const fx = makeFixture();
+  const prev = process.env.RESUMES_ROOT;
+  process.env.RESUMES_ROOT = fx.root;
+  const answer = async (...args: string[]) => (await capture(() => onboarding.run(["answer", "accounts.handling", ...args, "--person", "pat-lee"]))).out;
+  try {
+    assert.match(await answer("The agent creates accounts when needed", "--grants", "yes"), /names no source for passwords[\s\S]*ask now which email new accounts use/);
+    await capture(() => onboarding.run(["answer", "accounts.email", "jobs@example.com", "--person", "pat-lee"]));
+    assert.match(await answer("The agent with a session password"), /no session password is saved: .*credentials set/);
+    saveCredentials("pat-lee", "jobs@example.com", "correct-horse-battery", fx.root);
+    for (const words of ["The agent with a session password", "The agent with the password manager", "The person"]) assert.doesNotMatch(await answer(words), /note:/, words);
+  } finally {
+    if (prev === undefined) delete process.env.RESUMES_ROOT;
+    else process.env.RESUMES_ROOT = prev;
     fx.cleanup();
   }
 });

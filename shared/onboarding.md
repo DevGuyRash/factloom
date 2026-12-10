@@ -34,7 +34,7 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 - Policy: auto
 
 ### accounts.handling (essential)
-- Ask: When an application needs a sign-in or a new account on a job site, who handles it: you (the agent holds those steps for you), the agent with passwords from your password manager, or the agent with a password you type once per session into a hidden prompt (`./resumes credentials set`)? An agent whose own rules forbid creating accounts or typing passwords holds those steps whatever the answer.
+- Ask: When an application needs a sign-in or a new account on a job site, who handles it: you (the agent holds those steps for you), the agent with passwords from your password manager, or the agent with a password you type once per session into a hidden prompt (`./resumes credentials set`)?
 - Shape: choice: the person, the agent with the password manager, or the agent with a session password
 - Policy: confirm
 
