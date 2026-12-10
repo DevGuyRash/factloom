@@ -127,7 +127,7 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
      `--kind answer` needs `--waits`, and a hold for a question already answered needs `--unsettled`, what the
      answer leaves open. The hold comes back through `queue next` as soon as that answer is given or changes,
      otherwise after `hold_retry_days` (upload, site, other) or `hold_person_days` (what waits on the person), and
-     the day before a deadline.
+     the day before a deadline, until it closes itself for its age (`open_days`).
      The `hold_limit`-th day it is still blocked closes it as skipped, unless its submit was clicked; `app reopen` starts its tries over.
      CAPTCHA holds follow the skill's CAPTCHA rule instead. On an
      application already submitted it records the step still pending and keeps it submitted.
@@ -151,7 +151,8 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
 - `resumes app details <dir>` records employer/contact/location fields; `app event` records dated contacts, attended interviews, and other milestones; `app note` keeps relevant notes. See [records](records.md) for fields and examples.
 - `resumes outcome <dir> rejected|interviewing|offer|withdrawn|closed|hired|started|not-hired|work-not-available [--on <date>] [--note TEXT] --person <p>` records what happened. `--custom` accepts another explicit status. Hiring can include `--start <date>` for the planned start; actual start remains separate.
 - `resumes app history <dir> [--format text|json]` shows structured events; earlier prose stays in the record.
-- `resumes queue clear --older-than <days> [--dry-run] --person <p>` — a clean start: closes held, unfinished, and queued items older than that as skipped, except one whose submit was clicked or whose deadline is still ahead. Only when the person asks; a closed posting is not found again by later searches, and `app reopen` or `queue reopen` brings it back.
+- Open work closes itself, in code, when a run starts or ends and when the queue is read: an unsent application, a queued posting, or a step pending on a sent one after `open_days`, and the oldest unsent applications past `open_limit`. One with a deadline ahead, or claimed by a worker, stays. Old inbox entries leave with them. Closed postings stay on record as skipped, so searches do not bring them back; a later answer does not either, only `app reopen` or `queue reopen`.
+- `resumes queue clear --all|--older-than <days> [--dry-run] --person <p>` closes open work at once, only when the person asks: `--all` takes everything, follow-ups, deadlines, and the inbox included.
 - `resumes followups [--days N] --person <p>` — submitted applications whose `follow_up` is due, marking those with nobody to write to and those too late to help; `queue next` hands out the rest.
 - `resumes app follow-up <dir> --sent "<to whom, how>"|--drafted|--none "<why>" [--next <days|date>] [--last]` records what became of one: sent, drafted for the person to send (`mail.replies` keeps sending to them), or not worth writing. It sets the next one as `followups.cadence` says (`--next`, `--last`; by default `follow_up_days` later, `follow_up_limit` in all).
 

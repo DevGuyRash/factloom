@@ -82,7 +82,7 @@ const command: Command = {
     if (s.pendingSteps.length) console.log(`sent, with a step pending: ${s.pendingSteps.length}`);
     for (const p of soonest(s.pendingSteps)) console.log(`  - ${rel(p.dir, root)} (${p.company} — ${p.role}): ${p.pending}${clock(p.due, "due")}`);
     console.log(`queue: ${s.queueOpen} open, ${s.queueStale} stale`);
-    console.log(`follow-ups due: ${s.followupsDue.length}${s.followupsMoot ? ` (${s.followupsMoot} more have nobody to write to or are too late to help)` : ""}`);
+    console.log(`follow-ups due: ${s.followupsDue.length}`);
     show(s.followupsDue, (f) => `  - ${rel(f.dir, root)} (${f.company} — ${f.role}) due ${f.followUp}`);
     console.log(`inbox entries: ${s.inboxCount}`);
     console.log(`guides needing review: ${s.guidesNeedingReview.length}`);

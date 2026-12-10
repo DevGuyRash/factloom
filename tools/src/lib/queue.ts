@@ -54,6 +54,11 @@ export function saveQueue(person: string, items: QueueItem[], root = repoRoot())
   });
 }
 
+/** How the reason of work closed out in bulk starts: by the pipeline's own limits, or on the person's word. */
+export const EXPIRED = "expired:";
+export const CLEARED = "cleared out:";
+export const CLOSED_OUT = /^(?:skipped — )?(?:expired|cleared out):/;
+
 export type Claim = { worker: string | undefined; claimed: string };
 
 /**
@@ -279,11 +284,13 @@ export function skipsByRule(person: string, root = repoRoot()): Map<string, { qu
   const slot = (rule: string) => out.get(rule) ?? out.set(rule, { queue: [], apps: [] }).get(rule)!;
   const apps = listApplications(person, root);
   for (const i of loadQueue(person, root).items) {
-    if (i.outcome !== "skipped") continue;
+    if (i.outcome !== "skipped" || CLOSED_OUT.test(i.note ?? "")) continue;
     // A skipped application has its own record; count it there, once.
     if (i.application && apps.some((x) => x.name === i.application && x.record?.status === "skipped")) continue;
     slot(i.rule ?? "").queue.push(i);
   }
-  for (const app of apps) if (app.record?.status === "skipped") slot(String(app.record.skip_rule ?? "")).apps.push(app);
+  // What was closed out for its age is not waiting on that answer any more.
+  const closedOut = (a: Application) => CLOSED_OUT.test((Array.isArray(a.record?.events) ? a.record.events : []).filter((e) => e?.kind === "skipped").at(-1)?.note ?? "");
+  for (const app of apps) if (app.record?.status === "skipped" && !closedOut(app)) slot(String(app.record.skip_rule ?? "")).apps.push(app);
   return out;
 }

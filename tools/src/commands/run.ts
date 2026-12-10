@@ -4,7 +4,7 @@ import { rel, resolvePerson } from "../lib/repo.ts";
 import { activationBrief, lastActivity } from "../lib/brief.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { endRun, logEvent, tryStartRun, workerOf } from "../lib/runlog.ts";
-import { worklist } from "../lib/worklist.ts";
+import { closedOutLine, closeOut, worklist } from "../lib/worklist.ts";
 
 const KINDS = ["applied", "held", "skipped", "error", "note"] as const;
 type Kind = (typeof KINDS)[number];
@@ -30,11 +30,12 @@ const command: Command = {
     if (sub === "start") {
       const cfg = loadPipelineConfig();
       const minutes = cfg.run_active_minutes;
-      let brief = "";
+      let brief = "", expired: string | null = null;
       const result = tryStartRun(person, minutes, {
         takeover: has(a, "takeover"), retryNow: has(a, "retry-now"), breaker: cfg,
         prepare: () => {
           try {
+            expired = closedOutLine(closeOut(person, { expire: true }));
             brief = activationBrief(person, lastActivity(person, worker));
           } catch (cause) {
             throw new Error(`could not prepare the activation brief; this activation did not start: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
@@ -64,6 +65,7 @@ const command: Command = {
         return 1;
       }
       console.log(rel(result.path));
+      if (expired) console.error(`${expired}, too old or no longer accepting applications; nothing to do about them`);
       console.error(`since the last activation:\n${brief}`);
       return 0;
     }
@@ -86,6 +88,8 @@ const command: Command = {
       console.log(rel(path));
       let left = 0;
       try {
+        const expired = closedOutLine(closeOut(person, { expire: true }));
+        if (expired) console.error(`${expired}, too old or no longer accepting applications; nothing to do about them`);
         left = worklist(person, { worker, all: true }).items.length;
       } catch { /* the log is closed either way; an unreadable queue or record is the next start's to report */ }
       if (left) console.error(`left for the next activation: ${left} to work (queue next). An activation ends when the work runs out or the host stops it; if neither has happened, run start again and go on.`);

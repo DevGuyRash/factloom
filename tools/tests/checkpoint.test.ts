@@ -258,12 +258,12 @@ test("clearing out closes what is old and never sent, and nothing that may have 
     return [n, readFileSync(join(fx.root, file), "utf8").match(/^status: (\S+)/m)![1]];
   }));
   const before = statuses();
-  assert.match(cli(["queue", "clear", "--older-than", "30", "--dry-run", ...p]).out, /would close 2 application\(s\) and 1 queued posting\(s\) older than 30 days as skipped; 1 whose submit was clicked stay open/);
+  assert.match(cli(["queue", "clear", "--older-than", "30", "--dry-run", ...p]).out, /would close 2 application\(s\), 1 queued posting\(s\); 1 whose submit was clicked stay open/);
   assert.deepEqual(statuses(), before);
   cli(["queue", "clear", "--older-than", "30", ...p]);
   assert.deepEqual(statuses(), { ...before, oldheld: "skipped", olddraft: "skipped" });
   const queue = readFileSync(join(fx.root, "people/pat-lee/queue.md"), "utf8");
   assert.match(queue, /q1\.example\/1\n[\s\S]*?outcome: skipped[\s\S]*q2\.example\/1\n[\s\S]*?status: queued[\s\S]*queuedate\.example\/1\n[\s\S]*?status: in-progress[\s\S]*olddraft\.example\/1\n[\s\S]*?status: done/);
-  assert.match(cli(["queue", "clear", ...p], 1).err, /needs --older-than/);
+  assert.match(cli(["queue", "clear", ...p], 1).err, /needs --all, or --older-than/);
   assert.ok(existsSync(join(fx.root, "people/pat-lee/queue.md")));
 }));

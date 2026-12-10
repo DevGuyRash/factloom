@@ -9,7 +9,7 @@ import { rel, resolvePerson } from "../lib/repo.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { DATE } from "../lib/schema.ts";
 import { normalizeUrl } from "../lib/text.ts";
-import { approvalOpen, clearOld, closeExpiredHolds, startApplication, worklist } from "../lib/worklist.ts";
+import { approvalOpen, closedOutLine, closeOut, startApplication, worklist } from "../lib/worklist.ts";
 
 /** An onboarding-catalog id: lowercase dotted words, such as prefs.travel or experience.years.python. */
 const CATALOG_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9<>-]+)+$/;
@@ -49,11 +49,11 @@ const command: Command = {
     "resumes queue done <url|#> --outcome submitted|skipped|held [--note TEXT] [--person p]",
     "resumes queue drop <url|#> [--note TEXT] [--person p]",
     "resumes queue reopen <url|#> [--note TEXT] [--person p]",
-    "resumes queue clear --older-than <days> [--dry-run] [--person p]",
+    "resumes queue clear [--all] [--older-than <days>] [--dry-run] [--person p]",
   ].join("\n       "),
   run(argv) {
     const [sub, ...rest] = argv;
-    const a = parseArgs(rest, ["pick", "no-log", "all-due", "dry-run"]);
+    const a = parseArgs(rest, ["pick", "no-log", "all-due", "dry-run", "all"]);
     const person = resolvePerson(flag(a, "person"));
     const worker = workerOf(flag(a, "worker"));
 
@@ -130,8 +130,8 @@ const command: Command = {
     if (sub === "list" || sub === "next") {
       const closed = syncQueue(person);
       if (closed) console.log(`closed ${closed} queue item(s): their application had moved on, or their close date had passed`);
-      const expired = closeExpiredHolds(person);
-      if (expired) console.log(`closed ${expired} held application(s): their posting's close date had passed`);
+      const expired = closedOutLine(closeOut(person, { expire: true }));
+      if (expired) console.log(`${expired}, too old or no longer accepting applications; nothing to do about them`);
     }
 
     if (sub === "list" && flag(a, "rule")) {
@@ -232,12 +232,13 @@ const command: Command = {
     }
 
     if (sub === "clear") {
-      // A clean start: what is too old to still be worth sending is closed in one go, and can be reopened.
-      const days = Number(flag(a, "older-than"));
-      if (!Number.isInteger(days) || days < 1) throw new Error("queue clear needs --older-than <days>, a whole number of at least 1");
-      const r = clearOld(person, days, has(a, "dry-run"));
-      console.log(`${has(a, "dry-run") ? "would close" : "closed"} ${r.applications.length} application(s) and ${r.postings.length} queued posting(s) older than ${days} days as skipped${r.clicked ? `; ${r.clicked} whose submit was clicked stay open, since they may have been sent` : ""}`);
-      if (has(a, "dry-run")) for (const x of r.applications) console.log(`  ${x.name} (${x.record!.status})`);
+      // A clean start on the person's word. What is merely old closes by itself (`open_days`, `open_limit`).
+      const all = has(a, "all"), days = Number(flag(a, "older-than"));
+      if (all === has(a, "older-than") || (!all && (!Number.isInteger(days) || days < 1))) throw new Error("queue clear needs --all, or --older-than <days> with a whole number of at least 1");
+      const dry = has(a, "dry-run");
+      const r = closeOut(person, all ? { all: true } : { olderThan: days }, dry);
+      console.log(`${closedOutLine(r, dry) ?? "nothing to close"}${r.clicked ? `; ${r.clicked} whose submit was clicked stay open, since they may have been sent` : ""}${r.inHand ? `; ${r.inHand} a worker has in hand right now left alone` : ""}`);
+      if (dry) for (const name of r.applications) console.log(`  ${name}`);
       return 0;
     }
 

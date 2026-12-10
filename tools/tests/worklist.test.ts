@@ -102,7 +102,7 @@ test("every hold ends: the fourth day it is still blocked closes it, and so does
   const closing = hold("Beta", ["--kind", "person-step"]);
   const { data, body } = readDoc<any>(recordPath(fx, closing));
   writeDoc(recordPath(fx, closing), { ...data, closes: day(-1) }, body);
-  assert.match(cli(["queue", "next"]).out, /closed 1 held application\(s\)/);
+  assert.match(cli(["queue", "next"]).out, /closed 1 application\(s\)/);
   assert.equal(readDoc<any>(recordPath(fx, closing)).data.status, "skipped");
 }));
 
@@ -314,7 +314,7 @@ test("a follow-up that is due is handed out, recorded, spaced, and ended; a moot
   assert.match(cli(["queue", "start", dir, "--worker", "brave"], 1).err, /being worked by worker chrome/);
   assert.match(cli(["queue", "next", "--worker", "brave"]).out, /nothing left to work/, "one worker writes it");
   assert.doesNotMatch(all, /Beta|Gamma|Delta/);
-  assert.match(cli(["status"]).out, /follow-ups due: 1 \(3 more have nobody to write to or are too late to help\)/);
+  assert.match(cli(["status"]).out, /follow-ups due: 1\n/);
   cli(["app", "follow-up", dir], 1);
   assert.match(cli(["app", "follow-up", dir, "--sent", "Kim, by email"]).out, new RegExp(`next follow-up ${day(7)}`));
   assert.match(cli(["queue", "next"]).out, /nothing left to work/);

@@ -27,6 +27,10 @@ export type PipelineConfig = {
   hold_retry_days: number[];
   /** Days before a hold that waits on the person is looked at again, when no answer has freed it sooner. */
   hold_person_days: number;
+  /** Days an unsent application, a queued posting, or a step pending on a sent one stays open before it closes itself. */
+  open_days: number;
+  /** Unsent applications that stay open at most; past that the oldest close themselves. */
+  open_limit: number;
   /** The try at which `app hold` closes the application instead of holding it again. */
   hold_limit: number;
   /** Unfinished applications `queue next` hands out in a day before it leaves the rest for when leads run out. */
@@ -61,9 +65,11 @@ const DEFAULTS: PipelineConfig = {
   capability_backoff_max_minutes: 240,
   closing_soon_days: 7,
   hold_retry_days: [1, 3, 7],
-  hold_person_days: 14,
+  hold_person_days: 7,
+  open_days: 14,
+  open_limit: 50,
   hold_limit: 4,
-  revisits_per_day: 40,
+  revisits_per_day: 20,
   checkpoint_minutes: 10,
   follow_up_limit: 2,
   follow_up_lapse_days: 21,
