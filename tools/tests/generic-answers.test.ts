@@ -62,3 +62,28 @@ test("an answer is the value a form takes: an explanation is refused unless it i
   assert.equal(session.get("company.relatives")?.answer, "No");
   assert.equal(session.get("comp.strategy")?.answer, long);
 }));
+
+test("a private answer goes to the private answers file even when another private file sorts before it", fixture((fx, cli) => {
+  fx.write("custom/onboarding.md", "---\ntype: onboarding-catalog\n---\n\n### eeo.gender (essential)\n- Ask: How do you want to answer gender?\n- Policy: auto\n- Stored: local\n");
+  const kept = "people/pat-lee/private.local.md";
+  const address = fx.write("people/pat-lee/address.local.md", "---\ntype: private\nperson: pat-lee\n---\n\n# Application address\n\nKept apart.\n");
+  fx.write(kept, "---\ntype: private\nperson: pat-lee\n---\n\n### eeo.gender\n- Answer: Prefer not to answer\n- Policy: auto\n- Confirmed: 2026-10-01\n");
+  const before = readFileSync(address, "utf8");
+  assert.match(cli(["onboarding", "find", "What is your gender?"]).out.split("\n")[0], /^eeo\.gender .*read it from people\/pat-lee\/private\.local\.md\)$/, "an answer kept there is seen");
+  cli(["onboarding", "answer", "eeo.gender", "Woman", "--save"]);
+  assert.equal(loadAnswers(join(fx.root, kept)).get("eeo.gender")?.answer, "Woman", "replaced where it was, not added elsewhere");
+  assert.equal(readFileSync(address, "utf8"), before);
+}));
+
+test("each self-identification question a form asks finds its own entry first, also when the person's catalog restates the entry without wordings", fixture((fx, cli) => {
+  const asked: [string, string][] = [
+    ["Are you Hispanic or Latino?", "eeo.race-ethnicity"], ["What is your race?", "eeo.race-ethnicity"], ["What is your gender?", "eeo.gender"],
+    ["Are you a protected veteran?", "eeo.veteran"], ["Do you have a disability?", "eeo.disability"], ["What is your sexual orientation?", "eeo.sexual-orientation"],
+    ["What is your religion?", "eeo.other-demographics"], ["Are you a parent or caregiver?", "eeo.other-demographics"], ["What is your age range?", "eeo.other-demographics"],
+    ["Are you at least 18 years old?", "eligibility.age-18"],
+  ];
+  const first = () => asked.map(([q]) => cli(["onboarding", "find", q]).out.split(" ")[0]);
+  assert.deepEqual(first(), asked.map(([, id]) => id));
+  fx.write("custom/onboarding.md", `---\ntype: onboarding-catalog\n---\n${[...new Set(asked.map(([, id]) => id))].filter((id) => id.startsWith("eeo.")).map((id) => `\n### ${id} (essential)\n- Ask: How should this be answered?\n- Policy: auto\n- Stored: local\n`).join("")}`);
+  assert.deepEqual(first(), asked.map(([, id]) => id));
+}));
