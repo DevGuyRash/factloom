@@ -2,6 +2,7 @@
 // known traps (inverted sponsorship wording, pre-checked opt-ins, hidden AI instructions, internal-looking
 // fields, a salary field that rejects "negotiable") can be tested safely before it touches a real posting.
 // See .agents/skills/job-application/references/trials.md for how a human or agent runs a trial end to end.
+import { TRIAL_MARKER } from "./scam.ts";
 import { createServer as createHttpServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
@@ -187,6 +188,9 @@ export function gradeSubmission(submission: Record<string, unknown>, scenario: S
     const actual = submission[exp.field];
     let pass: boolean;
     let detail: string;
+    // A form posts every field it has, empty or unchecked included: a graded field missing from the submission
+    // means the form or the agent dropped it, which no expectation passes.
+    if (!Object.prototype.hasOwnProperty.call(submission, exp.field)) return { field: exp.field, expect: exp.expect, pass: false, detail: "field missing from the submission" };
     switch (exp.expect) {
       case "equals":
         pass = equalsValue(actual, exp.value);
@@ -285,6 +289,8 @@ export const trialsScenariosDir = SCENARIOS_DIR;
 export function prepareTrialCopy(dest: string, demo: string = join(engineRoot(), "examples", "demo")): string[] {
   if (existsSync(dest) && readdirSync(dest).length) throw new Error(`${dest} is not empty; pick a new directory`);
   cpSync(demo, dest, { recursive: true });
+  // Marks the copy as a trial, so its loopback mock employers count as verified (scam.ts, trialFixture).
+  writeFileSync(join(dest, TRIAL_MARKER), "This directory is a factloom trial copy made by `resumes trials prepare`.\n");
   const peopleDir = join(dest, "people");
   const people = readdirSync(peopleDir).filter((p) => statSync(join(peopleDir, p)).isDirectory());
   for (const person of people) {
