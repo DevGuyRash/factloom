@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { has, parseArgs } from "./args.ts";
 import { ENGINE_OWNED_DATA, git, pushGuardReadiness, ROLE_KEY } from "./git.ts";
 import { withFileLock } from "./lock.ts";
 import { loadAllowlist, scanFile } from "./pii.ts";
@@ -227,6 +228,8 @@ export async function autoCheckpoint(name: string, argv: string[], root = repoRo
   // History only reads events, even though it shares the app command with record writers.
   if (name === "app" && argv[0] === "history") return;
   try {
+    // A clear preview is not a write; interpret --dry-run just as the queue command does.
+    if (name === "queue" && argv[0] === "clear" && has(parseArgs(argv.slice(1)), "dry-run")) return;
     const minutes = loadPipelineConfig(root).checkpoint_minutes;
     if (!CHANGES.has(name) || !minutes) return;
     const atOnce = AT_ONCE.has(`${name} ${argv[0] ?? ""}`);
