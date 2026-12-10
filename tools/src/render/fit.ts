@@ -4,7 +4,7 @@
 // is no PDF to measure, so the resume is written as designed.
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { writeResume, type ResumeContent } from "./docx.ts";
+import type { ResumeContent } from "./docx.ts";
 import type { Theme } from "./theme.ts";
 
 const MIN_BODY = 18; // half-points: 9 pt
@@ -59,6 +59,8 @@ export type FitResult = { files: string[]; pages?: number; step?: string; fits?:
 
 /** Writes the resume, tightening it step by step until it fits in `pages` (when given and measurable). */
 export async function writeFitted(theme: Theme, content: ResumeContent, dir: string, baseName: string, pages?: number): Promise<FitResult> {
+  // Loaded only to render: every command would otherwise start by loading the Word library.
+  const { writeResume } = await import("./docx.ts");
   let last: FitResult = { files: [] };
   for (const step of pages ? FIT_STEPS : FIT_STEPS.slice(0, 1)) {
     const files = await writeResume(tighten(theme, step), content, dir, baseName);

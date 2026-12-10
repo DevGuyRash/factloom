@@ -119,7 +119,7 @@ test(
     const path = `${fx.root}/${made.trim().split("\n").at(-1)}/record.md`;
     writeFileSync(path, readFileSync(path, "utf8").replace("resume:", "resume: a\nresume: b"));
     assert.match(await output(() => status.run(["--person", "pat-lee"])), /unreadable record: .*epsilon_analyst: /);
-    assert.throws(() => app.run(["skip", "epsilon", "--reason", "x", "--person", "pat-lee"]), /does not parse .*duplicated key/);
+    assert.throws(() => app.run(["skip", "epsilon", "--reason", "x", "--person", "pat-lee"]), /epsilon_analyst.record\.md: invalid application frontmatter \(.*unique.*\); fix the YAML/);
   }),
 );
 

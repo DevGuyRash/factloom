@@ -14,7 +14,7 @@ import { peek, writeDoc } from "./frontmatter.ts";
 import { extractDocumentText, isAllowed, loadAllowlist, scanLine } from "./pii.ts";
 import { listPeople, personDir, rel, repoRoot, today, walkMarkdown } from "./repo.ts";
 import { slugify } from "./text.ts";
-import { sofficeCandidates } from "../render/pdf.ts";
+import { convertWithOffice } from "../render/pdf.ts";
 
 /** The folder at the repository root where resumes are dropped before importing them (git ignores it). */
 export const DROP_DIR = "drop";
@@ -176,13 +176,10 @@ export function decodeText(buf: Buffer): string | null {
 function convertWithLibreOffice(file: string): string | null {
   const out = mkdtempSync(join(tmpdir(), "factloom-intake-"));
   try {
-    for (const bin of sofficeCandidates()) {
-      if (bin.startsWith("/") && !existsSync(bin)) continue;
-      const r = spawnSync(bin, ["--headless", "--convert-to", "txt:Text (encoded):UTF8", "--outdir", out, file], { stdio: "ignore", timeout: 120_000 });
+    return convertWithOffice(file, "txt:Text (encoded):UTF8", out, () => {
       const txt = readdirSync(out).find((n) => n.toLowerCase().endsWith(".txt"));
-      if (r.status === 0 && txt) return decodeText(readFileSync(join(out, txt)));
-    }
-    return null;
+      return txt ? decodeText(readFileSync(join(out, txt))) : null;
+    });
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

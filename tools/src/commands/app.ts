@@ -79,7 +79,7 @@ const command: Command = {
   summary: "Record applications, employer details, contacts, milestones, and notes",
   usage: [
     `resumes app new --company <name> --role <title> [--url U] [--source S] [--site Z] [--requisition R] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N] [--pay-max N] [--pay-period ${PAY_PERIOD_USAGE}] [--distinct-from <dir> --because TEXT] [--worker w] [--person p] ${DETAILS_USAGE}`,
-    "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--no-tailor TEXT] [--no-letter TEXT] [--not-asked <catalog-id,...>] [--not-sent TEXT] [--approved TEXT] [--worker w] [--person p]",
+    "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf|unknown>] [--saved-resume TEXT] [--no-tailor TEXT] [--no-letter TEXT] [--not-asked <catalog-id,...>] [--not-sent TEXT] [--approved TEXT] [--worker w] [--person p]",
     "resumes app submit <dir> [--confirmation TEXT] [--proof <file>] [--answers <file|->] [--follow-up <days|YYYY-MM-DD>] [--on <date>] [--no-log] [--worker w] [--person p]",
     "resumes app hold <dir> --reason TEXT --tried TEXT [--refused TEXT] [--unsettled TEXT] [--retry TEXT] [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--worker w] [--person p]",
     "resumes app resolve <dir> [--note TEXT] [--no-log] [--person p]",
@@ -231,10 +231,18 @@ const command: Command = {
           ? `the person approves each application themselves (consent.standing-approval): pass --approved "<their words for this one>", or hold it with --kind confirmation until they give them`
           : `consent.standing-approval does not say plainly whether you may send without asking: record it from the person's words (onboarding answer consent.standing-approval "<their words>" --grants yes|no)`);
       }
-      for (const field of ["no-tailor", "no-letter"]) if (has(a, field) && !flag(a, field)?.trim()) throw new Error(`--${field} needs the reason`);
-      const untailored = flag(a, "no-tailor") ?? (data.untailored_reason as string | undefined);
+      for (const field of ["no-tailor", "no-letter", "saved-resume"]) if (has(a, field) && !flag(a, field)?.trim()) throw new Error(`--${field} needs the reason`);
+      const saved = flag(a, "saved-resume")?.trim(), noTailor = flag(a, "no-tailor")?.trim();
+      const which = artifact === "unknown" ? undefined : artifact;
+      if ([artifact, saved, noTailor].filter(Boolean).length > 1) throw new Error("--artifact, --saved-resume, and --no-tailor each say what resume goes out: give the one that is true");
+      // Files prepared here are not proof of what was sent: say which one is uploaded, or that none is. With some there,
+      // what an earlier click said does not answer for this one.
+      const prepared = tailoredDocuments(app.dir);
+      const said = saved ? `the site sends the resume saved with it (${saved}); its exact bytes are not recorded` : noTailor;
+      const untailored = artifact ? undefined : said ?? (prepared.length ? undefined : (data.untailored_reason as string | undefined));
       const noLetter = flag(a, "no-letter") ?? (data.no_letter_reason as string | undefined);
-      if (!tailoredDocuments(app.dir).length && !untailored) missing.push(`no tailored resume${existsSync(join(app.dir, "resume-tailored.yaml")) ? " file (resume-tailored.yaml is there, its DOCX or PDF is not)" : ""}: run tailor for this posting, or pass --no-tailor "<why>" (a quick apply that sends the site's saved resume, a form with no resume upload)`);
+      if (prepared.length && !artifact && !untailored) missing.push(`which resume goes out is not said: pass --artifact <the uploaded file> (${prepared.join(" or ")}, or --artifact unknown when one of them was uploaded and you cannot tell which), or --saved-resume "<its name and date on the site, or that they are unknown>" when the site sends one saved with it`);
+      if (!prepared.length && !untailored && !artifact) missing.push(`no tailored resume${existsSync(join(app.dir, "resume-tailored.yaml")) ? " file (resume-tailored.yaml is there, its DOCX or PDF is not)" : ""}: run tailor for this posting, or pass --saved-resume "<its name and date on the site>" when the site sends one saved there, or --no-tailor "<why>" when the form takes no resume`);
       // A letter goes out finished: the same problems `letter` refuses to render (draft markers, the wrong employer).
       for (const path of noLetter ? [] : findByType(app.dir, "cover-letter")) {
         const letter = readDoc(path);
@@ -246,8 +254,8 @@ const command: Command = {
         return 1;
       }
       withArtifactLock(app.dir, () => {
-        const submission_artifact = freezeSubmissionArtifact(app.dir, data, artifact);
-        writeDoc(app.recordPath!, { ...data, submission_artifact, submit_clicked: stamp(), ...(notSent ? { not_sent_check: notSent } : {}), ...(approved ? { approved_by_person: approved } : {}), ...(waived.length ? { questions_not_asked: waived } : {}), updated: today(), ...(untailored ? { untailored_reason: untailored } : {}), ...(noLetter ? { no_letter_reason: noLetter } : {}) }, body);
+        const submission_artifact = freezeSubmissionArtifact(app.dir, data, which, { replaces: !!notSent, ...(untailored ? { saved: untailored } : {}) });
+        writeDoc(app.recordPath!, { ...data, submission_artifact, untailored_reason: untailored, submit_clicked: stamp(), ...(notSent ? { not_sent_check: notSent } : {}), ...(approved ? { approved_by_person: approved } : {}), ...(waived.length ? { questions_not_asked: waived } : {}), updated: today(), ...(noLetter ? { no_letter_reason: noLetter } : {}) }, body);
       });
       log("note", `submitting ${label(app)}`);
       console.log(`${rel(app.dir)}: submit marked; run app submit as soon as the site confirms`);

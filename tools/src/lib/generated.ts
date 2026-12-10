@@ -7,7 +7,6 @@ import { join } from "node:path";
 import JSZip from "jszip";
 import { readDoc } from "./frontmatter.ts";
 import { listPeople, personDir, repoRoot } from "./repo.ts";
-import { render } from "../render/docx.ts";
 import { stepByLabel, tighten, writeFitted } from "../render/fit.ts";
 import { listVariants, loadFacts, loadVariant, resolveContent } from "../render/spec.ts";
 import { loadTheme } from "../render/theme.ts";
@@ -42,6 +41,8 @@ export async function renderDocx(person: string, variantName: string, dir: strin
   const variant = loadVariant(person, variantName, root);
   const theme = loadTheme(variant.theme, root, { person, overrides: variant.style });
   const content = resolveContent(loadFacts(person, root), variant);
+  // Loaded only to render: every command would otherwise start by loading the Word library.
+  const { render } = await import("../render/docx.ts");
   // A page target was met with the fitting step the build recorded in the guide; reuse it, so no PDF is needed.
   // Without a recorded step, measure the way a build does.
   if (variant.pages) {

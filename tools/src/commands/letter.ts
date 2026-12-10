@@ -7,13 +7,13 @@
 // where a line break is wanted (such as the sign-off).
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { Packer, Paragraph, TextRun } from "docx";
+import type { TextRun } from "docx";
 import { letterProblems } from "../checks/cover-letter-lint.ts";
 import type { Command } from "../lib/command.ts";
 import { parse } from "../lib/frontmatter.ts";
 import { findOne, personOf, repoRoot } from "../lib/repo.ts";
 import { DATE } from "../lib/schema.ts";
-import { buildDocument, header, runs, toPdf, type Contact } from "../render/docx.ts";
+import type { Contact } from "../render/docx.ts";
 import { findDocInDir, loadVariant, variantPath } from "../render/spec.ts";
 import { DEFAULT_THEME, loadTheme, type Theme } from "../render/theme.ts";
 
@@ -69,6 +69,9 @@ export async function buildLetter(letterPath: string, root = repoRoot()): Promis
   // The letter matches the resume sent with it: its own `theme`, else the theme of the application's resume variant.
   const theme = letterTheme(letter, record?.data, person, root);
 
+  // Loaded only to render: every command would otherwise start by loading the Word library.
+  const { Packer, Paragraph, TextRun } = await import("docx");
+  const { buildDocument, header, runs, toPdf } = await import("../render/docx.ts");
   const para = (children: TextRun[], after = theme.letter.paragraphAfter) => new Paragraph({ spacing: { after, line: theme.letter.lineSpacing }, children });
   const text = (t: string, opts: { bold?: boolean } = {}) => new TextRun({ text: t, font: theme.font, size: theme.letter.bodySize, color: theme.colors.ink, ...opts });
   // Blank lines separate paragraphs; a line break inside a paragraph is kept (sign-offs, addresses).
