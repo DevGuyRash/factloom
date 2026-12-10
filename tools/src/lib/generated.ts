@@ -1,6 +1,6 @@
 // Generated resumes: active variants whose guide says `generated: true`, built from resumes/source.
 // Shared by the reproduction test and `resumes build-resumes --check` (which `resumes update` runs),
-// which ask the same question: does this engine still render exactly the file that is there?
+// which ask the same question: are the expected files present and up to date?
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,8 +13,9 @@ import { listVariants, loadFacts, loadVariant, resolveContent } from "../render/
 import { loadTheme } from "../render/theme.ts";
 
 export type Generated = { person: string; variant: string; docx: string };
+type StaleGenerated = Generated & ({ reason: "missing" } | { reason: "different"; fresh: string });
 
-/** Every generated resume under `root` that has a committed .docx. */
+/** Every generated resume under `root` and its configured .docx path, even if that file is absent. */
 export function listGenerated(root = repoRoot()): Generated[] {
   const out: Generated[] = [];
   for (const person of listPeople(root)) {
@@ -24,7 +25,7 @@ export function listGenerated(root = repoRoot()): Generated[] {
       const guide = join(active, "guide.md");
       if (!existsSync(guide) || readDoc(guide).data.generated !== true) continue;
       const docx = join(active, `${loadVariant(person, variant, root).output}.docx`);
-      if (existsSync(docx)) out.push({ person, variant, docx });
+      out.push({ person, variant, docx });
     }
   }
   return out;
@@ -57,17 +58,22 @@ export async function renderDocx(person: string, variantName: string, dir: strin
   return out;
 }
 
-/** The generated resumes this engine would render differently from their committed files. */
-export async function staleGenerated(root = repoRoot()): Promise<(Generated & { fresh: string })[]> {
-  const stale: (Generated & { fresh: string })[] = [];
-  const tmp = mkdtempSync(join(tmpdir(), "generated-"));
+/** Generated resumes with missing output or output that differs from a fresh render. */
+export async function staleGenerated(root = repoRoot(), generated: readonly Generated[] = listGenerated(root)): Promise<StaleGenerated[]> {
+  const stale: StaleGenerated[] = [];
+  let tmp: string | undefined;
   try {
-    for (const g of listGenerated(root)) {
+    for (const g of generated) {
+      if (!existsSync(g.docx)) {
+        stale.push({ ...g, reason: "missing" });
+        continue;
+      }
+      tmp ??= mkdtempSync(join(tmpdir(), "generated-"));
       const fresh = await renderDocx(g.person, g.variant, join(tmp, g.person, g.variant), root);
-      if ((await normalizedXml(fresh)) !== (await normalizedXml(g.docx))) stale.push({ ...g, fresh });
+      if ((await normalizedXml(fresh)) !== (await normalizedXml(g.docx))) stale.push({ ...g, reason: "different", fresh });
     }
   } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    if (tmp) rmSync(tmp, { recursive: true, force: true });
   }
   return stale;
 }

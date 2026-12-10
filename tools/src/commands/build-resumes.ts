@@ -2,7 +2,7 @@
 // resumes/source/variants/<name>.yaml (structure), and a theme file (style). Also derives each
 // built variant's guide.md `review`/`status` fields from the `confirm` phrases its bullets use.
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { readDoc, writeDoc } from "../lib/frontmatter.ts";
@@ -64,14 +64,15 @@ export function fitNote(variant: string, target: number | undefined, fit: FitRes
     : `${variant}: still ${fit.pages} pages after the tightest setting (${fit.step}); shorten the variant or raise pages: ${target}`;
 }
 
-/** `--check`: the generated resumes this engine would render differently from their files, writing nothing. */
+/** `--check`: report missing or different generated resumes without changing active files. */
 async function checkGenerated(root: string): Promise<number> {
   const all = listGenerated(root);
   if (!all.length) { console.log("no generated resumes to check (guides with generated: true)"); return 0; }
-  const stale = await staleGenerated(root);
+  const stale = await staleGenerated(root, all);
   if (!stale.length) { console.log(`all ${all.length} generated resume(s) render exactly as their files`); return 0; }
-  console.log(`${stale.length} of ${all.length} generated resume(s) would render differently; look with --person <p> --variant <v> --out <dir>, then rebuild, review, and commit:`);
-  for (const g of stale) console.log(`  ${g.person}/${g.variant}`);
+  const outcome = stale.some((g) => g.reason === "missing") ? "need rebuilding" : "would render differently";
+  console.log(`${stale.length} of ${all.length} generated resume(s) ${outcome}; look with --person <p> --variant <v> --out <dir>, then rebuild, review, and commit:`);
+  for (const g of stale) console.log(`  ${g.person}/${g.variant}${g.reason === "missing" ? ` (missing ${basename(g.docx)})` : ""}`);
   return 1;
 }
 
