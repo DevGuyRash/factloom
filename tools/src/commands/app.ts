@@ -21,7 +21,7 @@ import { wasSent } from "../lib/stats.ts";
 import { normalizeAt } from "../lib/when.ts";
 import { DATE, APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } from "../lib/schema.ts";
 import { parseWhen } from "../lib/when.ts";
-import { associateSubmissionArtifact, freezeSubmissionArtifact, lockArtifact, validateApplication } from "../lib/tailored-artifact.ts";
+import { associateSubmissionArtifact, freezeSubmissionArtifact, validateApplication, withArtifactLock } from "../lib/tailored-artifact.ts";
 
 function addDays(date: string, days: number): string {
   const d = new Date(`${date}T00:00:00`);
@@ -240,11 +240,10 @@ const command: Command = {
         console.error(`not ready to submit ${rel(app.dir)}:\n${missing.map((m) => `  - ${m}`).join("\n")}`);
         return 1;
       }
-      const release = lockArtifact(app.dir);
-      try {
+      withArtifactLock(app.dir, () => {
         const submission_artifact = freezeSubmissionArtifact(app.dir, data, artifact);
         writeDoc(app.recordPath!, { ...data, submission_artifact, submit_clicked: data.submit_clicked ?? stamp(), updated: today(), ...(untailored ? { untailored_reason: untailored } : {}), ...(noLetter ? { no_letter_reason: noLetter } : {}) }, body);
-      } finally { release(); }
+      });
       log("note", `submitting ${label(app)}`);
       console.log(`${rel(app.dir)}: submit marked; run app submit as soon as the site confirms`);
       return 0;
@@ -274,8 +273,7 @@ const command: Command = {
       const confirmation = flag(a, "confirmation");
       const proof = flag(a, "proof");
       if (proof && !existsSync(proof)) throw new Error(`${proof} does not exist`);
-      const releaseArtifact = lockArtifact(app.dir);
-      try {
+      withArtifactLock(app.dir, () => {
         const submission_artifact = associateSubmissionArtifact(app.dir, data, applied);
         data.status = "submitted";
         data.submission_artifact = submission_artifact;
@@ -295,7 +293,7 @@ const command: Command = {
           if (!data.confirmation) data.confirmation = destName;
         }
         writeDoc(app.recordPath!, data, answeredBody);
-      } finally { releaseArtifact(); }
+      });
       updateFor(person, data, { status: "done", outcome: "submitted", application: app.name });
       log("applied", `${label(app)}${confirmation ? ` (${confirmation})` : ""}`);
       console.log(`submitted ${rel(app.dir)} (follow up ${data.follow_up})${proof ? `; proof saved as ${data.proof}` : ""}`);

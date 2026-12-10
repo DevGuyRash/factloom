@@ -1,7 +1,8 @@
 // Exact tailored-artifact provenance and the narrow application submission write boundary.
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readFileSync, rmdirSync, rmSync, unlinkSync, writeFileSync, type BigIntStats } from "node:fs";
+import { hostname } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import YAML from "yaml";
 import type { Variant } from "../render/spec.ts";
@@ -52,14 +53,70 @@ export function hasSubmissionHistory(record: Record<string, unknown>): boolean {
     (Array.isArray(record.events) && record.events.some((e) => object(e) && ["submitting", "submit-clicked", "possibly-submitted", "withdrawn"].includes(String(e.kind))));
 }
 
+/** The CLI prints only error.message; keep the primary cause visible even when cleanup also fails. */
+function failAndRelease(error: unknown, release: () => void): never {
+  try { release(); } catch (cleanup) {
+    const detail = (e: unknown) => e instanceof Error ? e.message : String(e);
+    throw new AggregateError([error, cleanup], `${detail(error)}; tailored-artifact lock cleanup failed: ${detail(cleanup)}`);
+  }
+  throw error;
+}
+
 /** Cooperating tailor and app commands cannot render while another freezes the same artifact. */
 export function lockArtifact(dir: string): () => void {
   const path = safeArtifactPath(dir, join(dir, ".tailored-artifact.lock"));
-  try { mkdirSync(path); } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("another tailored-artifact operation owns this application; retry after its checkpoint");
+  const marker = "owner.local.json", owner = join(path, marker);
+  try { mkdirSync(path, { mode: 0o700 }); } catch (error) {
+    // A contender never opens someone else's marker or infers abandonment from its contents.
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error(
+      `tailored-artifact lock is busy: ${path}. Inspect ${owner} for the recorded host, PID and start time only if it is a regular file in the original lock directory, not a link. ` +
+      "If the marker is missing or invalid, the owner is unknown. Verify that all writers for this application have stopped, including on the recorded host, " +
+      "and keep them stopped before manually removing only this lock directory. If unsure, leave it in place.",
+    );
     throw error;
   }
-  return () => rmSync(path, { recursive: true });
+
+  const directory = lstatSync(path, { bigint: true });
+  if (!directory.isDirectory()) throw new Error(`tailored-artifact lock changed; left in place: ${path}`);
+  const sameEntry = (entry: string, original: BigIntStats) => {
+    const current = lstatSync(entry, { bigint: true, throwIfNoEntry: false });
+    return current && !current.isSymbolicLink() && current.dev === original.dev && current.ino === original.ino;
+  };
+  let fd: number | undefined, released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    // Keep the marker descriptor alive during the operation so a replacement cannot reuse its inode.
+    try {
+      if (!sameEntry(path, directory) || (fd !== undefined && !sameEntry(owner, fstatSync(fd, { bigint: true })))) {
+        throw new Error(`tailored-artifact lock changed; left in place: ${path}`);
+      }
+      if (fd !== undefined) {
+        const entries = opendirSync(path);
+        try {
+          if (entries.readSync()?.name !== marker || entries.readSync()) throw new Error(`unexpected entries in tailored-artifact lock; left in place: ${path}`);
+        } finally { entries.closeSync(); }
+      }
+    } finally { if (fd !== undefined) closeSync(fd); }
+    if (fd !== undefined) unlinkSync(owner);
+    rmdirSync(path); // Never recursively delete unexpected files.
+  };
+  try {
+    fd = openSync(owner, "wx", 0o600);
+    writeFileSync(fd, JSON.stringify({ host: hostname(), pid: process.pid, started: new Date().toISOString() }) + "\n");
+  } catch (error) { failAndRelease(error, release); }
+  return release;
+}
+
+/** Sync application checkpoints release synchronously; asynchronous renders retain the lock through settlement. */
+export function withArtifactLock<T>(dir: string, work: () => Promise<T>): Promise<T>;
+export function withArtifactLock<T>(dir: string, work: () => T): T;
+export function withArtifactLock<T>(dir: string, work: () => T | Promise<T>): T | Promise<T> {
+  const release = lockArtifact(dir);
+  let result: T | Promise<T>;
+  try { result = work(); } catch (error) { failAndRelease(error, release); }
+  const done = (value: T): T => { release(); return value; };
+  return result instanceof Promise ? result.then(done, (error) => failAndRelease(error, release)) : done(result);
 }
 
 export function tailoredDestination(dir: string, record: Record<string, unknown>, revision?: string, opts: { reuseDraft?: boolean } = {}): string {
