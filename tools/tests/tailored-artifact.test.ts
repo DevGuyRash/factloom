@@ -169,7 +169,7 @@ test("synthetic identity survives evidence-only controls and cannot be submitted
     assert.equal(spec.batch_id, "demo-batch");
     const recordPath = join(fx.dir, "record.md");
     const original = readFileSync(recordPath);
-    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"])), /research_batch|synthetic/i);
+    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--artifact", built.files[0], "--person", "pat-lee"])), /research_batch|synthetic/i);
     assert.throws(() => withRoot(fx.root, () => appCommand.run(["submit", fx.dir, "--person", "pat-lee"])), /research_batch|synthetic/i);
     assert.deepEqual(readFileSync(recordPath), original);
     assert.equal(existsSync(join(fx.dir, "sent-artifacts")), false);
@@ -178,7 +178,7 @@ test("synthetic identity survives evidence-only controls and cannot be submitted
       authorized: true, company_authorized: true, companies: ["Example"], routes: ["https://example.test/test-route"], actions: ["submit"], stopping_condition: "One fictional authorized test attempt",
     } }, rec.body);
     verifyFixtureApplication(fx.root, fx.dir);
-    assert.equal(withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"])), 0);
+    assert.equal(withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--artifact", built.files[0], "--person", "pat-lee"])), 0);
     assert.equal(withRoot(fx.root, () => appCommand.run(["submit", fx.dir, "--person", "pat-lee"])), 0);
   } finally { fx.cleanup(); }
 });
@@ -197,8 +197,8 @@ test("frozen evidence retains original source revision after current facts chang
   const fx = seed();
   try {
     const { readSubmissionArtifact } = await import("../src/lib/tailored-artifact.ts");
-    await tailorApplication(fx.dir, {}, fx.root);
-    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"]));
+    const built = await tailorApplication(fx.dir, {}, fx.root);
+    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--artifact", built.files[0], "--person", "pat-lee"]));
     const record = readDoc(join(fx.dir, "record.md")).data;
     writeFileSync(fx.facts, readFileSync(fx.facts, "utf8").replace("Built a Python", "Changed a Python"));
     const frozen = readSubmissionArtifact(fx.dir, record);
@@ -220,23 +220,65 @@ test("legacy tailored bytes with synthetic controls require research scope witho
     delete spec.mode;
     writeFileSync(built.specPath, YAML.stringify(spec));
     fx.write("people/pat-lee/resumes/source/research-controls.yaml", "mode: synthetic_research\nbatch_id: legacy-demo\n");
-    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"])), /research_batch|synthetic/i);
+    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--artifact", built.files[0], "--person", "pat-lee"])), /research_batch|synthetic/i);
     assert.equal(existsSync(join(fx.dir, "sent-artifacts")), false);
   } finally { fx.cleanup(); }
 });
 
 
-test("retained candidates alone never establish which format was uploaded", async () => {
+/** Runs `app submitting` for the fixture application and returns its exit code with what it printed. */
+function submitting(fx: ReturnType<typeof seed>, ...flags: string[]) {
+  const lines: string[] = [];
+  const [log, error] = [console.log, console.error];
+  console.log = console.error = (...m: unknown[]) => { lines.push(m.join(" ")); };
+  try {
+    const code = withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", ...flags, "--person", "pat-lee"]));
+    return { code, text: lines.join("\n") };
+  } finally { [console.log, console.error] = [log, error]; }
+}
+
+test("prepared files alone never count as sent: the click says which one is uploaded, or that the site sends its own", async () => {
   const fx = seed();
   try {
     const { readSubmissionArtifact } = await import("../src/lib/tailored-artifact.ts");
     const built = await tailorApplication(fx.dir, {}, fx.root);
-    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"]));
-    const record = readDoc(join(fx.dir, "record.md")).data;
-    const frozen = readSubmissionArtifact(fx.dir, record);
-    assert.equal(frozen.selected_file, null);
-    assert.equal(frozen.files.length, built.files.length);
-    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--not-sent", "the form was still open, unsent", "--artifact", built.files[0], "--person", "pat-lee"])), /selection|reassign/);
+    const docx = built.files.find((p) => p.endsWith(".docx"))!;
+    const path = join(fx.dir, "record.md");
+    const before = readFileSync(path);
+    const silent = submitting(fx);
+    assert.equal(silent.code, 1);
+    assert.match(silent.text, /which resume goes out is not said: pass --artifact .*Pat_Lee_Resume_example\.docx.*--saved-resume/);
+    assert.throws(() => submitting(fx, "--artifact", docx, "--saved-resume", "Resume.pdf"), /give the one that is true/);
+    assert.throws(() => submitting(fx, "--saved-resume", ""), /--saved-resume needs/);
+    assert.deepEqual(readFileSync(path), before);
+
+    assert.equal(submitting(fx, "--saved-resume", "Pat_Lee_Resume.pdf, October 30").code, 0);
+    const clicked = readDoc(path).data;
+    const sent = readSubmissionArtifact(fx.dir, clicked);
+    assert.deepEqual([sent.state, sent.files, sent.selected_file], ["unknown", [], null]);
+    assert.match(sent.reason!, /no file prepared here was sent: the site sends the resume saved there: Pat_Lee_Resume\.pdf, October 30/);
+    assert.equal(existsSync(join(fx.dir, "sent-artifacts")), false, "nothing is kept as if it had been sent");
+    assert.equal(withRoot(fx.root, () => appCommand.run(["submit", fx.dir, "--person", "pat-lee"])), 0);
+    assert.equal((readDoc(path).data.submission_artifact as { state: string }).state, "unknown");
+  } finally { fx.cleanup(); }
+});
+
+test("a click that sent nothing does not decide what the next one sends", async () => {
+  const fx = seed();
+  try {
+    const { readSubmissionArtifact } = await import("../src/lib/tailored-artifact.ts");
+    const built = await tailorApplication(fx.dir, {}, fx.root);
+    const [docx, notSent] = [built.files.find((p) => p.endsWith(".docx"))!, ["--not-sent", "the form was still open, unsent"]];
+    const recorded = () => readDoc(join(fx.dir, "record.md")).data;
+    submitting(fx, "--artifact", docx);
+    const first = recorded().submission_artifact;
+    assert.equal(submitting(fx, "--artifact", docx).code, 1, "not again until the first click is looked up");
+    assert.equal(submitting(fx, ...notSent, "--saved-resume", "name unknown").code, 0);
+    assert.equal(readSubmissionArtifact(fx.dir, recorded()).state, "unknown");
+    assert.match(String(recorded().untailored_reason), /name unknown/);
+    assert.equal(submitting(fx, ...notSent, "--artifact", docx).code, 0);
+    assert.deepEqual(recorded().submission_artifact, first, "the same file chosen again is the same snapshot");
+    assert.equal(recorded().untailored_reason, undefined);
   } finally { fx.cleanup(); }
 });
 
@@ -266,8 +308,8 @@ test("changing only captured source metadata fails immutable snapshot verificati
   const fx = seed();
   try {
     const { readSubmissionArtifact } = await import("../src/lib/tailored-artifact.ts");
-    await tailorApplication(fx.dir, {}, fx.root);
-    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"]));
+    const built = await tailorApplication(fx.dir, {}, fx.root);
+    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--artifact", built.files[0], "--person", "pat-lee"]));
     const record = readDoc(join(fx.dir, "record.md")).data;
     const a = record.submission_artifact as { snapshot: string };
     const path = join(fx.dir, a.snapshot);

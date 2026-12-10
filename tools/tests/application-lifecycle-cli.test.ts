@@ -383,7 +383,7 @@ test("CLI refuses to mark a submit click when an explicit artifact cannot be cap
   const queue = join(fx.root, "people/pat-lee/queue.md");
   const [recordBefore, queueBefore] = [readFileSync(record), readFileSync(queue)];
   const selected = join(fx.root, dir, "Recovery_Resume.docx");
-  const mark = ["app", "submitting", dir, "--no-tailor", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter"];
+  const mark = ["app", "submitting", dir, "--no-letter", "the fixture form has no place for a letter"];
   const checkNothingRecorded = () => {
     assert.deepEqual(readFileSync(record), recordBefore);
     assert.deepEqual(readFileSync(queue), queueBefore);
@@ -417,7 +417,7 @@ test("CLI refuses to mark a submit click when an explicit artifact cannot be cap
   assert.deepEqual(readFileSync(join(snapshot, "..", "files", manifest.selected_file)), readFileSync(selected));
   const recorded = readFileSync(record);
   assert.equal(cli([...mark, "--artifact", unmatched], 1, /already clicked at/), "");
-  assert.equal(cli([...mark, "--not-sent", "the form was still open, unsent", "--artifact", unmatched], 1, /immutable or unknown upload selection/), "");
+  assert.equal(cli([...mark, "--not-sent", "the form was still open, unsent", "--artifact", unmatched], 1, /selected artifact must be one of this application's/), "");
   assert.deepEqual(readFileSync(record), recorded);
   assert.deepEqual(readFileSync(queue), queueBefore);
   assert.match(cli(["status"]), /SUBMIT CLICKED, NOT RECORDED/);

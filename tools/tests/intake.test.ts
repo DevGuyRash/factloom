@@ -187,6 +187,17 @@ test("older word-processor formats are converted through LibreOffice", { skip: h
   } finally { fx.cleanup(); }
 });
 
+test("conversions running at the same moment all succeed, as when several workers build at once", { skip: hasSoffice && process.platform !== "win32" ? false : "LibreOffice is not installed" }, () => {
+  const fx = makeFixture();
+  try {
+    const files = [1, 2, 3].map((i) => fx.write(`drop/r${i}.rtf`, `{\\rtf1\\ansi Pat Lee, Data Analyst at Example Co. number ${i}, 2022 to now\\par}`));
+    const one = `import(${JSON.stringify(join(REAL_ROOT, "tools/src/lib/intake.ts"))}).then((m) => m.readText(process.argv[1])).then((r) => console.log(r?.method, r?.text.trim()))`;
+    const script = files.map((f) => `"${process.execPath}" -e '${one}' "${f}" &`).join("\n");
+    const r = spawnSync("sh", ["-c", `${script}\nwait`], { encoding: "utf8" });
+    assert.deepEqual(r.stdout.trim().split("\n").sort(), [1, 2, 3].map((i) => `libreoffice Pat Lee, Data Analyst at Example Co. number ${i}, 2022 to now`), r.stderr);
+  } finally { fx.cleanup(); }
+});
+
 test("a re-dropped file whose archived original is gone (a fresh clone of .local originals) restores it instead of deleting it", async () => {
   const fx = makeFixture();
   try {

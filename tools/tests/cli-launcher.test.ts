@@ -75,3 +75,15 @@ test("importing the CLI as a library from another module does not dispatch comma
     fixture.cleanup();
   }
 });
+
+test("a command that renders nothing starts without loading the Word library", () => {
+  const fixture = makeFixture();
+  try {
+    const hook = fixture.write("watch.mjs", 'import { registerHooks } from "node:module";\nregisterHooks({ resolve(s, c, next) { if (s === "docx") console.error("docx loaded"); return next(s, c); } });\n');
+    const args = ["--import", pathToFileURL(hook).href, cliPath(REAL_ROOT)];
+    assert.doesNotMatch(invoke(process.execPath, [...args, "status", "--person", "pat-lee"], fixture.root).stderr, /docx loaded/);
+    fixture.write("people/pat-lee/applications/2026-01-02_acme_analyst/record.md", "---\ntype: application\nperson: pat-lee\ncompany: Acme\nrole: Analyst\nstatus: drafted\nupdated: 2026-01-02\n---\n");
+    const letter = fixture.write("people/pat-lee/applications/2026-01-02_acme_analyst/cover-letter.md", "---\ntype: cover-letter\nperson: pat-lee\ncompany: Acme\n---\n\nI am writing to Acme.\n");
+    assert.match(invoke(process.execPath, [...args, "letter", letter], fixture.root).stderr, /docx loaded/, "the watch itself works");
+  } finally { fixture.cleanup(); }
+});

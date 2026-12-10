@@ -233,7 +233,6 @@ function requireSendable(build: Build | null, raw: unknown): void {
   }
 }
 
-/** Called immediately before a real click; legacy artifacts retain unknown source/identity. */
 /** The built DOCX/PDF files a tailored spec stands for; the spec alone is nothing anyone can upload. */
 export function tailoredDocuments(dir: string): string[] {
   const path = join(dir, SPEC);
@@ -242,11 +241,18 @@ export function tailoredDocuments(dir: string): string[] {
   return ["docx", "pdf"].map((ext) => `${raw.output}.${ext}`).filter((name) => existsSync(join(dir, name)));
 }
 
-export function freezeSubmissionArtifact(dir: string, record: Record<string, unknown>, selected?: string): Association {
+/**
+ * Records what goes out, immediately before a real click; legacy artifacts retain unknown source/identity. `saved` says
+ * the site sends a resume of its own: files prepared here were not sent, so none of them is recorded as the one that
+ * was. `replaces` says the earlier click was looked up and sent nothing, so this click makes its own choice.
+ */
+export function freezeSubmissionArtifact(dir: string, record: Record<string, unknown>, selected?: string, opts: { saved?: string; replaces?: boolean } = {}): Association {
   if (record.submission_artifact !== undefined) {
     const frozen = readSubmissionArtifact(dir, record);
     if (frozen.state !== "pending" && frozen.state !== "unknown") throw new Error("this application already has a submitted artifact association");
     requireResearchScope(record, submissionRestriction(dir, record, frozen.identity));
+    if (opts.replaces) return freezeSubmissionArtifact(dir, { ...record, submission_artifact: undefined }, selected, opts);
+    if (opts.saved !== undefined) throw new Error("the pending submit click already records its upload; say first what shows it was not sent (--not-sent)");
     if (selected !== undefined) {
       const path = safeArtifactPath(dir, resolve(selected));
       if (dirname(path) !== resolve(dir) || !frozen.selected_file || basename(frozen.selected_file) !== basename(path) || hash(readFileSync(path)) !== hash(readFileSync(frozen.selected_file))) {
@@ -256,6 +262,16 @@ export function freezeSubmissionArtifact(dir: string, record: Record<string, unk
     return record.submission_artifact as Association;
   }
   const specPath = safeArtifactPath(dir, join(dir, SPEC));
+  if (opts.saved !== undefined) {
+    if (selected !== undefined) throw new Error("--artifact names a file uploaded from here, and cannot go with a resume the site sends itself");
+    // Synthetic work stays within its scope whichever file goes out.
+    const prepared: unknown = existsSync(specPath) ? YAML.parse(readFileSync(specPath, "utf8")) : undefined;
+    const build = safeArtifactPath(dir, join(dir, BUILD));
+    const declared = existsSync(build) ? identity((JSON.parse(readFileSync(build, "utf8")) as { identity?: unknown }).identity) : undefined;
+    const restriction = declared?.mode === "synthetic_research" ? declared : legacyRestrictionIdentity(dir, record, prepared);
+    requireResearchScope(record, restriction);
+    return unknownAssociation(opts.saved, restriction);
+  }
   if (!existsSync(specPath)) {
     const restriction = legacyRestrictionIdentity(dir, record, undefined);
     requireResearchScope(record, restriction);
@@ -284,6 +300,12 @@ export function freezeSubmissionArtifact(dir: string, record: Record<string, unk
   const key = hash(JSON.stringify({ spec, files, identity: id, selected_file })).slice(0, 24);
   const snapshot = `sent-artifacts/${key}/manifest.json`;
   const dest = safeArtifactPath(dir, join(dir, dirname(snapshot)));
+  // The same files chosen again after a click that sent nothing: the snapshot taken then is this one.
+  if (existsSync(dest) && opts.replaces) {
+    const again: Association = { state: "pending", snapshot, sha256: hash(readFileSync(safeArtifactPath(dir, join(dir, snapshot)))) };
+    readSubmissionArtifact(dir, { ...record, submission_artifact: again });
+    return again;
+  }
   if (existsSync(dest)) throw new Error("a snapshot with these bytes already exists without its association; inspect it before recording another click");
   mkdirSync(join(dest, "files"), { recursive: true });
   let digest: string;
