@@ -31,6 +31,8 @@ export type PipelineConfig = {
   hold_limit: number;
   /** Unfinished applications `queue next` hands out in a day before it leaves the rest for when leads run out. */
   revisits_per_day: number;
+  /** Minutes between the commits commands make of changed records on their own; 0 turns that off. */
+  checkpoint_minutes: number;
   /** Follow-ups sent on one application at most, and how many days late one still helps. */
   follow_up_limit: number;
   follow_up_lapse_days: number;
@@ -62,6 +64,7 @@ const DEFAULTS: PipelineConfig = {
   hold_person_days: 14,
   hold_limit: 4,
   revisits_per_day: 40,
+  checkpoint_minutes: 10,
   follow_up_limit: 2,
   follow_up_lapse_days: 21,
   resume_floor: { bullets_per_entry: 1, bullets_total: 4, bullet_words_min: 4, bullet_words_max: 45 },

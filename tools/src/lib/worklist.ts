@@ -5,7 +5,7 @@ import { openCoreQuestions } from "./catalog.ts";
 import { writeDoc } from "./frontmatter.ts";
 import { addDays, answerLookup, deadlineOf, followUpState, holdPlan, pendingPlan } from "./holds.ts";
 import { loadPipelineConfig } from "./pipeline-config.ts";
-import { claimApplication, heldClaim, loadQueue, rankQueue, updateFor, withQueueLock, type Claim, type Ranked } from "./queue.ts";
+import { claimApplication, heldClaim, loadQueue, rankQueue, saveQueue, updateFor, withQueueLock, type Claim, type QueueItem, type Ranked } from "./queue.ts";
 import { rel, repoRoot, today } from "./repo.ts";
 import { TERMINAL_APPLICATION_STATUS } from "./schema.ts";
 import { requireScamClear, scamBlocked } from "./scam.ts";
@@ -24,10 +24,13 @@ export type Work = { rank: number; order: string; share: boolean; line: string; 
 /** The order work is handed out in. Searches come after all of it. */
 const RANK = { clicked: 0, inProgress: 1, pick: 2, deadline: 3, freed: 4, unfinished: 4, fresh: 5, followUp: 6, retry: 7, stale: 8 } as const;
 
+/** How the reason of an application closed by `queue clear` starts: clearing out is not working on it. */
+const CLEARED = "cleared out:";
+
 /** Whether an application was worked again today, whatever came of it; one first worked today was not a revisit. */
 function revisitedToday(app: Application, todayStr: string): boolean {
   const events = Array.isArray(app.record?.events) ? app.record.events : [];
-  const now = events.filter((e) => e?.on?.slice(0, 10) === todayStr).map((e) => e.kind);
+  const now = events.filter((e) => e?.on?.slice(0, 10) === todayStr && !e.note?.startsWith(`skipped — ${CLEARED}`)).map((e) => e.kind);
   return now.some((k) => k === "reopened" || k === "followed-up") || (app.name.slice(0, 10) < todayStr && now.some((k) => k === "held" || k === "skipped"));
 }
 
@@ -186,13 +189,46 @@ export function closeExpiredHolds(person: string, root = repoRoot()): number {
   return closed;
 }
 
+/**
+ * Closes what was found or started more than `days` days ago and never sent: held and unfinished applications, and
+ * queued postings. Left alone: one whose submit was clicked (it may have gone out), one with a deadline still ahead,
+ * and one another worker has in hand. Each stays on record as skipped, so `app reopen` or `queue reopen` brings it back.
+ */
+export function clearOld(person: string, days: number, dryRun: boolean, root = repoRoot()): { applications: Application[]; postings: QueueItem[]; clicked: number } {
+  const cfg = loadPipelineConfig(root);
+  const before = addDays(today(), -days);
+  const reason = `${CLEARED} older than ${days} days and never sent`;
+  return withQueueLock(person, root, () => {
+    const { items } = loadQueue(person, root);
+    const inHand = items.filter((i) => heldClaim(i, undefined, cfg.queue_lease_minutes) || (i.status === "in-progress" && i.claimed && Date.now() - Date.parse(i.claimed) < cfg.queue_lease_minutes * 60000));
+    const busy = new Set(inHand.flatMap((i) => [...postingLinkKeys(i), ...(i.application ? [`name ${i.application}`] : [])]));
+    const old = listApplications(person, root).filter((a) => a.record && !a.recordError && (a.record.status === "blocked" || a.record.status === "drafted") && !wasSent(a.record) &&
+      a.name.slice(0, 10) < before && !deadlineOf(a.record) && !busy.has(`name ${a.name}`) && !postingLinkKeys(a.record).some((k) => busy.has(k)));
+    const applications = old.filter((a) => !a.record!.submit_clicked);
+    const postings = items.filter((i) => i.status === "queued" && i.found < before && !(i.closes && i.closes >= today()));
+    if (!dryRun) {
+      const gone = new Set(postings);
+      saveQueue(person, items.map((i) => (gone.has(i) ? { ...i, status: "done" as const, outcome: "skipped", note: reason } : i)), root);
+      for (const app of applications) {
+        const { data, body } = loadRecord(app);
+        markSkipped(app, data, body, reason);
+      }
+    }
+    return { applications, postings, clicked: old.length - applications.length };
+  });
+}
+
 /** Ends a hold as skipped. It stays findable under the answer it waited on, so a later answer can bring it back. */
 export function closeHeld(person: string, app: Application, reason: string, root = repoRoot()): void {
   const { data, body } = loadRecord(app);
+  markSkipped(app, data, body, reason);
+  updateFor(person, data, { status: "done", outcome: "skipped", note: reason, application: app.name }, root);
+}
+
+function markSkipped(app: Application, data: Record_, body: string, reason: string): void {
   data.status = "skipped";
   if (data.waits_on) data.skip_rule = data.waits_on;
   data.updated = today();
   appendEvent(data, { kind: "skipped", on: today(), note: `skipped — ${reason}`, status: "skipped" });
   writeApplicationNote(app.recordPath!, data, body, `- ${today()}: skipped — ${reason}`);
-  updateFor(person, data, { status: "done", outcome: "skipped", note: reason, application: app.name }, root);
 }

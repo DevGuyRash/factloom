@@ -1,4 +1,5 @@
 import { flag, has, parseArgs } from "../lib/args.ts";
+import { saveState } from "../lib/checkpoint.ts";
 import type { Command } from "../lib/command.ts";
 import { listPeople, rel, repoRoot, resolvePerson } from "../lib/repo.ts";
 import { closures, loadSearchesDoc, passStatus } from "../lib/searches.ts";
@@ -88,6 +89,8 @@ const command: Command = {
     for (const g of s.guidesNeedingReview) console.log(`  - ${rel(g.path, root)}`);
     console.log(`guides needing research: ${s.guidesNeedingResearch.length}`);
     for (const g of s.guidesNeedingResearch) console.log(`  - ${rel(g.path, root)} (${g.researched ? `researched ${g.researched}` : "never researched"})`);
+    const unsaved = saveState(root);
+    if (unsaved) console.log(`git: ${unsaved}`);
     console.log(`searches due: ${s.searchesDue}`);
     const doc = loadSearchesDoc(person, root).data;
     if (doc.items.length) {

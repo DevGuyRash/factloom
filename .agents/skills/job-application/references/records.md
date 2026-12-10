@@ -1,6 +1,6 @@
 # Records and submission
 
-Record observed attempts and outcomes promptly, then save coherent batches through [local checkpoints](../../../../AGENTS.md#local-checkpoints-in-consumer-work). A Git commit does not establish delivery; the submission confirmation and uncertainty rules below do.
+Record observed attempts and outcomes promptly; the commands commit them ([local checkpoints](../../../../AGENTS.md#local-checkpoints-in-consumer-work)). A Git commit does not establish delivery; the submission confirmation and uncertainty rules below do.
 
 ## Application directory
 

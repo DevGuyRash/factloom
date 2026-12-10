@@ -3,6 +3,7 @@
 // so adding a command never touches this file.
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { autoCheckpoint } from "./lib/checkpoint.ts";
 import { loadCommands } from "./lib/commands.ts";
 
 async function main(argv: string[]): Promise<number> {
@@ -18,7 +19,9 @@ async function main(argv: string[]): Promise<number> {
   }
   // `resumes <command> --help` is the same as `resumes help <command>`.
   if (!cmd.hidden && rest.some((a) => a === "--help" || a === "-h")) { console.log(`${cmd.name}: ${cmd.summary}\n\nusage: ${cmd.usage}`); return 0; }
-  return await cmd.run(rest);
+  const code = await cmd.run(rest);
+  if (code === 0) await autoCheckpoint(cmd.name, rest);
+  return code;
 }
 
 function isEntryPoint(): boolean {
