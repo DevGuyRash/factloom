@@ -12,6 +12,51 @@ Answers kept across sessions, keyed by the ids in the onboarding catalog. Sessio
 - Policy: confirm
 - Confirmed: 2026-09-01
 
+### prefs.schedule
+- Answer: 30 to 40 hours a week, Monday to Friday, 8 a.m. to 6 p.m. Mountain; no shifts or on-call
+- Policy: confirm
+- Confirmed: 2026-09-01
+
+### prefs.schedule.weekends
+- Answer: None
+- Policy: confirm
+- Confirmed: 2026-09-01
+
+### availability.in-person
+- Answer: Yes, within 50 miles, or farther when the employer pays; three days' notice
+- Policy: confirm
+- Confirmed: 2026-09-01
+
+### company.relatives
+- Answer: No
+- Policy: confirm
+- Confirmed: 2026-09-01
+
+### eeo.sexual-orientation
+- Answer: Decline to answer
+- Policy: auto
+- Confirmed: 2026-09-01
+
+### eeo.other-demographics
+- Answer: Decline to answer
+- Policy: auto
+- Confirmed: 2026-09-01
+
+### background.drivers-license
+- Answer: Yes, Colorado, standard license
+- Policy: auto
+- Confirmed: 2026-09-01
+
+### driving.record
+- Answer: 8 years without an at-fault accident; 8 years without a moving violation; no suspensions, revocations, or DUIs
+- Policy: confirm
+- Confirmed: 2026-09-01
+
+### driving.transportation
+- Answer: Yes, own insured vehicle
+- Policy: auto
+- Confirmed: 2026-09-01
+
 ### work-auth.us-authorized
 - Answer: Yes
 - Policy: auto

@@ -17,9 +17,9 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 - Policy: auto
 
 ### browser.choice (core)
-- Ask: Which browser should the agent apply in (for example Chrome, Brave, or the host's built-in browser), and does any other agent apply for you in that same browser? Asked unless the person already named the browser for this run.
-- Use: names the worker: one agent in one browser, passed to every `./resumes` command that takes `--worker` (or set as RESUMES_WORKER), such as `chrome`, or `brave-codex` when several agents share Brave. Workers share the person's queue and records, each keeps its own run log, and each closes only the tabs it opened.
-- Shape: the browser; the other agents in it, if any
+- Ask: Which browsers may agents apply in for you (for example Chrome, Brave, or the host's built-in browser), and how many agents in each? Every agent shares your answers and records; each works one of these browsers.
+- Use: the browsers a worker may take. An agent works the browser the person named to it, otherwise one from this list that no running worker has (`run start` lists the workers' run logs), and names its worker for it (`chrome`, or `brave-codex` when several agents share Brave).
+- Shape: browsers, each with how many agents
 - Policy: confirm
 
 ### prefs.min-fit (essential)
@@ -219,10 +219,18 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 - Shape: the most (share of time or days a month); overnight and international yes / no; conditions
 - Policy: auto
 
-### prefs.schedule (core)
-- Ask: How many hours a week can you commit (fewest and most), which hours and time zones can you work and overlap with, how often at most will you work shifts, weekends, on-call, or overtime, and which fixed commitments (classes, another job, caregiving) must the schedule work around?
-- Seen as: "How many hours per week can you commit?", "Can you overlap at least 4 hours with Pacific time?", "Are you available on weekends?", "This role includes a one-week on-call rotation every six weeks"
-- Shape: hours a week (fewest and most); working hours and time-zone overlap; how often at most for shifts, weekends, on-call, and overtime; fixed commitments with their days and hours
+### prefs.schedule (essential)
+- Ask: How many hours a week can you commit (fewest and most), which hours and time zones can you work and overlap with, how often at most will you work shifts, on-call, or overtime, and which fixed commitments (classes, another job, caregiving) must the schedule work around?
+- Seen as: "How many hours per week can you commit?", "Can you overlap at least 4 hours with Pacific time?", "Does this schedule work for you?", "This role is Monday to Friday, 8 to 5", "This role includes a one-week on-call rotation every six weeks"
+- Use: answers schedule questions and screens postings whose stated schedule falls outside it
+- Shape: hours a week (fewest and most); working hours and time-zone overlap; how often at most for shifts, on-call, and overtime; fixed commitments with their days and hours
+- Policy: confirm
+
+### prefs.schedule.weekends (essential)
+- Ask: Can you work weekends? None, one mandatory weekend day each week, full weekends, or a rotation (how often at most)?
+- Seen as: "Are you available to work weekends?", "This role requires one weekend day per week", "Saturday and Sunday availability", "Weekend rotation every third weekend"
+- Use: answers weekend questions and screens postings that require more weekend work than this
+- Shape: none, one day a week, both days, or a rotation with its most frequent cadence
 - Policy: confirm
 
 ### prefs.remote-setup (core)
@@ -259,7 +267,7 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 - Shape: days and hours with the time zone; notice; formats; the most a week; same-day yes / no
 - Policy: confirm
 
-### availability.in-person (core)
+### availability.in-person (essential)
 - Ask: Final rounds are sometimes in person, even for remote roles. Would you attend one: how far would you travel, only when the employer pays or also at your own cost, how many days' notice do you need, and how many days off can you take?
 - Seen as: "Are you able to attend an in-person interview?", "The final round is onsite in <city>", "Can you come to our office for a working session?"
 - Shape: distance or places; who pays; days' notice; days off
@@ -361,10 +369,29 @@ These appear mostly on Workday, iCIMS, and public-sector forms. The essential on
 - Shape: yes / no
 - Policy: auto
 
-### background.drivers-license (core)
-- Ask: Do you have a valid driver's license and reliable transportation, and would you consent to a driving-record check for a role that involves driving?
-- Seen as: "Do you have a valid driver's license?", "Do you have reliable transportation?", "Will you consent to a motor vehicle record check?"
-- Shape: yes / no for each
+### background.drivers-license (essential)
+- Ask: Do you have a valid driver's license? Which state issued it, and which class (a standard license, or a commercial license and its endorsements)?
+- Seen as: "Do you have a valid driver's license?", "Do you possess a current, valid driver's license?", "Do you hold a CDL?"
+- Shape: yes / no; the state and class
+- Policy: auto
+
+### driving.record (essential)
+- Ask: Forms for roles that involve driving ask about the driving record: how many years have you driven without an at-fault accident, and without a moving violation, and has your license ever been suspended or revoked, or have you had a DUI?
+- Seen as: "Do you have at least 3 years of driving with no accidents?", "Have you had any moving violations in the past 3 years?", "Do you have a clean driving record?", "Has your license ever been suspended or revoked?"
+- Use: a question that names a number of years is yes when the person's figure reaches it
+- Shape: years without an at-fault accident; years without a moving violation; suspensions, revocations, or DUIs, yes / no
+- Policy: confirm
+
+### driving.transportation (essential)
+- Ask: Do you have dependable transportation to work: your own vehicle, insured, or another reliable way?
+- Seen as: "Do you have reliable transportation?", "Do you have dependable transportation to and from work?", "Do you have access to a personal vehicle?", "Do you carry auto insurance?"
+- Shape: yes / no; own vehicle yes / no; insured yes / no
+- Policy: auto
+
+### driving.mvr-consent (core)
+- Ask: Would you consent to a motor-vehicle-record check for a role that involves driving?
+- Seen as: "Will you consent to a motor vehicle record check?", "This position requires an MVR review"
+- Shape: yes / no
 - Policy: auto
 
 ### background.health-screening (core)
@@ -414,9 +441,9 @@ These appear mostly on Workday, iCIMS, and public-sector forms. The essential on
 - Shape: yes / no, with wording; or the person answers each one
 - Policy: confirm
 
-### company.relatives (core)
+### company.relatives (essential)
 - Ask: When a form asks about relatives or personal relationships at the company, what is the usual answer, and are there companies where it is yes?
-- Seen as: "Do you have any family members, relatives, or personal relationships at …?", financial interests in competitors or vendors
+- Seen as: "Do you have any family members, relatives, or personal relationships at …?", financial interests in competitors or vendors, "Do you currently work for, or have a relative who works for, …?", "Do you know anyone who works here?"
 - Shape: yes / no per company
 - Policy: confirm
 
@@ -461,9 +488,15 @@ Optional, kept apart from hiring decisions, and always open to declining. Record
 - Shape: choice or decline; name line yes / no
 - Policy: auto
 
-### eeo.sexual-orientation
+### eeo.sexual-orientation (essential)
 - Ask: How do you want to answer sexual-orientation or gender-identity questions when they appear?
 - Shape: choice or decline
+
+### eeo.other-demographics (essential)
+- Ask: Some forms add other voluntary demographic questions: age range, transgender identity, first-generation status, parental or caregiver status, national origin, religion. How should each be answered, or are they all declined?
+- Seen as: "What is your age range?", "Do you identify as transgender?", "Are you a first-generation college graduate?", "Demographic survey (optional)"
+- Shape: per question, a choice or decline; or decline all
+- Policy: auto
 - Policy: auto
 
 ## Interviews, consent, accommodations
