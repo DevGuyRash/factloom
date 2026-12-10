@@ -189,8 +189,9 @@ function requireResearchScope(record: Record<string, unknown>, id: ArtifactIdent
   }
 }
 
-function readBuild(dir: string, record: Record<string, unknown>): Build | null {
-  const path = safeArtifactPath(dir, join(dir, BUILD));
+/** `from`: where the files are, the application itself or one of its revisions. */
+function readBuild(dir: string, record: Record<string, unknown>, from = dir): Build | null {
+  const path = safeArtifactPath(dir, join(from, BUILD));
   if (!existsSync(path)) return null;
   const value: unknown = JSON.parse(readFileSync(path, "utf8"));
   if (!object(value) || value.version !== 1 || value.person !== record.person || value.application !== basename(dir) || !object(value.spec) || value.spec.name !== SPEC || typeof value.spec.sha256 !== "string" || !Array.isArray(value.files) || !value.files.length) throw new Error("stored artifact manifest does not match this application owner");
@@ -198,7 +199,7 @@ function readBuild(dir: string, record: Record<string, unknown>): Build | null {
   for (const file of [value.spec, ...value.files]) {
     if (!object(file) || typeof file.name !== "string" || typeof file.sha256 !== "string") throw new Error("invalid artifact file manifest");
     validateOutput(file.name);
-    const path = safeArtifactPath(dir, join(dir, file.name));
+    const path = safeArtifactPath(dir, join(from, file.name));
     if (hash(readFileSync(path)) !== file.sha256) throw new Error(`artifact changed since it was built: ${file.name}; rebuild and review before the submit click`);
   }
   if (typeof value.sendable !== "boolean") throw new Error("invalid artifact preview/sendability metadata");
@@ -242,9 +243,9 @@ export function tailoredDocuments(dir: string): string[] {
 }
 
 /**
- * Records what goes out, immediately before a real click; legacy artifacts retain unknown source/identity. `saved` says
- * the site sends a resume of its own: files prepared here were not sent, so none of them is recorded as the one that
- * was. `replaces` says the earlier click was looked up and sent nothing, so this click makes its own choice.
+ * Records what goes out, immediately before a real click; legacy artifacts retain unknown source/identity. `saved` is
+ * what was said of an upload that is not a tailored file from here: those words are the record, and no prepared file is
+ * kept as the one sent. Without `selected`, the prepared files are kept as candidates with none of them named. `replaces` says the earlier click was looked up and sent nothing, so this click makes its own choice.
  */
 export function freezeSubmissionArtifact(dir: string, record: Record<string, unknown>, selected?: string, opts: { saved?: string; replaces?: boolean } = {}): Association {
   if (record.submission_artifact !== undefined) {
@@ -261,7 +262,10 @@ export function freezeSubmissionArtifact(dir: string, record: Record<string, unk
     }
     return record.submission_artifact as Association;
   }
-  const specPath = safeArtifactPath(dir, join(dir, SPEC));
+  // A revision (`tailor --revision`) is an upload of this application's own, with its spec and build record beside it.
+  const chosen = selected === undefined ? undefined : resolve(selected);
+  const from = chosen && dirname(dirname(chosen)) === join(resolve(dir), "revisions") ? dirname(chosen) : resolve(dir);
+  const specPath = safeArtifactPath(dir, join(from, SPEC));
   if (opts.saved !== undefined) {
     if (selected !== undefined) throw new Error("--artifact names a file uploaded from here, and cannot go with a resume the site sends itself");
     // Synthetic work stays within its scope whichever file goes out.
@@ -281,11 +285,11 @@ export function freezeSubmissionArtifact(dir: string, record: Record<string, unk
   const raw: unknown = YAML.parse(readFileSync(specPath, "utf8"));
   if (!object(raw) || raw.type !== "tailored-resume" || raw.person !== record.person) throw new Error("tailored spec does not match the application owner");
   validateOutput(raw.output);
-  const build = readBuild(dir, record);
+  const build = readBuild(dir, record, from);
   requireSendable(build, raw);
   const id = build?.identity ?? legacyRestrictionIdentity(dir, record, raw);
   requireResearchScope(record, id);
-  const files = build?.files ?? ["docx", "pdf"].map((ext) => ({ name: `${raw.output}.${ext}`, sha256: "" })).filter((f) => existsSync(join(dir, f.name))).map((f) => ({ ...f, sha256: hash(readFileSync(safeArtifactPath(dir, join(dir, f.name)))) }));
+  const files = build?.files ?? ["docx", "pdf"].map((ext) => ({ name: `${raw.output}.${ext}`, sha256: "" })).filter((f) => existsSync(join(from, f.name))).map((f) => ({ ...f, sha256: hash(readFileSync(safeArtifactPath(dir, join(from, f.name)))) }));
   if (!files.length) {
     if (selected !== undefined) throw new Error("cannot capture --artifact: this application has no matching built DOCX/PDF; restore the exact selected file before recording the click");
     return unknownAssociation("no exact tailored document bytes were recorded before this submit click", id);
@@ -293,7 +297,7 @@ export function freezeSubmissionArtifact(dir: string, record: Record<string, unk
   let selected_file: string | null = null;
   if (selected !== undefined) {
     const path = safeArtifactPath(dir, resolve(selected));
-    if (dirname(path) !== resolve(dir) || !files.some((f) => join(resolve(dir), f.name) === path)) throw new Error("selected artifact must be one of this application's exact built DOCX/PDF files");
+    if (dirname(path) !== from || !files.some((f) => join(from, f.name) === path)) throw new Error("selected artifact must be one of this application's exact built DOCX/PDF files");
     selected_file = basename(path);
   }
   const spec = { name: SPEC, sha256: hash(readFileSync(specPath)) };
@@ -311,7 +315,7 @@ export function freezeSubmissionArtifact(dir: string, record: Record<string, unk
   let digest: string;
   try {
     copyFileSync(specPath, join(dest, SPEC));
-    for (const file of files) copyFileSync(safeArtifactPath(dir, join(dir, file.name)), join(dest, "files", file.name));
+    for (const file of files) copyFileSync(safeArtifactPath(dir, join(from, file.name)), join(dest, "files", file.name));
     const manifest = JSON.stringify({ version: 1, person: record.person, application: basename(dir), captured_at: stamp(), identity: id, selected_file, spec, files, source: build?.source ?? null }, null, 2) + "\n";
     digest = hash(manifest);
     writeFileSync(join(dest, "manifest.json"), manifest, { flag: "wx" });

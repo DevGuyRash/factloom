@@ -249,6 +249,7 @@ test("prepared files alone never count as sent: the click says which one is uplo
     assert.equal(silent.code, 1);
     assert.match(silent.text, /which resume goes out is not said: pass --artifact .*Pat_Lee_Resume_example\.docx.*--saved-resume/);
     assert.throws(() => submitting(fx, "--artifact", docx, "--saved-resume", "Resume.pdf"), /give the one that is true/);
+    assert.throws(() => submitting(fx, "--no-tailor", "quick apply", "--saved-resume", "Resume.pdf"), /give the one that is true/);
     assert.throws(() => submitting(fx, "--saved-resume", ""), /--saved-resume needs/);
     assert.deepEqual(readFileSync(path), before);
 
@@ -256,7 +257,7 @@ test("prepared files alone never count as sent: the click says which one is uplo
     const clicked = readDoc(path).data;
     const sent = readSubmissionArtifact(fx.dir, clicked);
     assert.deepEqual([sent.state, sent.files, sent.selected_file], ["unknown", [], null]);
-    assert.match(sent.reason!, /no file prepared here was sent: the site sends the resume saved there: Pat_Lee_Resume\.pdf, October 30/);
+    assert.match(sent.reason!, /^the site sends the resume saved with it \(Pat_Lee_Resume\.pdf, October 30\); its exact bytes are not recorded$/);
     assert.equal(existsSync(join(fx.dir, "sent-artifacts")), false, "nothing is kept as if it had been sent");
     assert.equal(withRoot(fx.root, () => appCommand.run(["submit", fx.dir, "--person", "pat-lee"])), 0);
     assert.equal((readDoc(path).data.submission_artifact as { state: string }).state, "unknown");
@@ -276,9 +277,26 @@ test("a click that sent nothing does not decide what the next one sends", async 
     assert.equal(submitting(fx, ...notSent, "--saved-resume", "name unknown").code, 0);
     assert.equal(readSubmissionArtifact(fx.dir, recorded()).state, "unknown");
     assert.match(String(recorded().untailored_reason), /name unknown/);
+    const unsaid = submitting(fx, ...notSent);
+    assert.equal(unsaid.code, 1, "what the earlier click said does not answer for this one");
+    assert.match(unsaid.text, /which resume goes out is not said/);
     assert.equal(submitting(fx, ...notSent, "--artifact", docx).code, 0);
     assert.deepEqual(recorded().submission_artifact, first, "the same file chosen again is the same snapshot");
     assert.equal(recorded().untailored_reason, undefined);
+
+    // One of the two went out and nobody can tell which: both are kept, neither is named.
+    assert.equal(submitting(fx, ...notSent, "--artifact", "unknown").code, 0);
+    const either = readSubmissionArtifact(fx.dir, recorded());
+    assert.deepEqual([either.state, either.files.length, either.selected_file], ["pending", built.files.length, null]);
+
+    // A revision made after that click is an upload of its own, kept with its own bytes.
+    const revised = await tailorApplication(fx.dir, { revision: "v2" }, fx.root);
+    const v2 = revised.files.find((p) => p.endsWith(".docx"))!;
+    assert.match(v2, /revisions\/v2\//);
+    assert.equal(submitting(fx, ...notSent, "--artifact", v2).code, 0);
+    const sent = readSubmissionArtifact(fx.dir, recorded());
+    assert.ok(sent.selected_file);
+    assert.deepEqual(readFileSync(sent.selected_file!), readFileSync(v2));
   } finally { fx.cleanup(); }
 });
 
