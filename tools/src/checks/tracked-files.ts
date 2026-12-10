@@ -1,21 +1,25 @@
 // Tracked files exclude editor lock files, local overlays, dependency/caches, and anything
 // oversized. Skips non-Git roots, but an unreadable checkout must not look valid.
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { MAX_TRACKED_BYTES } from "../lib/schema.ts";
 import type { CheckContext, Rule } from "./types.ts";
 
 /** Worktrees have a .git file; ordinary checkouts have a directory, possibly in a parent. */
 function hasGitMetadata(root: string): boolean {
-  let dir = resolve(root);
+  const requested = resolve(root);
+  let dir = requested;
   for (;;) {
+    const marker = join(dir, ".git");
     try {
-      lstatSync(join(dir, ".git"));
+      const metadata = lstatSync(marker, { throwIfNoEntry: false });
+      // An export can live under a sandbox's empty .git placeholder. Ignore only an empty ordinary
+      // directory above the requested root and keep looking for a real Git ancestor.
+      if (metadata && (dir === requested || !metadata.isDirectory() || readdirSync(marker).length > 0)) return true;
+    } catch {
+      // Unreadable or changing metadata must not turn a checkout into an export.
       return true;
-    } catch (error) {
-      // A broken metadata symlink still marks a checkout; lookup errors must not turn it into an export.
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") return true;
     }
     const parent = dirname(dir);
     if (parent === dir) return false;
@@ -31,7 +35,7 @@ const rule: Rule = {
     if (listed.status !== 0 || listed.error) {
       // A fixture or exported directory has no index to inspect. A real checkout (including one
       // selected by GIT_DIR) still fails closed when Git is unavailable or its index is unreadable.
-      if (existsSync(ctx.root) && !hasGitMetadata(ctx.root) && !process.env.GIT_DIR) return { errors, warnings: [] };
+      if (existsSync(ctx.root) && !hasGitMetadata(ctx.root) && process.env.GIT_DIR === undefined) return { errors, warnings: [] };
       const reason = listed.error?.message || listed.stderr.trim() || `exit ${listed.status ?? "unknown"}`;
       return { errors: [`tracked-files: could not list tracked files: ${reason}`], warnings: [] };
     }
