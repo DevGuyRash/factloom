@@ -6,7 +6,7 @@ Record observed attempts and outcomes promptly, then save coherent batches throu
 
 Each application gets `people/<person>/applications/<YYYY-MM-DD>_<company-slug>_<role-slug>/`, dated the day work starts, with lowercase hyphenated slugs. It holds the files below; `record.md`, `posting.md`, and `cover-letter.md` are good names for new ones, while readers find them by `type`.
 
-- **The record**: a Markdown file with this frontmatter, followed by the answers given and notes.
+- **The record**: a Markdown file with this frontmatter, followed by the answers given and notes. Self-identification, criminal-history, health and physical-ability, accommodation, and address answers are named there by catalog id only; their values stay in the person's local files.
 
   ```yaml
   ---
