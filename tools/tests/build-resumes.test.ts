@@ -1,6 +1,7 @@
 // build-resumes: fixture tests for the render pipeline and guide derivation.
 import assert from "node:assert";
-import { mkdirSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import test from "node:test";
 import { join } from "node:path";
 import JSZip from "jszip";
@@ -158,6 +159,73 @@ test("build-resumes --check lists generated resumes that would render differentl
   } finally {
     console.log = log;
     if (prev === undefined) delete process.env.RESUMES_ROOT; else process.env.RESUMES_ROOT = prev;
+    fx.cleanup();
+  }
+});
+
+function checkActive(fx: Fixture, active: string): { status: number | null; message: string } {
+  const snapshot = () => readdirSync(active).sort().map((name) => [name, readFileSync(join(active, name))]);
+  const before = snapshot();
+  const result = spawnSync(process.execPath, [join(REAL_ROOT, "tools", "src", "cli.ts"), "build-resumes", "--check"], {
+    cwd: fx.root, env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8", timeout: 15000,
+  });
+  assert.ifError(result.error);
+  assert.strictEqual(result.signal, null);
+  assert.deepStrictEqual(snapshot(), before, "--check must not add, replace, or remove active files");
+  return { status: result.status, message: result.stdout + result.stderr };
+}
+
+function assertMissingOutput(result: ReturnType<typeof checkActive>, expectedName: string): void {
+  assert.strictEqual(result.status, 1, result.message);
+  assert.match(result.message, /pat-lee\/test-variant/);
+  assert.ok(result.message.includes(expectedName), result.message);
+  assert.match(result.message, /missing/i);
+}
+
+test("build-resumes --check reports a renamed generated output without rewriting the old DOCX or guide", async () => {
+  const fx = makeFixture();
+  try {
+    seedFixture(fx);
+    const variant = "people/pat-lee/resumes/source/variants/test-variant.yaml";
+    const active = join(fx.root, "people/pat-lee/resumes/active/test-variant");
+    await buildVariant("pat-lee", "test-variant", active, fx.root);
+    const current = checkActive(fx, active);
+    assert.strictEqual(current.status, 0, current.message);
+    assert.match(current.message, /all 1 generated resume\(s\) render exactly as their files/);
+    fx.write(variant, readFileSync(join(fx.root, variant), "utf8").replace("output: Pat_Lee_Resume", "output: Pat_Lee_Revised"));
+
+    assertMissingOutput(checkActive(fx, active), "Pat_Lee_Revised.docx");
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("build-resumes --check reports the missing DOCX of a generated guide even when its PDF remains", async () => {
+  const fx = makeFixture();
+  try {
+    seedFixture(fx);
+    const active = join(fx.root, "people/pat-lee/resumes/active/test-variant");
+    await buildVariant("pat-lee", "test-variant", active, fx.root);
+    // An existing PDF is only a control; do not require a converter to run the DOCX check.
+    copyFileSync(join(REAL_ROOT, "examples/demo/people/jordan-rivera/resumes/active/data-analyst/Jordan_Rivera_Resume.pdf"),
+      join(active, "Pat_Lee_Resume.pdf"));
+    unlinkSync(join(active, "Pat_Lee_Resume.docx"));
+
+    assertMissingOutput(checkActive(fx, active), "Pat_Lee_Resume.docx");
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("build-resumes --check still excludes a non-generated guide with no DOCX", () => {
+  const fx = makeFixture();
+  try {
+    seedFixture(fx);
+    const active = join(fx.root, "people/pat-lee/resumes/active/test-variant");
+    const check = checkActive(fx, active);
+    assert.strictEqual(check.status, 0, check.message);
+    assert.match(check.message, /no generated resumes to check/);
+  } finally {
     fx.cleanup();
   }
 });
