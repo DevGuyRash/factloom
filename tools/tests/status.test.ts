@@ -49,7 +49,7 @@ test(
 );
 
 test(
-  "status shows CAPTCHA retry conditions and keeps per-activation retries for transient holds",
+  "status shows CAPTCHA retry conditions and says which other holds can be worked again",
   withFixture(
     {
       "people/pat-lee/applications/2026-01-01_a_role/record.md":
@@ -62,10 +62,12 @@ test(
     async () => {
       const { code, lines } = await captureLog(() => command.run(["--person", "pat-lee"]));
       assert.equal(code, 0);
-      assert.match(lines.find((line) => line.startsWith("  captcha ")) ?? "", /^  captcha \(2\): for the person to clear together/);
+      assert.match(lines.find((line) => line.startsWith("  captcha ")) ?? "", /^  captcha \(2\): the skill's CAPTCHA rule:$/);
       assert.match(lines.find((line) => line.includes("(A — Role)")) ?? "", /\[retry when: Employer opens its permitted route\]/);
       assert.match(lines.find((line) => line.includes("(B — Role)")) ?? "", /: Challenge on an older posting\.$/);
-      assert.match(lines.find((line) => line.startsWith("  upload ")) ?? "", /^  upload \(1\): retry each once this activation/);
+      assert.match(lines.find((line) => line.startsWith("  upload ")) ?? "", /^  upload \(1\):$/);
+      assert.match(lines.find((line) => line.includes("(C — Role)")) ?? "", /\[ready\]$/);
+      assert.ok(lines.some((line) => line.startsWith("  to work again now: 1")));
     },
   ),
 );

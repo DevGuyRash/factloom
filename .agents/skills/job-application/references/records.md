@@ -45,7 +45,7 @@ Later sessions read it as a record of what the site said.
 | Status | Meaning |
 |---|---|
 | `drafted` | Work started; not yet submitted or held. |
-| `blocked` | Held: waiting on the person or the site; the record says exactly what. |
+| `blocked` | Held: waiting on the person or the site; the record says exactly what, and `queue next` hands it out again when its time comes. |
 | `submitted` | Sent, with `applied` set and the confirmation recorded. |
 | `skipped` | Not pursued; the record says why. |
 | `withdrawn`, `rejected`, `interviewing`, `offer`, `closed` | Later outcomes the person reports. |
@@ -106,7 +106,7 @@ Submit when the person's standing instruction or their word in this session allo
 - terms the form requires were settled by the person's `consent.*` answers or the default in [forms](forms.md), "Terms and consents";
 - typed signatures use the person's legal name.
 
-Otherwise hold it with `./resumes app hold <dir> --reason "<what it waits on>" --tried "<what you attempted on this posting>" --kind <kind>` (the question, the person-only step, or the site problem; `--waits <catalog-id>` when an answer would settle it, `--retry` for what reopens it): it sets `status: blocked` and appends the reason, dated, as the record's last line, which `status` and the dashboard show. Add steps you need the person to take to the session's waiting list. Continue with the next posting.
+Otherwise hold it with `./resumes app hold <dir> --reason "<what it waits on>" --tried "<what you attempted on this posting>" --kind <kind>` (the question, the person-only step, or the site problem; `--waits <catalog-id>` names the question an answer would settle, `--retry` what reopens it): it sets `status: blocked` and appends the reason, dated, as the record's last line, which `status` and the dashboard show. Add steps you need the person to take to the session's waiting list. Continue with the next posting; `queue next` brings the held one back ([pipeline](pipeline.md)), and `queue start` on it continues the same record.
 
 Just before the final click, run `./resumes app submitting <dir> --artifact <uploaded-docx-or-pdf>` when the exact selected tailored upload is known. It freezes the available spec and document bytes with hashes, declared mode/batch identity, and captured build sources/revision where available. An explicit `--artifact` that cannot be captured stops the command without marking the click; restore the exact selected file and its tailored spec before retrying. Without `--artifact`, candidate bytes can be retained but the exact upload selection remains unknown; absent historical bytes or source identity remain unknown rather than being reconstructed from today's facts. The moment the site confirms, record it before screenshots of other pages, mail, or cleanup: `./resumes app submit <dir> --confirmation "<number or message>" --proof <screenshot or saved page>` associates the capture with the confirmed event, sets `status: submitted`, `applied`, `follow_up`, and `updated`, and saves the proof as `confirmation.*`. Other screenshots expose addresses, phone numbers, and answers: keep them outside the repository or in ignored `*.local.png` files. If a run stops between click and recording, check the site and mail for confirmation before recording it; preserve the possible-click snapshot and never resubmit merely because confirmation is missing. Historical comparison uses the recorded selected file and preserved identity/source revision. Current evidence can inform recovery without reconstructing sent files.
 

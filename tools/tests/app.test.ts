@@ -151,7 +151,7 @@ test(
       console.log = log;
     }
     assert.match(out.join("\n"), /closed 1 queue item/);
-    assert.match(out.join("\n"), /queue is empty/);
+    assert.match(out.join("\n"), /nothing left to work/);
     const { data } = readDoc(`${dir}/${app}/record.md`);
     assert.equal(data.status, "submitted");
     const tenDays = new Date(`${data.applied}T00:00:00`);

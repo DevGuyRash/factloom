@@ -1,6 +1,8 @@
 import { flag, parseArgs } from "../lib/args.ts";
-import { listApplications } from "../lib/applications.ts";
+import { listApplications, type Record_ } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
+import { followUpState } from "../lib/holds.ts";
+import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { scamBlocked } from "../lib/scam.ts";
 import { rel, resolvePerson, today } from "../lib/repo.ts";
 
@@ -32,11 +34,14 @@ const command: Command = {
     const held = due.filter((app) => scamBlocked(app.record!));
     for (const app of held) console.log(`held for verification: ${rel(app.dir)} (${app.record!.company} — ${app.record!.role}); inspect risk show before any follow-up`);
     const eligible = due.filter((app) => !scamBlocked(app.record!));
+    // `queue next` hands out the ones worth writing; the others say why they are not among them.
+    const cfg = loadPipelineConfig();
+    const mark = (r: Record_) => ({ unreachable: " [no contact to write to]", lapsed: " [too late to help]" } as Record<string, string>)[followUpState(r, cfg) ?? ""] ?? "";
     if (!eligible.length) {
       console.log(held.length ? "no cleared follow-ups due" : "no follow-ups due");
       return 0;
     }
-    for (const app of eligible) console.log(`${rel(app.dir)} — follow up by ${app.record!.follow_up} (${app.record!.company} — ${app.record!.role})`);
+    for (const app of eligible) console.log(`${rel(app.dir)} — follow up by ${app.record!.follow_up} (${app.record!.company} — ${app.record!.role})${mark(app.record!)}`);
     return 0;
   },
 };

@@ -23,6 +23,17 @@ export type PipelineConfig = {
   queue_lease_minutes: number;
   /** A queued posting whose stated close date is within this many days is suggested ahead of the rest. */
   closing_soon_days: number;
+  /** Days before a hold on the site or the tools (upload, site, other) is worked again, by how often it was held. */
+  hold_retry_days: number[];
+  /** Days before a hold that waits on the person is looked at again, when no answer has freed it sooner. */
+  hold_person_days: number;
+  /** The try at which `app hold` closes the application instead of holding it again. */
+  hold_limit: number;
+  /** Unfinished applications `queue next` hands out in a day before it leaves the rest for when leads run out. */
+  revisits_per_day: number;
+  /** Follow-ups sent on one application at most, and how many days late one still helps. */
+  follow_up_limit: number;
+  follow_up_lapse_days: number;
   /** What `build-resumes` and `tailor` report a resume as falling below; a floor, not a judgment of the writing. */
   resume_floor: { bullets_per_entry: number; bullets_total: number; bullet_words_min: number; bullet_words_max: number };
   score: {
@@ -47,6 +58,12 @@ const DEFAULTS: PipelineConfig = {
   capability_backoff_minutes: 30,
   capability_backoff_max_minutes: 240,
   closing_soon_days: 7,
+  hold_retry_days: [1, 3, 7],
+  hold_person_days: 14,
+  hold_limit: 4,
+  revisits_per_day: 40,
+  follow_up_limit: 2,
+  follow_up_lapse_days: 21,
   resume_floor: { bullets_per_entry: 1, bullets_total: 4, bullet_words_min: 4, bullet_words_max: 45 },
   score: {
     weights: { must_haves: 35, pay_ok: 10, arrangement_ok: 10, location_ok: 10, seniority: 20, preferred: 15 },

@@ -1,23 +1,25 @@
-import { flag, parseArgs } from "../lib/args.ts";
+import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { listPeople, rel, repoRoot, resolvePerson } from "../lib/repo.ts";
 import { closures, loadSearchesDoc, passStatus } from "../lib/searches.ts";
 import { pendingSnapshot } from "../lib/stats.ts";
 import { relative, whenMs } from "../lib/when.ts";
+import { approvalOpen } from "../lib/worklist.ts";
 
-const ACTIVATION_RETRY_HOLDS = ["upload", "site"];
+/** How many lines a group shows before `--all`: a long run's backlog would otherwise fill the reader's context. */
+const SHOWN = 5;
 
 /**
  * One-screen "what's pending": submits clicked but not recorded (first, since resending is the worst mistake), held
- * applications grouped by kind, sent ones with a step pending, unreadable records, the queue, follow-ups, the inbox,
+ * applications (how many can be worked again now, the answers that would free the most, then a few of each kind), sent ones with a step pending, unreadable records, the queue, follow-ups, the inbox,
  * guides needing review or research, and the searches: due, the current pass, closed sites, and paused searches.
  */
 const command: Command = {
   name: "status",
   summary: "One-screen summary of what's pending",
-  usage: "resumes status [--person p]",
+  usage: "resumes status [--all] [--person p]",
   run(argv) {
-    const a = parseArgs(argv);
+    const a = parseArgs(argv, ["all"]);
     let person: string;
     try {
       person = resolvePerson(flag(a, "person"));
@@ -30,7 +32,13 @@ const command: Command = {
     const root = repoRoot();
     const s = pendingSnapshot(person, root);
     console.log(`status for ${person}`);
-    for (const r of s.scamReviews) console.log(`SCAM REVIEW ${r.state}: ${rel(r.dir, root)} (${r.company} — ${r.role}): ${r.reasons.join("; ") || "independent verification needed"}`);
+    // A group's first lines, and how many more it holds.
+    const show = <T>(items: T[], line: (item: T) => string) => {
+      const shown = has(a, "all") ? items : items.slice(0, SHOWN);
+      for (const item of shown) console.log(line(item));
+      if (shown.length < items.length) console.log(`  … and ${items.length - shown.length} more (status --all)`);
+    };
+    show(s.scamReviews, (r) => `SCAM REVIEW ${r.state}: ${rel(r.dir, root)} (${r.company} — ${r.role}): ${r.reasons.join("; ") || "independent verification needed"}`);
     for (const c of s.submitClicked) {
       console.log(`SUBMIT CLICKED, NOT RECORDED: ${rel(c.dir, root)} (${c.company} — ${c.role}) at ${c.at}: check the site or mail for a confirmation and record it with app submit; never send it again`);
     }
@@ -48,24 +56,33 @@ const command: Command = {
       return value && ms !== null ? ` [${label} ${value}, ${ms < Date.now() ? "overdue" : relative(ms)}]` : "";
     };
     const soonest = <T extends { due?: string }>(items: T[]) => [...items].sort((x, y) => (whenMs(x.due) ?? Infinity) - (whenMs(y.due) ?? Infinity));
+    const blocked = approvalOpen(person, root);
     console.log(`held: ${s.held.length}`);
+    if (s.held.length) {
+      const ready = s.held.filter((h) => h.ready).length;
+      const dates = s.held.flatMap((h) => (!h.ready && h.until ? [h.until] : [])).sort();
+      console.log(`  to work again now: ${ready}${ready && !blocked ? " (queue next hands them out)" : ""}${dates.length ? `; ${dates.length} later, from ${dates[0]}` : ""}`);
+      // The questions worth asking first: the ones that free the most.
+      const open = new Map<string, number>();
+      for (const h of s.held) if (h.on) open.set(h.on, (open.get(h.on) ?? 0) + 1);
+      if (open.size) console.log(`  the person's answers that would free some: ${[...open].sort((x, y) => y[1] - x[1]).slice(0, 10).map(([id, n]) => `${id} (${n})`).join(", ")}`);
+    }
+    if (blocked) console.log("  nothing can be sent until the person answers consent.standing-approval: ask for it first");
     const kinds = [...new Set(s.held.map((h) => h.kind ?? "unsorted"))];
     for (const kind of kinds) {
       const group = soonest(s.held.filter((h) => (h.kind ?? "unsorted") === kind));
-    let retryHint = "";
-    if (kind === "captcha") retryHint = ": for the person to clear together, then submit each (the skill's CAPTCHA rule)";
-    if (ACTIVATION_RETRY_HOLDS.includes(kind)) retryHint = ": retry each once this activation on a fresh page before holding it again";
-    if (kinds.length > 1 || kind !== "unsorted") console.log(`  ${kind} (${group.length})${retryHint}:`);
-    for (const h of group) {
-      const retry = kind === "captcha" && h.retryWhen ? ` [retry when: ${h.retryWhen}]` : "";
-      console.log(`  - ${rel(h.dir, root)} (${h.company} — ${h.role}): ${h.reason || "no reason recorded"}${h.waitsOn ? ` [waits on ${h.waitsOn}]` : ""}${retry}${clock(h.due, "due")}${clock(h.closes, "posting closes")}`);
-    }
+      if (kinds.length > 1 || kind !== "unsorted") console.log(`  ${kind} (${group.length})${kind === "captcha" ? ": the skill's CAPTCHA rule" : ""}:`);
+      show(group, (h) => {
+        const when = h.ready ? " [ready]" : h.until ? ` [again ${h.until}]` : "";
+        const retry = h.retryWhen ? ` [retry when: ${h.retryWhen}]` : "";
+        return `  - ${rel(h.dir, root)} (${h.company} — ${h.role}): ${h.reason || "no reason recorded"}${h.waitsOn ? ` [waits on ${h.waitsOn}]` : ""}${h.clicked ? " [submit was clicked: check for a confirmation before anything else]" : ""}${when}${retry}${clock(h.due, "due")}${clock(h.closes, "posting closes")}`;
+      });
     }
     if (s.pendingSteps.length) console.log(`sent, with a step pending: ${s.pendingSteps.length}`);
     for (const p of soonest(s.pendingSteps)) console.log(`  - ${rel(p.dir, root)} (${p.company} — ${p.role}): ${p.pending}${clock(p.due, "due")}`);
     console.log(`queue: ${s.queueOpen} open, ${s.queueStale} stale`);
-    console.log(`follow-ups due: ${s.followupsDue.length}`);
-    for (const f of s.followupsDue) console.log(`  - ${rel(f.dir, root)} (${f.company} — ${f.role}) due ${f.followUp}`);
+    console.log(`follow-ups due: ${s.followupsDue.length}${s.followupsMoot ? ` (${s.followupsMoot} more have nobody to write to or are too late to help)` : ""}`);
+    show(s.followupsDue, (f) => `  - ${rel(f.dir, root)} (${f.company} — ${f.role}) due ${f.followUp}`);
     console.log(`inbox entries: ${s.inboxCount}`);
     console.log(`guides needing review: ${s.guidesNeedingReview.length}`);
     for (const g of s.guidesNeedingReview) console.log(`  - ${rel(g.path, root)}`);

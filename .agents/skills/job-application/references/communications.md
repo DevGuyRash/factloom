@@ -16,7 +16,7 @@ How the skill uses company dossiers, stories, drafts, email helpers, alerts, and
 ## Drafts
 
 - `resumes draft follow-up|thank-you|interview-prep <application-dir>` renders a draft into that application directory from the person's profile, the application record, the posting snapshot, the company dossier (when one exists), and matching stories.
-- Drafts are written in the person's voice and kept in the application directory. Follow-ups and thank-yous go out as `followups.cadence` and `mail.replies` allow, to a person the person could write to (a recruiter or hiring contact, or the thread's sender: never a no-reply address, and not for an application with a rejection recorded); otherwise the person reviews and sends them. Cover letters go with the application, as the session's `documents.cover-letter` answer says.
+- Drafts are written in the person's voice and kept in the application directory. Follow-ups and thank-yous go out as `followups.cadence` and `mail.replies` allow, to a person the person could write to (a recruiter or hiring contact, or the thread's sender: never a no-reply address, and not for an application with a rejection recorded); otherwise the person reviews and sends them. `queue next` hands out each follow-up that is due; record what became of it with `./resumes app follow-up` ([pipeline](pipeline.md)), which sets the next one or ends them. Cover letters go with the application, as the session's `documents.cover-letter` answer says.
 - Regenerating a draft (`--force`) overwrites the previous one; let the person know before you do that if they may have edited it by hand.
 
 ## Mail about the applications

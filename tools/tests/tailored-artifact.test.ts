@@ -236,7 +236,7 @@ test("retained candidates alone never establish which format was uploaded", asyn
     const frozen = readSubmissionArtifact(fx.dir, record);
     assert.equal(frozen.selected_file, null);
     assert.equal(frozen.files.length, built.files.length);
-    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--artifact", built.files[0], "--person", "pat-lee"])), /selection|reassign/);
+    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--not-sent", "the form was still open, unsent", "--artifact", built.files[0], "--person", "pat-lee"])), /selection|reassign/);
   } finally { fx.cleanup(); }
 });
 
@@ -258,7 +258,7 @@ test("a pending upload selection cannot be repeated using foreign bytes with the
     const docx = built.files.find((p) => p.endsWith(".docx"))!;
     withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--artifact", docx, "--person", "pat-lee"]));
     const foreign = fx.write("Pat_Lee_Resume_example.docx", "not the selected bytes");
-    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--artifact", foreign, "--person", "pat-lee"])), /owner|inside|selected|artifact/i);
+    assert.throws(() => withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-letter", "the fixture form has no place for a letter", "--not-sent", "the form was still open, unsent", "--artifact", foreign, "--person", "pat-lee"])), /owner|inside|selected|artifact/i);
   } finally { fx.cleanup(); }
 });
 

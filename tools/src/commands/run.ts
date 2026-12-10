@@ -4,6 +4,7 @@ import { rel, resolvePerson } from "../lib/repo.ts";
 import { activationBrief, lastActivity } from "../lib/brief.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { endRun, logEvent, tryStartRun, workerOf } from "../lib/runlog.ts";
+import { worklist } from "../lib/worklist.ts";
 
 const KINDS = ["applied", "held", "skipped", "error", "note"] as const;
 type Kind = (typeof KINDS)[number];
@@ -83,6 +84,11 @@ const command: Command = {
         return 1;
       }
       console.log(rel(path));
+      let left = 0;
+      try {
+        left = worklist(person, { worker, all: true }).items.length;
+      } catch { /* the log is closed either way; an unreadable queue or record is the next start's to report */ }
+      if (left) console.error(`left for the next activation: ${left} to work (queue next). An activation ends when the work runs out or the host stops it; if neither has happened, run start again and go on.`);
       return 0;
     }
     console.error(`unknown run subcommand ${sub ?? ""}`.trim());

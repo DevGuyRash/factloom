@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { applicationRecordProseLines } from "./application-history.ts";
 import { listApplications, type Record_ } from "./applications.ts";
 import { peek, readDoc } from "./frontmatter.ts";
+import { answerLookup, followUpState, holdPlan } from "./holds.ts";
 import { dropWaiting, factsWithoutExperience, importedNotes } from "./intake.ts";
 import { normalizePayPeriod, PAY_PERIOD_USAGE, type PayPeriod } from "./pay-period.ts";
 import { loadPipelineConfig } from "./pipeline-config.ts";
@@ -119,8 +120,8 @@ export function aggregatePay(person: string, by: "variant" | "role" | "site" = "
 export type PendingSnapshot = {
   statusCounts: Record<string, number>;
   scamReviews: { dir: string; company: string; role: string; state: string; reasons: string[] }[];
-  /** Held applications and their recorded retry conditions, dependencies, and deadlines. */
-  held: { dir: string; company: string; role: string; reason: string; kind?: string; waitsOn?: string; retryWhen?: string; due?: string; closes?: string }[];
+  /** Held applications, each with whether its time to be worked again has come, and what it waits for when not. */
+  held: { dir: string; company: string; role: string; reason: string; kind?: string; waitsOn?: string; retryWhen?: string; due?: string; closes?: string; ready: boolean; until?: string; person: boolean; on?: string; clicked: boolean }[];
   /** Applications whose final submit was clicked (`app submitting`) but never recorded as sent: check the site, never resend. */
   submitClicked: { dir: string; company: string; role: string; at: string }[];
   /** Sent applications with a step still to come (an assessment, an account at the employer), and when it is due. */
@@ -131,7 +132,9 @@ export type PendingSnapshot = {
   unreadable: { dir: string; error: string }[];
   queueOpen: number;
   queueStale: number;
+  /** Follow-ups due where someone can be written to, and how many are past due with nobody to write to or too late to help. */
   followupsDue: { dir: string; company: string; role: string; followUp: string }[];
+  followupsMoot: number;
   inboxCount: number;
   guidesNeedingReview: { path: string }[];
   /** Guides never researched, or researched longer ago than the pipeline's guide_research_days. */
@@ -176,20 +179,28 @@ export function pendingSnapshot(person: string, root = repoRoot()): PendingSnaps
   const pendingSteps: PendingSnapshot["pendingSteps"] = [];
   const interviews: PendingSnapshot["interviews"] = [];
   const unreadable: PendingSnapshot["unreadable"] = [];
+  let followupsMoot = 0;
   const todayStr = today();
+  const answers = answerLookup(person, root);
   for (const app of listApplications(person, root)) {
     const r = app.record;
     if (app.recordError) unreadable.push({ dir: app.dir, error: app.recordError });
     if (!r) continue;
     statusCounts[r.status] = (statusCounts[r.status] ?? 0) + 1;
     const who = { dir: app.dir, company: String(r.company), role: String(r.role) };
-    if (!r.scam_review && r.status === "submitted" && typeof r.follow_up === "string" && r.follow_up <= todayStr) scamReviews.push({ ...who, state: "unreviewed", reasons: ["Independent verification is needed before this due follow-up; the legacy record is unchanged."] });
-    if (r.scam_review && scamBlocked(r)) scamReviews.push({ ...who, state: scamState(r.scam_review, r.url), reasons: scamReasons(r.scam_review, r.url) });
-    if (r.submit_clicked && r.status !== "submitted") submitClicked.push({ ...who, at: String(r.submit_clicked) });
+    const followUp = followUpState(r, cfg, todayStr);
+    if (!r.scam_review && followUp === "due") scamReviews.push({ ...who, state: "unreviewed", reasons: ["Independent verification is needed before this due follow-up; the legacy record is unchanged."] });
+    if (r.scam_review && scamBlocked(r) && !TERMINAL_APPLICATION_STATUS.includes(r.status)) scamReviews.push({ ...who, state: scamState(r.scam_review, r.url), reasons: scamReasons(r.scam_review, r.url) });
+    if (r.submit_clicked && r.status === "drafted") submitClicked.push({ ...who, at: String(r.submit_clicked) });
     if (wasSent(r) && !TERMINAL_APPLICATION_STATUS.includes(r.status) && r.pending) pendingSteps.push({ ...who, pending: `${r.pending}${r.pending_waits_on ? ` [waits on ${r.pending_waits_on}]` : ""}`, ...(r.due ? { due: String(r.due) } : {}) });
     if (r.status === "blocked") {
+      const plan = holdPlan(r, answers, cfg, todayStr);
       held.push({
         ...who,
+        on: plan.on,
+        clicked: !!r.submit_clicked,
+        ready: plan.state === "ready",
+        ...(plan.state === "waiting" ? { until: plan.until, person: plan.person } : { person: false }),
         reason: heldReason(app.recordPath),
         ...(r.hold_kind ? { kind: String(r.hold_kind) } : {}),
         ...(r.waits_on ? { waitsOn: String(r.waits_on) } : {}),
@@ -208,9 +219,8 @@ export function pendingSnapshot(person: string, root = repoRoot()): PendingSnaps
         interviews.push({ ...who, at: value, ms, when: `${relative(ms, now)}${attended ? "; attended" : ms < now ? "; attendance unconfirmed" : ""}`, thankYou: existsSync(join(app.dir, FILE_NAMES.thankYou)) });
       }
     }
-    if (r.status === "submitted" && !scamBlocked(r) && typeof r.follow_up === "string" && r.follow_up <= todayStr) {
-      followupsDue.push({ dir: app.dir, company: String(r.company), role: String(r.role), followUp: r.follow_up });
-    }
+    if (followUp === "due" && !scamBlocked(r)) followupsDue.push({ ...who, followUp: r.follow_up! });
+    else if (followUp && followUp !== "due") followupsMoot++;
   }
   const { items } = loadQueue(person, root);
   const open = items.filter((i) => i.status !== "done");
@@ -231,5 +241,5 @@ export function pendingSnapshot(person: string, root = repoRoot()): PendingSnaps
     noExperienceYet: factsWithoutExperience(person, root),
   };
   interviews.sort((x, y) => x.ms - y.ms);
-  return { statusCounts, scamReviews, held, submitClicked, pendingSteps, interviews, unreadable, queueOpen: open.length, queueStale, followupsDue, inboxCount, guidesNeedingReview, guidesNeedingResearch, searchesDue: dueSearches(person, root).length, intake };
+  return { statusCounts, scamReviews, held, submitClicked, pendingSteps, interviews, unreadable, queueOpen: open.length, queueStale, followupsDue, followupsMoot, inboxCount, guidesNeedingReview, guidesNeedingResearch, searchesDue: dueSearches(person, root).length, intake };
 }

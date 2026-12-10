@@ -104,7 +104,7 @@ test("subcommands and flags come from usage", () => {
   assert.deepEqual(values(["themes", "preview", "--"]).slice(0, 4), ["--dpi", "--fit", "--out", "--person"]);
   assert.deepEqual(values(["queue", "add", "--s"]), ["--score", "--source"]);
   // Nothing else to offer after a word: the flags show what the command takes.
-  assert.deepEqual(values(["status", ""]), ["--person"]);
+  assert.deepEqual(values(["status", ""]), ["--all", "--person"]);
   // A flag already on the line is not offered again, except one that repeats.
   assert.deepEqual(values(["themes", "preview", "--png", "--p"]), ["--person"]);
   assert.ok(values(["person", "new", "Pat", "--link", "https://x.example", "--l"]).includes("--link"));

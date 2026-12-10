@@ -29,7 +29,9 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
 3. `resumes status --person <p>` — one screen: any submit clicked but not recorded (check the site,
    never resend), held applications grouped by kind with what each waits on, sent ones with a step
    pending, unreadable records, queue and stale counts, follow-ups due, inbox size, guides awaiting
-   review or research, and the searches (due, the current pass, closed sites, paused searches).
+   review or research, and the searches (due, the current pass, closed sites, paused searches). For the
+   holds it says how many can be worked again now and which of the person's answers would free the most;
+   long groups show their first few (`--all` shows every one).
 4. `resumes run start --worker <w> --person <p>` — opens the worker's run log at
    `people/<p>/runs/<timestamp>_<w>.md` for this session's counts. A worker is one agent in one browser;
    `--worker` (or `RESUMES_WORKER`) names it on every `run`, `queue`, and `app` command, and workers
@@ -46,11 +48,16 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
 
 ## Per posting
 
-1. `resumes queue next [--count N] --person <p>` — a suggested order, each item with why: work in
-   progress first, then the person's own picks (`queue add --pick`) and priority employers, then
-   the rest, fresh before stale, higher scores and newer postings (`queue add --posted`) first. An
+1. `resumes queue next [--count N] [--all-due] --person <p>` — everything there is to work, in a suggested
+   order, each with why: a submit clicked but never recorded, work in progress, the person's own picks
+   (`queue add --pick`) and priority employers, held applications with a deadline near, those an answer
+   has freed, those started and left, and sent ones with a step to do, fresh postings (higher scores and newer ones, `queue add
+   --posted`, first), follow-ups due, holds whose retry time has come, then stale postings. Unfinished
+   applications come up to `revisits_per_day`; `--all-due` hands out the rest once the leads run out.
+   `searches next` refuses while this list holds anything (`--anyway "<why>"` searches first all the same). An
    item that already has an application names it, to continue rather than start another. Reading
-   the queue also closes items whose application was submitted, held, or skipped.
+   the queue also closes items whose application was submitted, held, or skipped, and held applications
+   whose posting's close date has passed.
 2. `resumes employers check "<Company>" --person <p>` — skip and `resumes queue drop` if blocked;
    `resumes employers block "<Company>" --reason "..."` to block one as you learn it should be
    (current employer, bad experience, etc.); `resumes employers priority "<Company>"` to flag a
@@ -86,7 +93,9 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
 4. `resumes queue start <url|#> --worker <w> --person <p>` when you begin working an item already queued: it
    claims the item for your worker, and refuses one another worker claimed within `queue_lease_minutes`.
    `queue next` leaves those out, and `app new` claims its posting the same way; a lapsed claim is open to
-   any worker, which continues the application already started.
+   any worker, which continues the application already started. `queue start <application>` takes up a held or
+   unfinished one the same way: it reopens it and puts it in the queue as your work in progress, so it comes
+   back if you stop. On a sent application it claims the follow-up that is due.
 5. `resumes app new --company X --role Y [--url U] [--source S] [--site Z] [--requisition R]
    [--posted DATE] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N]
    [--pay-max N] [--pay-period hour|week|month|year] --person <p>` to create the application directory, with
@@ -99,22 +108,28 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
    and warns about unsupported periods in older snapshots instead of including their amounts.
 6. Submit or hold per [records](records.md). Each of these writes the run log (`--no-log` skips
    it), so a separate `run log` is only for notes:
-   - `resumes app submitting <dir> [--no-tailor TEXT] [--no-letter TEXT] --person <p>` — just before the final
+   - `resumes app submitting <dir> [--no-tailor TEXT] [--no-letter TEXT] [--not-asked <ids>] [--not-sent TEXT] [--approved TEXT] --person <p>` — just before the final
      click: until `app submit` records the outcome, `status` warns that the submit was clicked, so it is checked
-     on the site and never sent twice. It refuses while the person's essential onboarding answers are open, and
+     on the site and never sent twice. It refuses while the person's essential onboarding answers are open
+     (`--not-asked` names the ones this form does not ask; `consent.standing-approval` covers every form; when that answer keeps a say in each application, `--approved` carries the person's words for this one), when the submit was already clicked and `--not-sent` does not say
+     what shows it did not go through, and
      without a tailored resume (`tailor`) or a cover letter in the application directory unless the reason for
      leaving it out is given; the reasons go into the record.
    - `resumes app submit <dir> [--confirmation TEXT] [--proof FILE] [--follow-up <days|date>]
      --person <p>` — sets submitted, `applied`, and `follow_up` (the pipeline's `follow_up_days`
      unless the posting gives its own timeline), saves the proof, and closes the matching queue
      item.
-   - `resumes app hold <dir> --reason TEXT --tried TEXT [--refused TEXT] [--retry TEXT] [--kind answer|person-step|account|
+   - `resumes app hold <dir> --reason TEXT --tried TEXT [--refused TEXT] [--unsettled TEXT] [--retry TEXT] [--kind answer|person-step|account|
      captcha|upload|site|confirmation|other] [--waits <catalog-id>] --person <p>` — sets blocked, appends
      the reason with what was tried on this posting (`--tried`, required: a blocker seen elsewhere is not
      an attempt here), what refused it (`--refused`, required for `--kind account` while `accounts.handling`
-     hands accounts to the agent), and what reopens it (`--retry`). It closes the matching queue item as held;
-     `onboarding answer <catalog-id>` later names the holds it frees. `status` lists upload and site holds to retry once per activation.
-     For CAPTCHA holds it shows the retry condition, when recorded. On an
+     hands accounts to the agent), and what reopens it (`--retry`). It closes the matching queue item as held.
+     `--kind answer` needs `--waits`, and a hold for a question already answered needs `--unsettled`, what the
+     answer leaves open. The hold comes back through `queue next` as soon as that answer is given or changes,
+     otherwise after `hold_retry_days` (upload, site, other) or `hold_person_days` (what waits on the person), and
+     the day before a deadline.
+     The `hold_limit`-th day it is still blocked closes it as skipped, unless its submit was clicked; `app reopen` starts its tries over.
+     CAPTCHA holds follow the skill's CAPTCHA rule instead. On an
      application already submitted it records the step still pending and keeps it submitted.
    - `app submit`, `app hold`, and `app skip` end by naming the posting's tabs to close.
    - `resumes app skip <dir> --reason TEXT --person <p>` — sets skipped, appends the reason, and
@@ -136,7 +151,8 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
 - `resumes app details <dir>` records employer/contact/location fields; `app event` records dated contacts, attended interviews, and other milestones; `app note` keeps relevant notes. See [records](records.md) for fields and examples.
 - `resumes outcome <dir> rejected|interviewing|offer|withdrawn|closed|hired|started|not-hired|work-not-available [--on <date>] [--note TEXT] --person <p>` records what happened. `--custom` accepts another explicit status. Hiring can include `--start <date>` for the planned start; actual start remains separate.
 - `resumes app history <dir> [--format text|json]` shows structured events; earlier prose stays in the record.
-- `resumes followups [--days N] --person <p>` — submitted applications whose `follow_up` is due.
+- `resumes followups [--days N] --person <p>` — submitted applications whose `follow_up` is due, marking those with nobody to write to and those too late to help; `queue next` hands out the rest.
+- `resumes app follow-up <dir> --sent "<to whom, how>"|--drafted|--none "<why>" [--next <days|date>] [--last]` records what became of one: sent, drafted for the person to send (`mail.replies` keeps sending to them), or not worth writing. It sets the next one as `followups.cadence` says (`--next`, `--last`; by default `follow_up_days` later, `follow_up_limit` in all).
 
 ## End of session
 

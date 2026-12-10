@@ -1,14 +1,15 @@
 import { readFileSync } from "node:fs";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { describeApplication, findDuplicate } from "../lib/applications.ts";
+import { describeApplication, findApplication, findDuplicate } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
-import { claimItem, enqueue, loadQueue, rankQueue, skipsByRule, syncQueue, updateItem, type QueueItem } from "../lib/queue.ts";
+import { claimItem, enqueue, loadQueue, skipsByRule, syncQueue, updateItem, type QueueItem } from "../lib/queue.ts";
 import { rel, resolvePerson } from "../lib/repo.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { DATE } from "../lib/schema.ts";
 import { normalizeUrl } from "../lib/text.ts";
+import { approvalOpen, closeExpiredHolds, startApplication, worklist } from "../lib/worklist.ts";
 
 /** An onboarding-catalog id: lowercase dotted words, such as prefs.travel or experience.years.python. */
 const CATALOG_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9<>-]+)+$/;
@@ -31,7 +32,9 @@ function resolveUrl(items: QueueItem[], ref: string): string {
 
 /**
  * Manages the posting queue: `add` refuses what is already queued or applied for and blocked employers; `next`
- * suggests an order with its reasons; `list` separates stale items. Both close items whose application moved on.
+ * suggests what to work, queued postings and unfinished applications alike (held ones whose time has come, ones
+ * started and left, follow-ups due), with its reasons; `list` separates stale items. Both close items whose
+ * application moved on or whose close date passed.
  */
 const command: Command = {
   name: "queue",
@@ -39,17 +42,17 @@ const command: Command = {
   usage: [
     "resumes queue add --url U [--company C] [--role R] [--source S] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--score N] [--pick] [--person p]",
     "resumes queue list [--rule <catalog-id>] [--person p]",
-    "resumes queue next [--count N] [--worker w] [--person p]",
+    "resumes queue next [--count N] [--all-due] [--worker w] [--person p]",
     "resumes queue skip --url U [--company C] [--role R] [--source S] --reason TEXT [--rule <catalog-id>] [--no-log] [--worker w] [--person p]",
     "resumes queue skip --from <file|-> [--no-log] [--worker w] [--person p]",
-    "resumes queue start <url|#> [--worker w] [--person p]",
+    "resumes queue start <url|#|application> [--worker w] [--person p]",
     "resumes queue done <url|#> --outcome submitted|skipped|held [--note TEXT] [--person p]",
     "resumes queue drop <url|#> [--note TEXT] [--person p]",
     "resumes queue reopen <url|#> [--note TEXT] [--person p]",
   ].join("\n       "),
   run(argv) {
     const [sub, ...rest] = argv;
-    const a = parseArgs(rest, ["pick", "no-log"]);
+    const a = parseArgs(rest, ["pick", "no-log", "all-due"]);
     const person = resolvePerson(flag(a, "person"));
     const worker = workerOf(flag(a, "worker"));
 
@@ -126,6 +129,8 @@ const command: Command = {
     if (sub === "list" || sub === "next") {
       const closed = syncQueue(person);
       if (closed) console.log(`closed ${closed} queue item(s): their application had moved on, or their close date had passed`);
+      const expired = closeExpiredHolds(person);
+      if (expired) console.log(`closed ${expired} held application(s): their posting's close date had passed`);
     }
 
     if (sub === "list" && flag(a, "rule")) {
@@ -156,16 +161,24 @@ const command: Command = {
     if (sub === "next") {
       // A suggested order with its reasons; any item may be taken first when there is a reason to.
       const count = Math.max(1, Number(flag(a, "count") ?? 1) || 1);
-      const ranked = rankQueue(person, undefined, worker).slice(0, count);
-      if (!ranked.length) {
-        console.log("queue is empty");
-        return 0;
-      }
-      for (const { item, why } of ranked) {
+      const { items: work, deferred } = worklist(person, { worker, all: has(a, "all-due") });
+      const waiting = !deferred ? "" : approvalOpen(person)
+        ? `${deferred} unfinished application(s) wait for the person's consent.standing-approval answer: ask for it first, since nothing can be sent without it`
+        : `${deferred} more unfinished application(s) are due after today's share: \`queue next --all-due\` hands them out once the leads run out`;
+      for (const w of work.slice(0, count)) {
+        if (w.kind !== "posting") {
+          console.log(`${w.line}\n  why: ${w.why.join("; ")}\n  do: ${w.act}`);
+          continue;
+        }
+        const { item, why, stale } = w.posting;
         console.log(`${fmt(item)}\n  why: ${why.join(", ")}`);
+        if (stale) console.log("  do: check that the posting is still open first; queue skip when it has closed");
         const app = findDuplicate(person, { url: item.url, source: item.source });
         if (app) console.log(`  application: ${rel(app.app.dir)} (${app.app.record?.status ?? "no record"}): continue it rather than starting another`);
       }
+      if (!work.length) console.log("nothing left to work: take the next search (searches next)");
+      else if (work.length > count) console.log(`${work.length - count} more to work after this`);
+      if (waiting) console.log(waiting);
       return 0;
     }
 
@@ -173,6 +186,19 @@ const command: Command = {
       const ref = a._[0];
       if (!ref) throw new Error(`queue ${sub} needs <url|#>`);
       const { items } = loadQueue(person);
+      const queued = items.some((i) => normalizeUrl(i.url) === normalizeUrl(ref)) || /^\d+$/.test(ref) ? items.find((i) => i.url === resolveUrl(items, ref)) : undefined;
+      const started = sub !== "start" || !queued ? null : queued.application ? findApplication(person, queued.application) : findDuplicate(person, { url: queued.url, source: queued.source })?.app ?? null;
+      if (sub === "start" && (!queued || started?.record?.status === "blocked")) {
+        // An unfinished application (held, or started and left) goes back to being this worker's work in progress.
+        const app = started ?? findApplication(person, ref);
+        const by = startApplication(person, app, worker);
+        if (by) {
+          console.error(`${rel(app.dir)} is being worked by ${by.worker ? `worker ${by.worker}` : "the unnamed worker"} (claimed ${by.claimed}); take something else (queue next)`);
+          return 1;
+        }
+        console.log(`started ${rel(app.dir)}${worker ? ` for worker ${worker}` : ""}: finish it with app submit, app hold, or app skip (a follow-up with app follow-up)`);
+        return 0;
+      }
       const url = resolveUrl(items, ref);
       if (sub === "reopen") {
         // A skipped or dropped posting comes back when what ruled it out has changed.
@@ -193,6 +219,8 @@ const command: Command = {
       if (sub === "done") {
         const outcome = flag(a, "outcome");
         if (!outcome || !["submitted", "skipped", "held"].includes(outcome)) throw new Error("queue done needs --outcome submitted|skipped|held");
+        // A hold lives on its application, which brings it back; without one the posting would be lost.
+        if (outcome === "held" && !findDuplicate(person, { url })) throw new Error("only an application can be held, so that it comes back: app new, then app hold; or leave the posting queued, or queue skip it");
         updateItem(person, url, { status: "done", outcome, note: flag(a, "note") });
         console.log(`done ${url} (${outcome})`);
         return 0;

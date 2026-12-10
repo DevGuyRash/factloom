@@ -84,17 +84,19 @@ test(
 
 test(
   "holds carry a kind and the answer they wait on; status groups them, and the answer names the holds it frees",
-  withFixture({ "shared/onboarding.md": "---\ntype: onboarding-catalog\n---\n\n# Onboarding catalog\n\n## Background\n\n### background.drug-screen (essential)\n- Ask: Willing to take a drug test?\n- Seen as: \"Are you willing to take a drug test?\"\n- Shape: yes / no\n- Policy: auto\n" }, async () => {
+  withFixture({ "shared/onboarding.md": "---\ntype: onboarding-catalog\n---\n\n# Onboarding catalog\n\n## Background\n\n### background.drug-screen (essential)\n- Ask: Willing to take a drug test?\n- Seen as: \"Are you willing to take a drug test?\"\n- Shape: yes / no\n- Policy: auto\n" }, async (fx) => {
+    // Nobody has answered the question yet.
+    fx.write("people/pat-lee/answers.md", "---\ntype: answers\nperson: pat-lee\n---\n\n# Answers\n");
     await app.run(["new", "--company", "Beta", "--role", "Engineer", "--person", "pat-lee"]);
     await app.run(["new", "--company", "Gamma", "--role", "Engineer", "--person", "pat-lee"]);
     await app.run(["hold", "beta_engineer", "--reason", "asks about drug testing", "--tried", "worked this posting's own form", "--kind", "answer", "--waits", "background.drug-screen", "--person", "pat-lee"]);
     await app.run(["hold", "gamma_engineer", "--reason", "new account needs a password", "--tried", "worked this posting's own form", "--kind", "account", "--person", "pat-lee"]);
     assert.throws(() => app.run(["hold", "gamma_engineer", "--reason", "x", "--tried", "worked this posting's own form", "--kind", "weather", "--person", "pat-lee"]), /--kind is one of/);
     const s = await output(() => status.run(["--person", "pat-lee"]));
-    assert.match(s, /held: 2\n {2}answer \(1\):\n {2}- .*Beta — Engineer.*\[waits on background\.drug-screen\]\n {2}account \(1\):\n {2}- .*Gamma/);
+    assert.match(s, /held: 2\n {2}to work again now: 0; 2 later, from .*\n {2}the person's answers that would free some: background\.drug-screen \(1\), accounts\.handling \(1\)\n {2}answer \(1\):\n {2}- .*Beta — Engineer.*\[waits on background\.drug-screen\] \[again .*\]\n {2}account \(1\):\n {2}- .*Gamma/);
     assert.match(await output(() => onboarding.run(["find", "Are you willing to submit to a drug test?", "--person", "pat-lee"])), /^background\.drug-screen \(auto, match/);
     const answered = await output(() => onboarding.run(["answer", "background.drug-screen", "Yes", "--person", "pat-lee"]));
-    assert.match(answered, /held applications waiting on background\.drug-screen: .*beta_engineer/);
+    assert.match(answered, /frees 1 held application\(s\) waiting on background\.drug-screen; queue next hands them out: .*beta_engineer/);
     assert.doesNotMatch(answered, /gamma/);
   }),
 );

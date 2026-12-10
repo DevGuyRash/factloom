@@ -61,7 +61,7 @@ export type ApplicationDetails = {
   start_date?: string;
   started?: string;
 };
-export const APPLICATION_EVENT_KINDS = ["created", "details-updated", "contacted", "submitted", "held", "skipped", "reopened", "pending-resolved", "interview-scheduled", "interview-rescheduled", "interview-cancelled", "interview-attended", "hired", "start-scheduled", "started", "note"] as const;
+export const APPLICATION_EVENT_KINDS = ["created", "details-updated", "contacted", "submitted", "held", "skipped", "reopened", "followed-up", "pending-resolved", "interview-scheduled", "interview-rescheduled", "interview-cancelled", "interview-attended", "hired", "start-scheduled", "started", "note"] as const;
 /** Attributed feedback is input to reconciliation, never a proven hiring cause or an automatic edit. */
 export const OUTCOME_FEEDBACK_RECONCILIATION = {
   generic: "no-change-required", visibility: "recover-supported-evidence", specific: "review-feedback",

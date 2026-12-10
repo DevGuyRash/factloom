@@ -34,9 +34,8 @@ export function saveEmployers(person: string, items: EmployerItem[], root = repo
  * is a shorter or longer form of it by whole leading words, so a block on "SWCA Environmental
  * Consultants" also catches "SWCA" (while "Meta" does not catch "Metabolic Labs"). Null when none.
  */
-export function findEmployer(person: string, name: string, root = repoRoot()): EmployerItem | null {
+export function findEmployer(person: string, name: string, root = repoRoot(), items = loadEmployers(person, root).items): EmployerItem | null {
   const key = normalizeCompany(name);
-  const items = loadEmployers(person, root).items;
   return items.find((e) => normalizeCompany(e.company) === key) ?? items.find((e) => sameEmployer(e.company, name)) ?? null;
 }
 

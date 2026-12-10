@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { peek } from "./frontmatter.ts";
+import { peek, typeOf } from "./frontmatter.ts";
 import type { DocType } from "./schema.ts";
 
 /** Repository root: RESUMES_ROOT when set (tests, other checkouts), else the checkout holding these tools. */
@@ -47,7 +47,7 @@ export function walkMarkdown(dir: string, opts: { includeArchive?: boolean } = {
 
 /** Markdown files under `dir` whose frontmatter `type` matches. */
 export function findByType(dir: string, type: DocType): string[] {
-  return walkMarkdown(dir).filter((p) => peek(p)?.type === type);
+  return walkMarkdown(dir).filter((p) => typeOf(p) === type);
 }
 
 /** The single document of `type` in a person's directory, or null. */

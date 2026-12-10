@@ -12,22 +12,18 @@ import { claimFor, updateFor } from "../lib/queue.ts";
 import { findByType, rel, repoRoot, resolvePerson, stamp, today } from "../lib/repo.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { applicationNotePlacement, appendEvent, DETAILS_USAGE, detailsFromArgs, eventDate, onFromArgs, writeApplicationNote } from "../lib/application-history.ts";
-import { loadAnswers, loadKeptAnswers, openCoreQuestions, sessionAnswersPath } from "../lib/catalog.ts";
+import { loadAnswers, openCoreQuestions, sessionAnswersPath } from "../lib/catalog.ts";
 import { agentDirected, quotedForRecord } from "../lib/page-content.ts";
 import { requireScamClear } from "../lib/scam.ts";
 import { writeSessionAnswers } from "./onboarding.ts";
 import { clearFromMemory } from "../lib/verified-employers.ts";
 import { wasSent } from "../lib/stats.ts";
+import { addDays, answerLookup, grantsLeave, HOLD_KINDS, holdDates, settles, waitsOn } from "../lib/holds.ts";
+import { closeHeld, reopenApplication } from "../lib/worklist.ts";
 import { normalizeAt } from "../lib/when.ts";
 import { DATE, APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } from "../lib/schema.ts";
 import { parseWhen } from "../lib/when.ts";
 import { associateSubmissionArtifact, freezeSubmissionArtifact, validateApplication, withArtifactLock } from "../lib/tailored-artifact.ts";
-
-function addDays(date: string, days: number): string {
-  const d = new Date(`${date}T00:00:00`);
-  d.setDate(d.getDate() + days);
-  return d.toLocaleDateString("en-CA");
-}
 
 /** Appends a dated line to Notes, applying a frontmatter patch (a key set to undefined is removed). */
 function note(app: Application, line: string, patch: Record<string, unknown> = {}, event: Partial<ApplicationEvent> = {}, answersFile?: string) {
@@ -53,9 +49,6 @@ function withAnswers(body: string, file: string | undefined): string {
 }
 
 
-/** Kinds of hold, so the waiting list groups what the person must do and retries know what to look for. */
-const HOLD_KINDS = ["answer", "person-step", "account", "captcha", "upload", "site", "confirmation", "other"] as const;
-
 /**
  * What to do with the tabs a posting opened once its outcome is recorded: the record keeps every link, so closing
  * them loses nothing. A form left ready for the person's confirmation may keep its tab while they are there to give it.
@@ -72,12 +65,6 @@ function closeTabs(record: { url?: unknown; source?: unknown }, kind?: string): 
 const SCREENING_ANSWERS = ["work-auth.us-authorized", "work-auth.sponsorship", "prefs.work-arrangement", "prefs.travel", "prefs.schedule", "prefs.schedule.weekends", "availability.start", "comp.minimum", "employment.type", "prefs.constraints"];
 const clip = (text: string) => { const one = text.replace(/\s+/g, " ").trim(); return one.length > 140 ? `${one.slice(0, 137)}...` : one; };
 
-/** Whether the person's answers hand sign-ins and new accounts to the agent (`accounts.handling` names the agent). */
-function accountsHandedToAgent(person: string): boolean {
-  const answer = loadAnswers(sessionAnswersPath(person)).get("accounts.handling")?.answer ?? loadKeptAnswers(person).get("accounts.handling")?.answer ?? "";
-  return /\bagent\b/i.test(answer);
-}
-
 const label = (app: Application) => `${app.record?.company ?? "?"} — ${app.record?.role ?? "?"}`;
 
 /**
@@ -92,11 +79,12 @@ const command: Command = {
   summary: "Record applications, employer details, contacts, milestones, and notes",
   usage: [
     `resumes app new --company <name> --role <title> [--url U] [--source S] [--site Z] [--requisition R] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N] [--pay-max N] [--pay-period ${PAY_PERIOD_USAGE}] [--distinct-from <dir> --because TEXT] [--worker w] [--person p] ${DETAILS_USAGE}`,
-    "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--no-tailor TEXT] [--no-letter TEXT] [--worker w] [--person p]",
+    "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf>] [--no-tailor TEXT] [--no-letter TEXT] [--not-asked <catalog-id,...>] [--not-sent TEXT] [--approved TEXT] [--worker w] [--person p]",
     "resumes app submit <dir> [--confirmation TEXT] [--proof <file>] [--answers <file|->] [--follow-up <days|YYYY-MM-DD>] [--on <date>] [--no-log] [--worker w] [--person p]",
-    "resumes app hold <dir> --reason TEXT --tried TEXT [--refused TEXT] [--retry TEXT] [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--worker w] [--person p]",
+    "resumes app hold <dir> --reason TEXT --tried TEXT [--refused TEXT] [--unsettled TEXT] [--retry TEXT] [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--worker w] [--person p]",
     "resumes app resolve <dir> [--note TEXT] [--no-log] [--person p]",
     "resumes app skip <dir> --reason TEXT [--rule <catalog-id>] [--no-log] [--worker w] [--person p]",
+    "resumes app follow-up <dir> [--sent TEXT] [--drafted] [--none TEXT] [--next <days|YYYY-MM-DD>] [--last] [--no-log] [--worker w] [--person p]",
     "resumes app reopen <dir> --reason TEXT [--person p]",
     'resumes app note <dir> "<text>" [--on <date|datetime>] [--person p]',
     "resumes app details <dir> " + DETAILS_USAGE + " [--note TEXT] [--person p]",
@@ -105,11 +93,11 @@ const command: Command = {
   ].join("\n       "),
   run(argv) {
     const [sub, ...rest] = argv;
-    const a = parseArgs(rest, ["no-log"]);
+    const a = parseArgs(rest, ["no-log", "drafted", "last"]);
     const person = resolvePerson(flag(a, "person"));
     const worker = workerOf(flag(a, "worker"));
     // Settle whose run log the outcome goes to before any record changes, so a refusal never leaves a half-recorded step.
-    if (!has(a, "no-log") && ["new", "submitting", "submit", "hold", "skip"].includes(sub ?? "")) logWorker(person, worker);
+    if (!has(a, "no-log") && ["new", "submitting", "submit", "hold", "skip", "follow-up"].includes(sub ?? "")) logWorker(person, worker);
     const log = (kind: "applied" | "held" | "skipped" | "note", message: string) => {
       if (!has(a, "no-log")) logEvent(person, kind, message, undefined, worker);
     };
@@ -219,13 +207,29 @@ const command: Command = {
       if (data.person !== person) throw new Error("application record owner does not match this person");
       requireScamClear(data, "Marking a submit click");
       if (wasSent(data)) throw new Error("this application already has sent history; never record another submit click");
+      // A second click can send it twice: the first one is looked up before anything is clicked again.
+      const notSent = flag(a, "not-sent")?.trim();
+      if (data.submit_clicked && !notSent) {
+        console.error(`${rel(app.dir)} was already clicked at ${data.submit_clicked} and never recorded: look for a confirmation on the site and in the mail. If it went through, record it with app submit; if it did not, pass --not-sent "<where you looked and what shows it was not sent>".`);
+        return 1;
+      }
       const artifact = flag(a, "artifact");
       if (has(a, "artifact") && !artifact?.trim()) throw new Error("--artifact needs the selected uploaded DOCX/PDF file");
       // What goes out is the person's best application: their onboarding settled, a resume tailored to the posting,
       // and a cover letter. Sending without either says why, and the reason stays in the record.
       const missing: string[] = [];
-      const essentials = openCoreQuestions(person).filter((q) => q.essential).map((q) => q.id);
-      if (essentials.length) missing.push(`the person's essential onboarding answers are open (${essentials.join(", ")}): settle them (onboarding answer), or hold this application with --kind answer`);
+      // An open question stops the forms that ask it, not every form; the standing approval covers them all.
+      const notAsked = new Set((flag(a, "not-asked") ?? "").split(",").map((id) => id.trim()).filter((id) => id && id !== "consent.standing-approval"));
+      const openEssentials = openCoreQuestions(person).filter((q) => q.essential).map((q) => q.id);
+      const essentials = openEssentials.filter((id) => !notAsked.has(id)), waived = openEssentials.filter((id) => notAsked.has(id));
+      if (essentials.length) missing.push(`the person's essential onboarding answers are open (${essentials.join(", ")}): settle them (onboarding answer); for the ones this form does not ask, pass --not-asked <id,...>; when it asks one, hold it with --kind answer --waits <id>`);
+      // An approval that keeps a say in each application is asked for each one.
+      const approval = answerLookup(person)("consent.standing-approval"), approved = flag(a, "approved")?.trim();
+      if (approval && !settles("consent.standing-approval", approval) && !approved) {
+        missing.push(grantsLeave(approval) === false
+          ? `the person approves each application themselves (consent.standing-approval): pass --approved "<their words for this one>", or hold it with --kind confirmation until they give them`
+          : `consent.standing-approval does not say plainly whether you may send without asking: record it from the person's words (onboarding answer consent.standing-approval "<their words>" --grants yes|no)`);
+      }
       for (const field of ["no-tailor", "no-letter"]) if (has(a, field) && !flag(a, field)?.trim()) throw new Error(`--${field} needs the reason`);
       const untailored = flag(a, "no-tailor") ?? (data.untailored_reason as string | undefined);
       const noLetter = flag(a, "no-letter") ?? (data.no_letter_reason as string | undefined);
@@ -242,7 +246,7 @@ const command: Command = {
       }
       withArtifactLock(app.dir, () => {
         const submission_artifact = freezeSubmissionArtifact(app.dir, data, artifact);
-        writeDoc(app.recordPath!, { ...data, submission_artifact, submit_clicked: data.submit_clicked ?? stamp(), updated: today(), ...(untailored ? { untailored_reason: untailored } : {}), ...(noLetter ? { no_letter_reason: noLetter } : {}) }, body);
+        writeDoc(app.recordPath!, { ...data, submission_artifact, submit_clicked: stamp(), ...(notSent ? { not_sent_check: notSent } : {}), ...(approved ? { approved_by_person: approved } : {}), ...(waived.length ? { questions_not_asked: waived } : {}), updated: today(), ...(untailored ? { untailored_reason: untailored } : {}), ...(noLetter ? { no_letter_reason: noLetter } : {}) }, body);
       });
       log("note", `submitting ${label(app)}`);
       console.log(`${rel(app.dir)}: submit marked; run app submit as soon as the site confirms`);
@@ -319,10 +323,22 @@ const command: Command = {
       const tried = flag(a, "tried");
       const retry = flag(a, "retry");
       if (has(a, "retry") && !retry) throw new Error("--retry needs the condition that reopens the application");
+      // A hold that waits on an answer names it, so the answer brings the application back by itself.
+      if (kind === "answer" && !waits) throw new Error('a hold for an answer needs --waits <catalog-id>: the question as one for any employer (onboarding find "<question as asked>"), so that answering it once frees every application that waits on it');
+      const answers = answerLookup(person);
+      const id = waitsOn({ ...record, hold_kind: kind, waits_on: waits });
+      const refused = flag(a, "refused")?.trim(), unsettled = flag(a, "unsettled")?.trim();
+      // A sign-in, sign-up, or emailed code the person handed to the agent is attempted, and held only on a refusal.
+      if (kind === "account" && !refused && !unsettled && settles("accounts.handling", answers("accounts.handling"))) {
+        throw new Error('accounts.handling hands sign-ins and new accounts to you: attempt the sign-in or sign-up (and read the emailed code when mail.verification is yours), and hold only with --refused "<what your host or the site said when it refused, or that no mail route works>", or with --unsettled "<the part their answer keeps for them>"');
+      }
+      if (id && !refused && !unsettled && settles(id, answers(id))) {
+        throw new Error(`${id} is already answered (onboarding find, or the session's answers): use the answer and finish the application. Hold only for what it leaves open, with --unsettled "<what this form needs that the answer does not cover>"`);
+      }
       if (wasSent(record)) {
         // Sent, with a step still to come (an assessment, an account at the employer): it stays submitted, and keeps
         // what the step waits on, so an answer that settles it points back here.
-        note(app, `pending — ${reason}${due ? ` (due ${due})` : ""}`, { pending: reason, pending_kind: kind, pending_waits_on: waits, due }, {}, answersFile);
+        note(app, `pending — ${reason}${due ? ` (due ${due})` : ""}`, { pending: reason, pending_kind: kind, pending_waits_on: waits, pending_unsettled: unsettled, pending_refused: refused, pending_since: today(), step_claim: undefined, due }, {}, answersFile);
         log("note", `${label(app)}: sent, pending ${reason}${due ? ` (due ${due})` : ""}`);
         console.log(`${rel(app.dir)} stays ${status}; pending: ${reason}${due ? ` (due ${due})` : ""}`);
         return 0;
@@ -330,12 +346,18 @@ const command: Command = {
       // A hold costs the person an application, so it records what was attempted on this posting itself: a blocker
       // seen on another posting, or earlier, is a reason to try this one, not a reason to hold it.
       if (!tried) throw new Error('app hold needs --tried "<what you attempted on this posting: the route, the method, the retry>". A blocker recorded on another posting or an earlier activation is not an attempt on this one: try this posting first.');
-      // A sign-in, sign-up, or emailed code the person handed to the agent is attempted, and held only on a refusal.
-      const refused = flag(a, "refused")?.trim();
-      if (kind === "account" && accountsHandedToAgent(person) && !refused) {
-        throw new Error('accounts.handling hands sign-ins and new accounts to you: attempt the sign-in or sign-up (and read the emailed code when mail.verification is yours), and hold only with --refused "<what your host or the site said when it refused, or that no mail route works>"');
+      const tries = `tried: ${tried}${refused ? `; refused: ${refused}` : ""}${unsettled ? `; not settled by ${id}: ${unsettled}` : ""}`;
+      note(app, `held — ${reason}${due ? ` (due ${due})` : ""}; ${tries}${retry ? `; retry when: ${retry}` : ""}`, { status: "blocked", hold_kind: kind, waits_on: waits, due, hold_tried: tried, retry_when: retry, hold_refused: refused, hold_unsettled: unsettled }, { kind: "held", status: "blocked" }, answersFile);
+      // Every hold ends: after `hold_limit` tries on different days, the application closes instead of waiting on.
+      const days = holdDates(loadRecord(app).data).length;
+      // One whose submit was clicked may have been sent, so it stays open until someone has checked.
+      if (kind !== "captcha" && !record.submit_clicked && days >= loadPipelineConfig().hold_limit) {
+        closeHeld(person, app, `still blocked after ${days} tries: ${reason}`);
+        log("skipped", `${label(app)}: still blocked after ${days} tries: ${reason}`);
+        console.log(`closed ${rel(app.dir)} as skipped: still blocked after ${days} tries (app reopen brings it back)`);
+        console.log(closeTabs(record));
+        return 0;
       }
-      note(app, `held — ${reason}${due ? ` (due ${due})` : ""}; tried: ${tried}${refused ? `; refused: ${refused}` : ""}${retry ? `; retry when: ${retry}` : ""}`, { status: "blocked", hold_kind: kind, waits_on: waits, due, hold_tried: tried, retry_when: retry, ...(refused ? { hold_refused: refused } : {}) }, { kind: "held", status: "blocked" }, answersFile);
       // The record now carries the posting; its queue entry is done, so it does not come back from `queue next`.
       updateFor(person, loadRecord(app).data, { status: "done", outcome: "held", note: reason, application: app.name });
       log("held", `${label(app)}: ${reason} (tried: ${tried})${due ? ` (due ${due})` : ""}`);
@@ -364,11 +386,43 @@ const command: Command = {
       const reason = flag(a, "reason");
       if (!dirArg || !reason) throw new Error("app reopen needs <dir> --reason TEXT");
       const app = findApplication(person, dirArg);
-      requireScamClear(loadRecord(app).data, "Reopening an application");
-      const status = loadRecord(app).data.status;
-      if (status !== "skipped" && status !== "blocked") throw new Error(`${rel(app.dir)} is ${status}; only skipped or held applications reopen`);
-      note(app, `reopened — ${reason}`, { status: "drafted", hold_kind: undefined, waits_on: undefined, skip_rule: undefined, due: undefined }, { kind: "reopened", status: "drafted" });
+      reopenApplication(app, reason);
       console.log(`reopened ${rel(app.dir)}: ${reason}`);
+      return 0;
+    }
+
+    if (sub === "follow-up") {
+      // What became of a follow-up that was due: sent, drafted for the person to send, or nobody to write to.
+      const dirArg = a._[0];
+      const sent = flag(a, "sent")?.trim(), none = flag(a, "none")?.trim(), drafted = has(a, "drafted");
+      if (!dirArg || [sent, none, drafted].filter(Boolean).length !== 1) throw new Error('app follow-up needs <dir> and one of --sent "<to whom, how>", --drafted, or --none "<why>"');
+      const next = flag(a, "next");
+      if (has(a, "next") && !(next && (DATE.test(next) || /^\d+$/.test(next)))) throw new Error("--next takes a number of days or a YYYY-MM-DD date");
+      const app = findApplication(person, dirArg);
+      const { data } = loadRecord(app);
+      if (data.status !== "submitted") throw new Error(`${rel(app.dir)} is ${data.status}; only a sent application without an answer is followed up`);
+      if (!none) requireScamClear(data, "Following up");
+      if (none) {
+        note(app, `no follow-up — ${none}`, { follow_up: undefined, step_claim: undefined });
+        console.log(`${rel(app.dir)}: no follow-up (${none})`);
+        return 0;
+      }
+      if (sent && data.pending === "send the drafted follow-up") {
+        // The draft was this follow-up, already counted and dated: sending it finishes the step.
+        note(app, `drafted follow-up sent — ${sent}`, { pending: undefined, pending_kind: undefined, pending_since: undefined, step_claim: undefined }, { kind: "pending-resolved" });
+        console.log(`${rel(app.dir)}: drafted follow-up sent — ${sent}; ${data.follow_up ? `next follow-up ${data.follow_up}` : "no further follow-up"}`);
+        return 0;
+      }
+      // Two workers handed the same follow-up, or one that lost its place, must not write to someone twice in a day.
+      if (!none && Array.isArray(data.events) && data.events.some((e) => e?.kind === "followed-up" && e.on?.slice(0, 10) === today())) throw new Error(`${rel(app.dir)} was already followed up today; the next one is ${data.follow_up ?? "none"}`);
+      const cfg = loadPipelineConfig();
+      const count = (Array.isArray(data.events) ? data.events.filter((e) => e?.kind === "followed-up").length : 0) + 1;
+      const last = has(a, "last") || (!next && count >= cfg.follow_up_limit);
+      const followUp = last ? undefined : next && DATE.test(next) ? next : addDays(today(), next ? Number(next) : cfg.follow_up_days);
+      const what = sent ? `follow-up ${count} sent — ${sent}` : `follow-up ${count} drafted for the person to send`;
+      note(app, what, { follow_up: followUp, step_claim: undefined, ...(drafted && !data.pending ? { pending: "send the drafted follow-up", pending_kind: "person-step", pending_since: today() } : {}) }, { kind: "followed-up" });
+      log("note", `${label(app)}: ${what}`);
+      console.log(`${rel(app.dir)}: ${what}; ${followUp ? `next follow-up ${followUp}` : "no further follow-up"}`);
       return 0;
     }
 
@@ -381,7 +435,7 @@ const command: Command = {
       if (!wasSent(data) || !data.pending) throw new Error(`${rel(app.dir)} has no pending step to resolve (a held application is finished with app reopen or app submit)`);
       const done = String(data.pending);
       const text = flag(a, "note");
-      note(app, `pending step done — ${done}${text ? ` — ${text}` : ""}`, { pending: undefined, pending_kind: undefined, pending_waits_on: undefined, due: undefined }, { kind: "pending-resolved" });
+      note(app, `pending step done — ${done}${text ? ` — ${text}` : ""}`, { pending: undefined, pending_kind: undefined, pending_waits_on: undefined, pending_unsettled: undefined, pending_refused: undefined, pending_since: undefined, step_claim: undefined, due: undefined }, { kind: "pending-resolved" });
       log("note", `${label(app)}: pending step done, ${done}`);
       console.log(`${rel(app.dir)}: pending step done (${done})`);
       return 0;
@@ -403,7 +457,7 @@ const command: Command = {
       const [dirArg, kind] = a._;
       if (!dirArg || !kind) throw new Error(`app event needs <dir> <kind> (for example contacted or interview-attended; known: ${APPLICATION_EVENT_KINDS.join(", ")})`);
       // Lifecycle state changes have their own commands so status, reminders, and queue stay in sync.
-      if (["created", "details-updated", "submitted", "held", "skipped", "reopened", "pending-resolved", "interview-scheduled", "interview-rescheduled", "interview-cancelled", "start-scheduled", ...OUTCOME_STATUS].includes(kind)) throw new Error("use app new/details/submit/hold/skip/reopen/resolve or outcome for this lifecycle event");
+      if (["created", "details-updated", "submitted", "held", "skipped", "reopened", "followed-up", "pending-resolved", "interview-scheduled", "interview-rescheduled", "interview-cancelled", "start-scheduled", ...OUTCOME_STATUS].includes(kind)) throw new Error("use app new/details/submit/hold/skip/reopen/resolve or outcome for this lifecycle event");
       const app = findApplication(person, dirArg);
       const { data } = loadRecord(app);
       const on = onFromArgs(a);
