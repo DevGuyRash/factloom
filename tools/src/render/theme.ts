@@ -130,14 +130,19 @@ export const DEFAULT_THEME = "classic-blue";
 /** Where theme files are looked up, most specific first. */
 export const themeDirs = (root = repoRoot(), person?: string): string[] => searchDirs("templates/themes", root, person);
 
-/** The file for theme `name`, or undefined. */
-export function themePath(name: string, root = repoRoot(), person?: string): string | undefined {
-  for (const dir of themeDirs(root, person)) {
+/** Existing paths in the same precedence order used to load a theme. */
+function* themePaths(name: string, dirs: string[]): Generator<string> {
+  for (const dir of dirs) {
     for (const ext of THEME_EXTENSIONS) {
       const p = join(dir, `${name}${ext}`);
-      if (existsSync(p)) return p;
+      if (existsSync(p)) yield p;
     }
   }
+}
+
+/** The file for theme `name`, or undefined. */
+export function themePath(name: string, root = repoRoot(), person?: string): string | undefined {
+  for (const path of themePaths(name, themeDirs(root, person))) return path;
   return undefined;
 }
 
@@ -285,27 +290,32 @@ export type ThemeInfo = { name: string; path: string; description: string; layou
 
 /** Every theme visible to `person`, with where it comes from; `shadows` lists the files it overrides. */
 export function listThemes(root = repoRoot(), person?: string): ThemeInfo[] {
-  const seen = new Map<string, ThemeInfo>();
-  for (const dir of themeDirs(root, person)) {
+  const dirs = themeDirs(root, person);
+  const discovered = new Map<string, string[]>();
+  for (const dir of dirs) {
     if (!existsSync(dir)) continue;
     for (const f of readdirSync(dir).sort()) {
       const ext = THEME_EXTENSIONS.find((e) => f.endsWith(e));
       if (!ext) continue;
       const name = basename(f, ext);
-      const path = join(dir, f);
-      const prior = seen.get(name);
-      if (prior) { prior.shadows.push(path); continue; }
-      let info = { description: "", layout: "flow", ats: "safe" };
-      try {
-        const raw = rawTheme(name, root, person);
-        info = { description: String(raw.description ?? ""), layout: String(raw.layout ?? "flow"), ats: String(raw.ats ?? "safe") };
-      } catch (e) {
-        info.description = `(cannot load: ${e instanceof Error ? e.message.split("\n")[0] : String(e)})`;
-      }
-      seen.set(name, { name, path, ...info, shadows: [] });
+      const paths = discovered.get(name) ?? [];
+      paths.push(join(dir, f));
+      discovered.set(name, paths);
     }
   }
-  return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return [...discovered].map(([name, entries]) => {
+    const candidates = [...themePaths(name, dirs)];
+    // Keep a discoverable but unusable theme (such as a dangling symlink) visible with its error.
+    const [path, ...shadows] = candidates.length ? candidates : entries;
+    let info = { description: "", layout: "flow", ats: "safe" };
+    try {
+      const raw = rawTheme(name, root, person);
+      info = { description: String(raw.description ?? ""), layout: String(raw.layout ?? "flow"), ats: String(raw.ats ?? "safe") };
+    } catch (e) {
+      info.description = `(cannot load: ${e instanceof Error ? e.message.split("\n")[0] : String(e)})`;
+    }
+    return { name, path, ...info, shadows };
+  }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** A palette name or hex value, as the 6-digit hex Word needs. */
