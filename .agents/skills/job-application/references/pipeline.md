@@ -113,7 +113,7 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
      the reason with what was tried on this posting (`--tried`, required: a blocker seen elsewhere is not
      an attempt here), what refused it (`--refused`, required for `--kind account` while `accounts.handling`
      hands accounts to the agent), and what reopens it (`--retry`). It closes the matching queue item as held;
-     `onboarding answer <catalog-id>` later names the holds it frees. `status` lists upload and site holds to retry once per activation when the site is open.
+     `onboarding answer <catalog-id>` later names the holds it frees. `status` lists upload and site holds to retry once per activation.
      For CAPTCHA holds it shows the retry condition, when recorded. On an
      application already submitted it records the step still pending and keeps it submitted.
    - `app submit`, `app hold`, and `app skip` end by naming the posting's tabs to close.
