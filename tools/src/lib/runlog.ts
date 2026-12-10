@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { existsSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { peek, readDoc, stringify } from "./frontmatter.ts";
 import { withFileLock } from "./lock.ts";
@@ -7,7 +7,8 @@ import { personDir, repoRoot } from "./repo.ts";
 import { renderTemplate } from "./templates.ts";
 
 export type RunCounts = { submitted: number; held: number; skipped: number; errors: number };
-export type RunLogDoc = { type: "run-log"; person: string; worker?: string; started: string; ended?: string; status: "running" | "finished"; counts: RunCounts };
+type BreakerAlert = { id: string; status: "pending" | "accepted" };
+export type RunLogDoc = { type: "run-log"; person: string; worker?: string; started: string; ended?: string; status: "running" | "finished"; counts: RunCounts; breaker_alert?: BreakerAlert };
 
 export const runsDir = (person: string, root = repoRoot()) => join(personDir(person, root), "runs");
 
@@ -19,19 +20,21 @@ function withRunLock<T>(person: string, root: string, work: () => T): T {
 }
 
 // Readers outside the lock see either complete version, never a truncated document.
-function writeRunText(path: string, text: string): void {
+function writeRunText(path: string, text: string, preserveTimes = false): void {
   const temporary = join(dirname(path), `.${basename(path)}.${randomUUID()}.local.tmp`);
   try {
-    const mode = existsSync(path) ? statSync(path).mode & 0o777 : 0o600;
+    const existing = existsSync(path) ? statSync(path) : null;
+    const mode = existing ? existing.mode & 0o777 : 0o600;
     writeFileSync(temporary, text, { flag: "wx", mode });
+    if (preserveTimes && existing) utimesSync(temporary, existing.atimeMs / 1000, existing.mtimeMs / 1000);
     renameSync(temporary, path);
   } finally {
     rmSync(temporary, { force: true });
   }
 }
 
-function writeRunDoc(path: string, data: RunLogDoc, body: string): void {
-  writeRunText(path, stringify(data, body));
+function writeRunDoc(path: string, data: RunLogDoc, body: string, preserveTimes = false): void {
+  writeRunText(path, stringify(data, body), preserveTimes);
 }
 
 function stamp(d = new Date()): string {
@@ -123,35 +126,42 @@ export function startRun(person: string, root = repoRoot(), worker: string | und
 /** A capability a run needs (the browser connection, the mailbox, uploads): a short lowercase word, such as `browser`. */
 export const CAPABILITY = /^[a-z][a-z0-9-]{0,39}$/;
 
-export type Streak = { capability: string; count: number; lastAt: Date; alerted: boolean };
+type Failures = { capability: string; count: number; lastAt: Date };
+export type Streak = Failures & { alertId: string; alertStatus: "none" | BreakerAlert["status"] };
 export type Backoff = Streak & { until: Date };
+export type BreakerConfig = { capability_failure_limit: number; capability_backoff_minutes: number; capability_backoff_max_minutes: number };
 
 const LOG_LINE = /^- (\d{4}-\d{2}-\d{2}T[\d:.]+Z) \[([a-z]+)(?::([a-z][a-z0-9-]*))?\] (.*)$/;
-const ALERT = "capability alert: ";
 
 /**
  * The failures of one capability that end the worker's log, newest first, across its logs: error lines logged with
  * `run log --kind error --capability <name>`, until an outcome (applied, held, skipped) or any other error. Notes
- * between them do not break the streak; a capability alert note among them says the person was told.
+ * between them do not break the streak and never prove a notification was accepted.
  */
 export function capabilityStreak(person: string, worker: string | undefined, root = repoRoot()): Streak | null {
-  let streak: Streak | null = null;
-  // Alerts noted since the streak's last break, newest first: an alert follows the failures it reports.
-  const alerts = new Set<string>();
-  const done = () => (streak ? { ...streak, alerted: alerts.has(streak.capability) } : null);
+  let streak: Failures | null = null;
+  let oldest: { file: string; line: number; at: string } | undefined;
+  const alerts = new Map<string, BreakerAlert["status"]>();
+  const done = () => {
+    if (!streak || !oldest) return null;
+    // Use the oldest error, not the current count or latest failure: more failures extend this same streak.
+    const alertId = createHash("sha256").update(JSON.stringify([person, worker, streak.capability, oldest])).digest("hex");
+    return { ...streak, alertId, alertStatus: alerts.get(alertId) ?? "none" } satisfies Streak;
+  };
   for (const path of [...workerRuns(person, worker, root)].reverse()) {
-    const lines = readDoc<RunLogDoc>(path).body.split("\n").reverse();
-    for (const line of lines) {
-      const m = line.match(LOG_LINE);
+    const { data, body } = readDoc<RunLogDoc>(path);
+    const alert = data.breaker_alert;
+    if (alert && (alert.status === "pending" || alert.status === "accepted") && !alerts.has(alert.id)) alerts.set(alert.id, alert.status);
+    const lines = body.split("\n");
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const m = lines[i].match(LOG_LINE);
       if (!m) continue;
-      const [, at, kind, capability, text] = m;
-      if (kind === "note") {
-        if (text.startsWith(ALERT)) alerts.add(text.slice(ALERT.length).split(" ")[0]);
-        continue;
-      }
+      const [, at, kind, capability] = m;
+      if (kind === "note") continue;
       if (kind !== "error" || !capability || (streak && capability !== streak.capability)) return done();
       if (streak) streak.count++;
-      else streak = { capability, count: 1, lastAt: new Date(at), alerted: false };
+      else streak = { capability, count: 1, lastAt: new Date(at) };
+      oldest = { file: basename(path), line: i, at };
     }
   }
   return done();
@@ -161,7 +171,7 @@ export function capabilityStreak(person: string, worker: string | undefined, roo
  * The backoff a worker owes after `capability_failure_limit` failures in a row: `capability_backoff_minutes` from the
  * last failure, doubling with each failure past the limit up to `capability_backoff_max_minutes`. Null when none is due.
  */
-export function capabilityBackoff(streak: Streak | null, cfg: { capability_failure_limit: number; capability_backoff_minutes: number; capability_backoff_max_minutes: number }, now = Date.now()): Backoff | null {
+export function capabilityBackoff<T extends Failures>(streak: T | null, cfg: BreakerConfig, now = Date.now()): (T & { until: Date }) | null {
   if (!streak || streak.count < cfg.capability_failure_limit) return null;
   const minutes = Math.min(cfg.capability_backoff_minutes * 2 ** (streak.count - cfg.capability_failure_limit), cfg.capability_backoff_max_minutes);
   const until = new Date(streak.lastAt.getTime() + minutes * 60000);
@@ -173,12 +183,12 @@ export type RunStartResult =
   | { started: false; active: { path: string; lastWrite: Date } }
   | { started: false; backoff: Backoff };
 
-export type StartOptions = { takeover?: boolean; retryNow?: boolean; breaker?: Parameters<typeof capabilityBackoff>[1] };
+export type StartOptions = { takeover?: boolean; retryNow?: boolean; breaker?: BreakerConfig };
 
 /**
  * Checks the worker's recent activity and opens its log under the same lock, so only one activation of a worker
  * enters. A worker whose run keeps failing on one capability backs off first: the activation is refused without
- * touching the browser, and the first refusal of a streak notes that the person is to be told, once.
+ * touching the browser, and the first refusal records a pending alert without attempting a send.
  */
 export function tryStartRun(person: string, minutes: number, takeover: boolean | StartOptions = false, root = repoRoot(), worker: string | undefined = workerOf()): RunStartResult {
   const opts: StartOptions = typeof takeover === "boolean" ? { takeover } : takeover;
@@ -186,10 +196,8 @@ export function tryStartRun(person: string, minutes: number, takeover: boolean |
     if (opts.breaker && !opts.retryNow) {
       const backoff = capabilityBackoff(capabilityStreak(person, worker, root), opts.breaker);
       if (backoff) {
-        const path = workerRuns(person, worker, root).at(-1);
-        if (!backoff.alerted && path) {
-          const { data, body } = readDoc<RunLogDoc>(path);
-          writeRunDoc(path, data, `${body}- ${new Date().toISOString()} [note] ${ALERT}${backoff.capability} failed ${backoff.count} times in a row; backing off until ${backoff.until.toISOString()}\n`);
+        if (backoff.alertStatus === "none" && writeBreakerAlert(person, worker, root, { id: backoff.alertId, status: "pending" })) {
+          backoff.alertStatus = "pending";
         }
         return { started: false, backoff };
       }
@@ -197,6 +205,37 @@ export function tryStartRun(person: string, minutes: number, takeover: boolean |
     const active = activeRun(person, minutes, root, Date.now(), worker);
     if (active && !opts.takeover) return { started: false, active };
     return { started: true, path: startRunUnlocked(person, root, worker) };
+  });
+}
+
+/** Called only under the person's run-log lock. */
+function writeBreakerAlert(person: string, worker: string | undefined, root: string, alert: BreakerAlert): boolean {
+  const path = workerRuns(person, worker, root).at(-1);
+  if (!path) return false;
+  const { data, body } = readDoc<RunLogDoc>(path);
+  // Alert bookkeeping is not fresh browser work and must not extend the active-run window.
+  writeRunDoc(path, { ...data, breaker_alert: alert }, body, true);
+  return true;
+}
+
+/** A scoped notify may attempt transport only for an outstanding alert on the current backed-off streak. */
+export function breakerAlertForNotify(person: string, worker: string | undefined, id: string, cfg: BreakerConfig, root = repoRoot()): "pending" | "already-accepted" | "not-pending" {
+  if (!/^[0-9a-f]{64}$/.test(id) || !existsSync(runsDir(person, root))) return "not-pending";
+  return withRunLock(person, root, () => {
+    const current = capabilityStreak(person, worker, root);
+    if (current?.alertId !== id) return "not-pending";
+    if (current.alertStatus === "accepted") return "already-accepted";
+    return current.alertStatus === "pending" && capabilityBackoff(current, cfg) ? "pending" : "not-pending";
+  });
+}
+
+/** Recheck the same contiguous streak after transport I/O, without holding the run-log lock during the send. */
+export function recordBreakerAlertAcceptance(person: string, worker: string | undefined, id: string, root = repoRoot()): boolean {
+  if (!existsSync(runsDir(person, root))) return false;
+  return withRunLock(person, root, () => {
+    const current = capabilityStreak(person, worker, root);
+    if (current?.alertId !== id || current.alertStatus === "none") return false;
+    return current.alertStatus === "accepted" || writeBreakerAlert(person, worker, root, { id, status: "accepted" });
   });
 }
 

@@ -32,8 +32,11 @@ const command: Command = {
       if (!result.started && "backoff" in result) {
         const b = result.backoff;
         console.error(
-          `${b.capability} failed ${b.count} times in a row for ${worker ? `worker ${worker}` : "this worker"} (last at ${b.lastAt.toISOString()}); backing off until ${b.until.toISOString()}. End this activation without changes. ` +
-            (b.alerted ? "The person has been told." : `Tell the person once now (./resumes notify) what fails and what would fix it, and use another route for ${b.capability} where one exists; another browser is another worker, with its own --worker name. `) +
+          `${b.capability} failed ${b.count} times in a row for ${worker ? `worker ${worker}` : "this worker"} (last at ${b.lastAt.toISOString()}); backing off until ${b.until.toISOString()}. ` +
+            (b.alertStatus === "accepted"
+              ? "Notification accepted by the transport for this streak; no further send is needed. "
+              : `Notification pending. If authorized, use ./resumes notify --breaker-alert ${b.alertId} with the same person and worker options and a message explaining what failed and what would fix it. `) +
+            `End this activation without application changes. Use another route for ${b.capability} where one exists; another browser is another worker, with its own --worker name. ` +
             "When the person says it is fixed, `run start --retry-now` starts anyway.",
         );
         return 1;
