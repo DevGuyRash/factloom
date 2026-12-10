@@ -51,14 +51,14 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
   const heldTerms = termsIn(lexicon, evidence.filter(f => f.state === "unconfirmed").map(f => f.text).join("\n"));
   const resumeTermsOf = (name: string) => termsIn(lexicon, contentText(resolveContent(facts, loadVariant(person, name, root))));
   let variantName = chosen ?? recorded;
+  let artifact = opts.artifact ? resolve(opts.artifact) : undefined;
   let ranking: Ranked[] | undefined;
-  if (!variantName) {
+  if (!variantName && !artifact) {
     ranking = listVariants(person, root).map(variant => ({ variant, matched: [...postingTerms].filter(t => resumeTermsOf(variant).has(t)).length })).sort((a, b) => b.matched - a.matched || a.variant.localeCompare(b.variant));
     if (!ranking.length) throw new Error(`${dir}: ${person} has no resume variants to compare`);
     variantName = ranking[0].variant;
   }
 
-  let artifact = opts.artifact ? resolve(opts.artifact) : undefined;
   let spec = opts.spec ? resolve(opts.spec) : undefined;
   let text: string;
   let compared: string;
@@ -88,6 +88,7 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
     text = await artifactText(artifact);
     compared = relative(root, artifact);
   } else {
+    if (!variantName) throw new Error(`${dir}: ${person} has no resume variants to compare`);
     text = contentText(resolveContent(facts, loadVariant(person, variantName, root)));
     compared = `variant ${variantName} (current-source projection; final file unverified)`;
   }
@@ -121,7 +122,7 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
   const title = [posting.data.company, posting.data.role].filter(Boolean).join(" — ");
   const body = `# Keyword report${title ? `: ${title}` : ""}
 
-Resume used: \`${variantName}\`
+${variantName ? `Resume used: \`${variantName}\`` : "Resume variant: not specified"}
 Current facts SHA256: ${hash(factsPath(person, root))}
 Compared: ${compared}
 Artifact identity: ${artifactIdentity}${artifact ? `\nArtifact SHA256: ${hash(artifact)}` : ""}${sourceRevision ? `\nSent source revision: ${sourceRevision}` : ""}
@@ -156,7 +157,10 @@ ${sourceLeads.join("\n") || "- none found in the supplied source; this is not pr
 
 ${reviewDiff ? `Baseline: ${relative(root, resolve(opts.baseline!))}; SHA256: ${hash(resolve(opts.baseline!))}. Changed blocks retain any unchanged text between edits so ordering and duplicate lines remain visible.\n\nRemoved:\n${reviewDiff.removed.map(x => `- ${x}`).join("\n") || "- none"}\n\nAdded:\n${reviewDiff.added.map(x => `- ${x}`).join("\n") || "- none"}` : "Not performed: supply --baseline with the prior exact artifact. Text comparison does not replace visual layout or factual review."}
 `;
-  const data: Record<string, unknown> = { type: "keyword-report", person, resume: variantName, generated: new Date().toLocaleDateString("en-CA"), compared };
+  const data: Record<string, unknown> = {
+    type: "keyword-report", person, ...(variantName ? { resume: variantName } : {}),
+    generated: new Date().toLocaleDateString("en-CA"), compared,
+  };
   if (posting.data.company) data.company = posting.data.company;
   if (posting.data.role) data.role = posting.data.role;
   const out = join(opts.reportDir ?? dir, FILE_NAMES.keywordReport);

@@ -1,14 +1,15 @@
 // keywords: compares a posting snapshot against the resume variant used and the person's facts.
 import assert from "node:assert";
+import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import YAML from "yaml";
 import { render } from "../src/render/docx.ts";
 import { loadTheme } from "../src/render/theme.ts";
 import { loadFacts, loadVariant, resolveContent, factsText } from "../src/render/spec.ts";
 import test from "node:test";
-import { join } from "node:path";
-import { keywordReport } from "../src/commands/keywords.ts";
+import { join, relative } from "node:path";
+import keywordCommand, { keywordReport } from "../src/commands/keywords.ts";
 import { readDoc } from "../src/lib/frontmatter.ts";
 import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
 
@@ -141,6 +142,76 @@ lines: {}`));
     const omitted = await keywordReport(dir, fx.root, undefined, { artifact, omissions: { "jobs.service.bullets.0": "Outside this role's required scope" } });
     assert.match(omitted.body, /Deliberate omission[\s\S]*Outside this role/);
   } finally { fx.cleanup(); }
+});
+
+test("keywords inspects an explicit document without inferring a current resume variant", async (t) => {
+  const fx = makeFixture();
+  const previousRoot = process.env.RESUMES_ROOT;
+  try {
+    process.env.RESUMES_ROOT = fx.root;
+    const dir = seed(fx);
+    const record = join(dir, "record.md");
+    const originalRecord = readFileSync(record, "utf8");
+    const unselectedRecord = originalRecord.replace(/^resume: .*\n/m, "");
+    const variantFile = join(fx.root, "people/pat-lee/resumes/source/variants/data-analyst.yaml");
+    const originalVariant = readFileSync(variantFile);
+    const facts = loadFacts("pat-lee", fx.root);
+    const variant = loadVariant("pat-lee", "data-analyst", fx.root);
+    const artifact = join(dir, "selected.docx");
+    await render(loadTheme("classic-blue", fx.root), resolveContent(facts, {
+      ...variant, sections: [{ title: "Systems", labeled: ["systems"] }],
+    }), artifact);
+    const artifactHash = createHash("sha256").update(readFileSync(artifact)).digest("hex");
+    const report = join(dir, "keywords.md");
+    const sibling = fx.write("people/pat-lee/applications/2026-10-02_sibling_analyst/keywords.md", "sibling report\n");
+    writeFileSync(record, unselectedRecord);
+    unlinkSync(variantFile);
+
+    const run = async (file: string, ...args: string[]) => {
+      const stdout: string[] = [], stderr: string[] = [];
+      const log = t.mock.method(console, "log", (line: string) => { stdout.push(line); });
+      const error = t.mock.method(console, "error", (line: string) => { stderr.push(line); });
+      try {
+        const code = await keywordCommand.run([dir, "--artifact", file, ...args]);
+        return { code, stdout, stderr };
+      } finally { log.mock.restore(); error.mock.restore(); }
+    };
+
+    for (const withCurrentVariant of [false, true]) {
+      if (withCurrentVariant) writeFileSync(variantFile, originalVariant);
+      assert.deepStrictEqual(await run(artifact), { code: 0, stdout: [`wrote ${report}`], stderr: [] });
+      const { data, body } = readDoc(report);
+      assert.ok(!Object.hasOwn(data, "resume"));
+      assert.strictEqual(data.compared, relative(fx.root, artifact));
+      assert.match(body, /Resume variant: not specified/);
+      assert.ok(body.includes(`Artifact SHA256: ${artifactHash}`));
+      assert.match(body, /## Matched terms[^\n]*\n\n- Rust\b/);
+      assert.doesNotMatch(body, /Variant ranking/);
+      assert.strictEqual(readFileSync(record, "utf8"), unselectedRecord);
+    }
+
+    assert.strictEqual((await run(artifact, "--variant", "data-analyst")).code, 0);
+    assert.strictEqual(readDoc(report).data.resume, "data-analyst");
+    writeFileSync(record, originalRecord);
+    assert.strictEqual((await run(artifact)).code, 0);
+    assert.strictEqual(readDoc(report).data.resume, "data-analyst");
+    const saved = readFileSync(report);
+    const invalid = fx.write(relative(fx.root, join(dir, "notes.txt")), "inert fictional note\n");
+    for (const [file, message] of [
+      [join(dir, "missing.docx"), "artifact text unavailable; comparison remains unverified"],
+      [invalid, "final artifacts must be DOCX or PDF"],
+    ]) {
+      assert.deepStrictEqual(await run(file), { code: 1, stdout: [], stderr: [`${file}: ${message}`] });
+      assert.deepStrictEqual(readFileSync(report), saved);
+    }
+    assert.strictEqual(readFileSync(record, "utf8"), originalRecord);
+    assert.strictEqual(readFileSync(sibling, "utf8"), "sibling report\n");
+    assert.strictEqual(createHash("sha256").update(readFileSync(artifact)).digest("hex"), artifactHash);
+  } finally {
+    if (previousRoot === undefined) delete process.env.RESUMES_ROOT;
+    else process.env.RESUMES_ROOT = previousRoot;
+    fx.cleanup();
+  }
 });
 
 test("a held keyword stays unconfirmed while its later original confirmation reference is surfaced", async () => {
