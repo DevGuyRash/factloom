@@ -56,6 +56,47 @@ function withAnswersLock<T>(person: string, work: () => T): T {
 }
 
 /**
+ * Writes the session-answers file under the answers lock: the saved answers, the last session's answers that still
+ * stand (a saved answer confirmed after that session wins), and the catalog defaults in effect. `fresh` starts from
+ * the saved answers alone. Used by `onboarding start`, and by `app new` when a session has none yet.
+ */
+export function writeSessionAnswers(person: string, fresh = false): { count: number; carried: number; unconfirmed: number; noted: string[]; defaulted: string[] } {
+  const sessionPath = sessionAnswersPath(person);
+  const catalog = new Map(loadCatalog().map((e) => [e.id, e]));
+  return withAnswersLock(person, () => {
+    const saved = loadKeptAnswers(person);
+    // The last session's answers carry over: the person gave them, and they stand until changed. A saved
+    // answer confirmed after that session is newer and wins. --fresh starts from the saved answers alone.
+    const previous = fresh || !existsSync(sessionPath) ? new Map<string, Answer>() : loadAnswers(sessionPath);
+    const previousDate = existsSync(sessionPath) ? String(peek(sessionPath)?.session ?? "") : "";
+    const merged = new Map<string, Answer>();
+    // Notes (per-employer exceptions, wording for free-text fields) travel with their answers.
+    for (const x of saved.values()) if (x.answer) merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes, source: x.source, phrasings: x.phrasings });
+    let carried = 0;
+    for (const x of previous.values()) {
+      // A default is the catalog's, not the person's: it is written fresh below, so a changed default takes effect.
+      if (!x.answer || x.source === DEFAULT_SOURCE) continue;
+      const s = saved.get(x.id);
+      const newerSaved = s?.confirmed && previousDate && s.confirmed > previousDate;
+      if (newerSaved) continue;
+      if (s?.answer !== x.answer) carried++;
+      merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes ?? (s?.answer === x.answer ? s.notes : undefined), source: x.source, phrasings: unionPhrasings(x.phrasings, s?.phrasings) });
+    }
+    const defaulted: string[] = [];
+    for (const e of catalog.values()) {
+      if (!e.default || merged.has(e.id)) continue;
+      merged.set(e.id, { id: e.id, answer: e.default, policy: e.policy, source: DEFAULT_SOURCE });
+      defaulted.push(e.id);
+    }
+    const entries = [...merged.values()].map(formatAnswer);
+    writeFileSync(sessionPath, `${sessionHeader(person)}\n${entries.join("\n\n")}${entries.length ? "\n" : ""}`);
+    const unconfirmed = [...saved.values()].filter((x) => x.answer && !x.confirmed).length;
+    const noted = [...merged.values()].filter((x) => x.notes).map((x) => x.id);
+    return { count: entries.length, carried, unconfirmed, noted, defaulted };
+  });
+}
+
+/**
  * Session onboarding helper. `onboarding` lists saved answers and the core questions still open, essential ones first;
  * `onboarding start` writes the session-answers file from the saved answers;
  * `onboarding answer <id> <text>` records an answer for this session (and `--save` keeps it).
@@ -78,40 +119,11 @@ const command: Command = {
         console.error(`another worker's run is open (${rel(busy.path)}): its session answers stand. Run onboarding start without --fresh, or change answers one at a time with onboarding answer.`);
         return 1;
       }
-      return withAnswersLock(person, () => {
-        const saved = loadKeptAnswers(person);
-        // The last session's answers carry over: the person gave them, and they stand until changed. A saved
-        // answer confirmed after that session is newer and wins. --fresh starts from the saved answers alone.
-        const previous = has(a, "fresh") || !existsSync(sessionPath) ? new Map<string, Answer>() : loadAnswers(sessionPath);
-        const previousDate = existsSync(sessionPath) ? String(peek(sessionPath)?.session ?? "") : "";
-        const merged = new Map<string, Answer>();
-        // Notes (per-employer exceptions, wording for free-text fields) travel with their answers.
-        for (const x of saved.values()) if (x.answer) merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes, source: x.source, phrasings: x.phrasings });
-        let carried = 0;
-        for (const x of previous.values()) {
-          // A default is the catalog's, not the person's: it is written fresh below, so a changed default takes effect.
-          if (!x.answer || x.source === DEFAULT_SOURCE) continue;
-          const s = saved.get(x.id);
-          const newerSaved = s?.confirmed && previousDate && s.confirmed > previousDate;
-          if (newerSaved) continue;
-          if (s?.answer !== x.answer) carried++;
-          merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes ?? (s?.answer === x.answer ? s.notes : undefined), source: x.source, phrasings: unionPhrasings(x.phrasings, s?.phrasings) });
-        }
-        const defaulted: string[] = [];
-        for (const e of catalog.values()) {
-          if (!e.default || merged.has(e.id)) continue;
-          merged.set(e.id, { id: e.id, answer: e.default, policy: e.policy, source: DEFAULT_SOURCE });
-          defaulted.push(e.id);
-        }
-        const entries = [...merged.values()].map(formatAnswer);
-        writeFileSync(sessionPath, `${sessionHeader(person)}\n${entries.join("\n\n")}${entries.length ? "\n" : ""}`);
-        const unconfirmed = [...saved.values()].filter((x) => x.answer && !x.confirmed).length;
-        const noted = [...merged.values()].filter((x) => x.notes).map((x) => x.id);
-        console.log(`wrote ${rel(sessionPath)} with ${entries.length} answers (${carried} carried over from the last session)${unconfirmed ? `; ${unconfirmed} saved answers have no Confirmed date and came from notes or the profile` : ""}`);
-        if (noted.length) console.log(`answers with notes (exceptions or wording that change how they apply): ${noted.join(", ")}`);
-        if (defaulted.length) console.log(`defaults in effect (${defaulted.length}), named to the person once as what you will do, until they say otherwise: ${defaulted.join(", ")}`);
-        return 0;
-      });
+      const r = writeSessionAnswers(person, has(a, "fresh"));
+      console.log(`wrote ${rel(sessionPath)} with ${r.count} answers (${r.carried} carried over from the last session)${r.unconfirmed ? `; ${r.unconfirmed} saved answers have no Confirmed date and came from notes or the profile` : ""}`);
+      if (r.noted.length) console.log(`answers with notes (exceptions or wording that change how they apply): ${r.noted.join(", ")}`);
+      if (r.defaulted.length) console.log(`defaults in effect (${r.defaulted.length}), named to the person once as what you will do, until they say otherwise: ${r.defaulted.join(", ")}`);
+      return 0;
     }
     if (sub === "find") {
       // The catalog entries a form's question most likely is, with this session's answer: no reading 400 lines.

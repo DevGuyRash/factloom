@@ -58,7 +58,7 @@ Keep the existing creation/build flow: research and draft, review against the cr
 
 Follow the destination's actual file rules and current vendor guidance. Use clear headings, legible text, and unambiguous employer/title/date relationships; check every delivered format's extraction and rendered pages. Local extraction and an `ats: safe` theme are useful checks, not proof of a target system's parsing or ranking. Use no hidden text or instructions intended to manipulate the screener. Resolve material defects and stop when the agreed criteria and checks are satisfied or a specific remaining question blocks them; optional taste changes do not create an endless search for perfection.
 
-Deliver the files with their research purpose and a link or reference to the accompanying guide. A ready research resume is ready only for its recorded use. External uploads or test applications require the user's explicit authorization for the agreed destinations and actions, under host rules. Use the normal application tools only within that bounded test; stop at its agreed endpoint rather than broadening the search, updating real career profiles, or scheduling more applications.
+Deliver the files with their research purpose and a link or reference to the accompanying guide. A ready research resume is ready only for its recorded use. External uploads or test applications require the user's explicit authorization for the agreed destinations and actions, under host rules. Use the normal application tools only within that bounded test: it runs, scheduled where the host allows, until its agreed stopping condition, and ends there rather than broadening the search, updating real career profiles, or scheduling beyond it.
 
 ## When an evaluation is authorized
 
