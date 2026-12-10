@@ -5,7 +5,7 @@ import { listPeople, rel, repoRoot, resolvePerson } from "../lib/repo.ts";
 import { closures, loadSearchesDoc, passStatus } from "../lib/searches.ts";
 import { pendingSnapshot } from "../lib/stats.ts";
 import { relative, whenMs } from "../lib/when.ts";
-import { approvalOpen } from "../lib/worklist.ts";
+import { approvalAdvice, approvalOpen } from "../lib/standing.ts";
 
 /** How many lines a group shows before `--all`: a long run's backlog would otherwise fill the reader's context. */
 const SHOWN = 5;
@@ -68,7 +68,7 @@ const command: Command = {
       for (const h of s.held) if (h.on) open.set(h.on, (open.get(h.on) ?? 0) + 1);
       if (open.size) console.log(`  the person's answers that would free some: ${[...open].sort((x, y) => y[1] - x[1]).slice(0, 10).map(([id, n]) => `${id} (${n})`).join(", ")}`);
     }
-    if (blocked) console.log("  nothing can be sent until the person answers consent.standing-approval: ask for it first");
+    if (blocked) console.log(`  nothing can be sent until consent.standing-approval is answered: ${approvalAdvice(person, root)}`);
     const kinds = [...new Set(s.held.map((h) => h.kind ?? "unsorted"))];
     for (const kind of kinds) {
       const group = soonest(s.held.filter((h) => (h.kind ?? "unsorted") === kind));
