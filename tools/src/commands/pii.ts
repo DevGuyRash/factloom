@@ -6,7 +6,7 @@ import { relative, resolve } from "node:path";
 import { has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { repoRoot } from "../lib/repo.ts";
-import { listScannableFiles, loadAllowlist, parseAllowlists, scanContent, scanFile, type Finding } from "../lib/pii.ts";
+import { homeAddresses, listScannableFiles, loadAllowlist, parseAllowlists, scanContent, scanFile, type Finding } from "../lib/pii.ts";
 
 /** Snapshot index object ids: later reads use these bytes, never unstaged files or allowlist edits. */
 function stagedSnapshot(root: string): { files: string[]; read: (path: string) => Buffer | undefined } {
@@ -42,10 +42,10 @@ const command: Command = {
     const findings: Finding[] = [];
     if (has(a, "staged")) {
       const staged = stagedSnapshot(root);
-      const allow = parseAllowlists(["shared/pii-allow.yaml", "custom/pii-allow.yaml"].flatMap((path) => {
+      const allow = { ...parseAllowlists(["shared/pii-allow.yaml", "custom/pii-allow.yaml"].flatMap((path) => {
         const content = staged.read(path);
         return content ? [content.toString("utf8")] : [];
-      }));
+      })), home: homeAddresses(root) };
       for (const path of staged.files) {
         const content = staged.read(path);
         if (!content) throw new Error("pii: could not read staged content");

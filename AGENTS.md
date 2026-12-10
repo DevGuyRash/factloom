@@ -66,7 +66,7 @@ Follow the job-application skill for everything about applying: autonomy and the
 
 - Work for one person at a time, confirmed at the start, using only that person's files and accounts.
 - Applicant home addresses, references' private contact details, and anything else the person keeps out of git go in files matching `*.local.*`, which git ignores (`onboarding answer … --save` puts answers the catalog marks `Stored: local` in `private.local.md`).
-- People's data goes only to their private repository. The pre-push guard refuses anything else, and the pre-commit hook runs `./resumes check` and the personal-data scan; never bypass either with `--no-verify`. When the scan flags something, resolve it as its message says.
+- People's data goes only to their private repository. The pre-push guard refuses anything else, and the pre-commit hook runs `./resumes check` and the personal-data scan; never bypass either with `--no-verify`. When the scan flags something, resolve it as its message says; an employer's public address recorded with `app details` needs no entry.
 
 ## Tools
 

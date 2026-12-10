@@ -83,6 +83,17 @@ test("a file the privacy scan flags stays behind by name, and never stops the ot
   assert.equal(uncommitted(git), "?? people/pat-lee/notes/flagged.md");
 }));
 
+test("an employer's address in its own record is no finding; the person's home address there still is", fixture((fx, cli, git) => {
+  const [office, home] = [["900", "Larkspur", "Mill", "Road"].join(" "), ["12", "Juniper", "Hollow", "Lane"].join(" ")];
+  const record = (name: string, address: string, body = "") => fx.write(`people/pat-lee/applications/2026-01-02_${name}_role/record.md`, `---\ntype: application\nperson: pat-lee\ncompany: ${name}\nrole: Role\nstatus: skipped\nupdated: 2026-01-02\naddress_of_record:\n  address: ${address}\n---\n\n${body}\n`);
+  fx.write("people/pat-lee/private.local.md", `---\ntype: private\nperson: pat-lee\n---\n\n### contact.address\n- Answer: ${home}, Phoenix, AZ\n`);
+  record("office", office, `Verified at ${office}.`);
+  record("mistake", home);
+  record("other", office, `Interview at ${["44", "Other", "Street"].join(" ")}.`);
+  assert.match(cli(["checkpoint"]).out, /saved 1 record file/);
+  assert.deepEqual(uncommitted(git).split("\n").map((l) => l.match(/_(\w+)_role/)![1]).sort(), ["mistake", "other"]);
+}));
+
 test("other changes and their staging are left as they were", fixture((fx, cli, git) => {
   fx.write("shared/pipeline.yaml", "follow_up_days: 9\n");
   git("add", "shared/pipeline.yaml");
