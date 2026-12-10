@@ -42,27 +42,32 @@ test(
 );
 
 // The public CLI must hand feedback to the existing reconciliation workflow without rewriting evidence.
-function cli(root: string, args: string[], expected = 0): string {
+function cli(root: string, args: string[], expected = 0) {
   const result = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), ...args, "--person", "pat-lee"], {
     cwd: root, env: { ...process.env, RESUMES_ROOT: root }, encoding: "utf8",
   });
   assert.equal(result.status, expected, `${args.join(" ")}\n${result.stdout}\n${result.stderr}`);
-  return result.stdout + result.stderr;
+  return { stdout: result.stdout, stderr: result.stderr };
+}
+
+function newApplicationDir(root: string): string {
+  // stdout is the path; onboarding guidance on stderr is not part of it.
+  return cli(root, ["app", "new", "--company", "Example Works", "--role", "Engineer"]).stdout.trim();
 }
 
 test("CLI generic rejection preserves cause unknown and permits no resume change", withFixture({
   "people/pat-lee/resumes/source/facts.yaml": "person: pat-lee\nexperience: []\n",
 }, (fx) => {
-  const dir = cli(fx.root, ["app", "new", "--company", "Example Works", "--role", "Engineer"]).trim();
+  const dir = newApplicationDir(fx.root);
   const factsPath = join(fx.root, "people/pat-lee/resumes/source/facts.yaml");
   const before = readFileSync(factsPath, "utf8");
-  const output = cli(fx.root, ["outcome", dir, "rejected", "--on", "2026-10-01", "--note", "We are moving forward with other candidates."]);
+  const { stdout } = cli(fx.root, ["outcome", dir, "rejected", "--on", "2026-10-01", "--note", "We are moving forward with other candidates."]);
   const { data } = readDoc(join(fx.root, dir, "record.md"));
   const events = data.events as Record<string, unknown>[];
   assert.equal(data.status, "rejected");
   assert.deepEqual(events.at(-1)?.feedback, { kind: "generic", cause: "unknown", reconciliation: "no-change-required" });
-  assert.match(output, /cause unknown/i);
-  assert.match(output, /no resume change required/i);
+  assert.match(stdout, /cause unknown/i);
+  assert.match(stdout, /no resume change required/i);
   assert.equal(readFileSync(factsPath, "utf8"), before);
   assert.equal(events.at(-1)?.note, "We are moving forward with other candidates.");
 }));
@@ -71,7 +76,7 @@ test("CLI visibility feedback appends a bounded source-evidence recovery handoff
   "people/pat-lee/resumes/source/facts.yaml": "person: pat-lee\nexperience: []\n",
   "people/pat-lee/notes/confirmed.md": "---\ntype: notes\nperson: pat-lee\n---\nImplemented production API integrations.\n",
 }, (fx) => {
-  const dir = cli(fx.root, ["app", "new", "--company", "Example Works", "--role", "Engineer"]).trim();
+  const dir = newApplicationDir(fx.root);
   cli(fx.root, ["outcome", dir, "rejected", "--on", "2026-10-01"]);
   const recordPath = join(fx.root, dir, "record.md");
   const firstEvents = readDoc(recordPath).data.events as Record<string, unknown>[];
@@ -80,7 +85,7 @@ test("CLI visibility feedback appends a bounded source-evidence recovery handoff
   const text = "I could not find your production API integration experience in the resume.";
   const source = "message:employer-42 received 2026-10-03";
   const evidenceRef = "people/pat-lee/notes/confirmed.md#api-integrations";
-  const output = cli(fx.root, ["outcome", dir, "rejected", "--on", "2026-10-03", "--feedback", "visibility", "--feedback-text", text, "--source", source, "--evidence-ref", evidenceRef]);
+  const { stdout } = cli(fx.root, ["outcome", dir, "rejected", "--on", "2026-10-03", "--feedback", "visibility", "--feedback-text", text, "--source", source, "--evidence-ref", evidenceRef]);
   const { data, body } = readDoc(recordPath);
   const events = data.events as Record<string, unknown>[];
   assert.deepEqual(events.slice(0, firstEvents.length), firstEvents, "later feedback cannot rewrite prior outcome evidence");
@@ -88,25 +93,26 @@ test("CLI visibility feedback appends a bounded source-evidence recovery handoff
     kind: "visibility", text, source, evidence_refs: [evidenceRef], cause: "unknown", reconciliation: "recover-supported-evidence",
   });
   assert.equal(events.at(-1)?.on, "2026-10-03");
-  assert.match(output, /resume-reconciliation/);
-  assert.match(output, /original evidence/i);
-  assert.match(output, /narrowest/i);
+  assert.match(stdout, /resume-reconciliation/);
+  assert.match(stdout, /original evidence/i);
+  assert.match(stdout, /narrowest/i);
   assert.match(body, /message:employer-42/);
   assert.equal(readFileSync(factsPath, "utf8"), factsBefore, "outcome intake never rewrites source facts");
 }));
 
 test("CLI rejects incomplete feedback before changing the application record", withFixture({}, (fx) => {
-  const dir = cli(fx.root, ["app", "new", "--company", "Example Works", "--role", "Engineer"]).trim();
+  const dir = newApplicationDir(fx.root);
   const path = join(fx.root, dir, "record.md");
   const before = readFileSync(path, "utf8");
-  for (const flags of [
-    ["--feedback", "visibility"],
-    ["--feedback", "visibility", "--feedback-text", "API experience not visible"],
-    ["--feedback-text", "We rejected you"],
-    ["--feedback", "unsupported"],
-    ["--source"],
-  ]) {
-    cli(fx.root, ["outcome", dir, "rejected", ...flags], 1);
+  for (const [flags, reason] of [
+    [["--feedback", "visibility"], /need --feedback-text and --source/],
+    [["--feedback", "visibility", "--feedback-text", "API experience not visible"], /need --feedback-text and --source/],
+    [["--feedback-text", "We rejected you"], /explicit --feedback classification/],
+    [["--feedback", "unsupported"], /--feedback must be/],
+    [["--source"], /--source needs text/],
+  ] as const) {
+    const { stderr } = cli(fx.root, ["outcome", dir, "rejected", ...flags], 1);
+    assert.match(stderr, reason);
     assert.equal(readFileSync(path, "utf8"), before);
   }
 }));
