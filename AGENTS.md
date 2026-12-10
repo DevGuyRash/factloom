@@ -66,7 +66,7 @@ Follow the job-application skill for everything about applying: autonomy and the
 
 - Work for one person at a time, confirmed at the start, using only that person's files and accounts.
 - Applicant home addresses, references' private contact details, and anything else the person keeps out of git go in files matching `*.local.*`, which git ignores (`onboarding answer … --save` puts answers the catalog marks `Stored: local` in `private.local.md`).
-- People's data goes only to their private repository. The pre-push guard refuses anything else, and the pre-commit hook runs `./resumes check` and the personal-data scan; never bypass either with `--no-verify`. When the scan flags something, resolve it as its message says.
+- People's data goes only to their private repository. The pre-push guard refuses anything else, and the pre-commit hook runs `./resumes check` and the personal-data scan; never bypass either with `--no-verify`. When the scan flags something, resolve it as its message says; an employer's public address recorded with `app details` needs no entry.
 
 ## Tools
 
@@ -76,11 +76,13 @@ Reusable resume and web/profile summary wording belongs in named channels in `fa
 
 ## Local checkpoints in consumer work
 
+Records save themselves: the commands that change them commit every uncommitted file under `people/` and `custom/`, whichever worker wrote it, when an application is sent, when a run starts or ends, and every `checkpoint_minutes` between. Resume files (`people/<person>/resumes/`) wait until nobody has touched them for half an hour and a run starts or ends, so an edit in progress is not saved half-made; commit your own resume changes when they are done. Do not stage or commit records by hand, and never leave another worker's records behind as someone else's: `./resumes checkpoint` saves everything now, and `./resumes status` says what is not in Git and why. What follows is for other changes, such as resumes, templates, and settings.
+
 Save coherent work with small conventional local commits. At session start and before committing, inspect the repository role, branch, working tree, staged changes, and any active Git operation or writer. Local commits need Git, not `gh`, an upstream, or a remote; engine publication follows CONTRIBUTING.md.
 
 - Review the diff and stage only owned, relevant changes, preserving unrelated edits and staged state. Keep secrets, ignored originals, and local-only answers out of commits. Respect checks, privacy scans, and signing; never force-add private files or bypass hooks. If work cannot be isolated safely, preserve it and report the blocker.
 - Verify the commit before reporting it. Record external confirmations promptly; a commit is not evidence that an application was submitted or a message sent. Reconcile uncertain submissions before retrying. Report exact Git, identity, signing, or hook failures without changing security settings to clear them.
-- Keep checkpoints local unless the user explicitly requests a push. For an authorized push, verify the intended private repository and actual push destination; consumer history never goes to the public engine. Report local commits and publication separately, including anything still unsynced.
+- Keep checkpoints local unless the user explicitly requests a push; when they ask for it as a standing rule, record it with `./resumes checkpoint --auto-push on`, and runs then push by themselves. For an authorized push, verify the intended private repository and actual push destination; consumer history never goes to the public engine. Report local commits and publication separately, including anything still unsynced.
 
 ## Changing the repository
 

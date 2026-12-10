@@ -59,6 +59,11 @@ hold_limit: 4
 # among the new postings, besides those with a deadline near. `queue next --all-due` hands out the rest once the leads run out.
 revisits_per_day: 40
 
+# Commands that change records commit every uncommitted record file themselves, whichever worker wrote it: when an
+# application is sent, when a run starts or ends, and otherwise at most this often. 0 turns that off. A commit that fails
+# (a locked signing key) is tried again at the next one, with everything since.
+checkpoint_minutes: 10
+
 # Follow-ups on one application at most, when `app follow-up` is not told otherwise, and how many days after its date
 # a follow-up still helps: one later than that has lapsed and is no longer work.
 follow_up_limit: 2

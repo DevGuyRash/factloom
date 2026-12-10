@@ -72,7 +72,8 @@ export async function extractDocumentText(path: string): Promise<string | null> 
 }
 
 export type Finding = { file: string; line: number; kind: string; snippet: string };
-export type Allowlist = { paths: string[]; strings: string[] };
+/** `home`: street addresses kept in the people's private files, which no rule about employers' addresses ever lets through. */
+export type Allowlist = { paths: string[]; strings: string[]; home?: string[] };
 
 /** Merge allowlist YAML from one source of truth (the working tree or the Git index). */
 export function parseAllowlists(contents: Iterable<string>): Allowlist {
@@ -91,9 +92,33 @@ export function parseAllowlists(contents: Iterable<string>): Allowlist {
 
 /** Allowlist entries from shared/pii-allow.yaml and custom/pii-allow.yaml: path globs and/or exact matched strings. */
 export function loadAllowlist(root: string): Allowlist {
-  return parseAllowlists(dataLayers("pii-allow.yaml", root).flatMap((path) => {
+  return { ...parseAllowlists(dataLayers("pii-allow.yaml", root).flatMap((path) => {
     try { return [readFileSync(path, "utf8")]; } catch { return []; }
-  }));
+  })), home: homeAddresses(root) };
+}
+
+/** Street addresses in the people's git-ignored files (`private.local.md`, the session's answers). */
+export function homeAddresses(root: string): string[] {
+  const people = join(root, "people");
+  if (!existsSync(people)) return [];
+  return readdirSync(people, { withFileTypes: true }).filter((e) => e.isDirectory()).flatMap((e) => {
+    const dir = join(people, e.name);
+    return readdirSync(dir).filter((f) => /\.local\.md$/.test(f)).flatMap((f) => [...readFileSync(join(dir, f), "utf8").matchAll(ADDRESS)].map((m) => plainAddress(m[0])));
+  });
+}
+
+const plainAddress = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+/** The employer's public addresses an application record names as such (`app details`), in the form they are compared in. */
+function employerAddresses(relPath: string, text: string): string[] {
+  if (!/^people\/[^/]+\/applications\/[^/]+\/record\.md$/.test(relPath.replace(/\\/g, "/"))) return [];
+  const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1];
+  try {
+    const data = (block ? YAML.parse(block) : null) as Record<string, { address?: unknown } | undefined> | null;
+    return [data?.address_of_record?.address, data?.alternate_location?.address].filter((a): a is string => typeof a === "string").map(plainAddress);
+  } catch {
+    return [];
+  }
 }
 
 function escapeRe(s: string): string {
@@ -203,10 +228,15 @@ export async function scanContent(content: Buffer, relPath: string, allow: Allow
   } else if (SCAN_TEXT_EXTENSIONS.some((e) => lower.endsWith(e))) text = content.toString("utf8");
   if (text == null) return [];
   const out: Finding[] = [];
+  const employer = employerAddresses(relPath, text);
+  const isEmployers = (match: string) => {
+    const plain = plainAddress(match);
+    return employer.some((a) => a.includes(plain)) && !(allow.home ?? []).some((h) => h.includes(plain) || plain.includes(h));
+  };
   const lines = text.split(/\r?\n/);
   for (let i = 0; i < lines.length; i++) {
     for (const hit of scanLine(lines[i])) {
-      if (isAllowed(relPath, hit.match, allow)) continue;
+      if (isAllowed(relPath, hit.match, allow) || (hit.kind === "street-address" && isEmployers(hit.match))) continue;
       out.push({ file: relPath, line: i + 1, kind: hit.kind, snippet: mask(hit.match) });
     }
   }

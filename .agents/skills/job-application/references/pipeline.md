@@ -151,12 +151,14 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
 - `resumes app details <dir>` records employer/contact/location fields; `app event` records dated contacts, attended interviews, and other milestones; `app note` keeps relevant notes. See [records](records.md) for fields and examples.
 - `resumes outcome <dir> rejected|interviewing|offer|withdrawn|closed|hired|started|not-hired|work-not-available [--on <date>] [--note TEXT] --person <p>` records what happened. `--custom` accepts another explicit status. Hiring can include `--start <date>` for the planned start; actual start remains separate.
 - `resumes app history <dir> [--format text|json]` shows structured events; earlier prose stays in the record.
+- `resumes queue clear --older-than <days> [--dry-run] --person <p>` — a clean start: closes held, unfinished, and queued items older than that as skipped, except one whose submit was clicked or whose deadline is still ahead. Only when the person asks; a closed posting is not found again by later searches, and `app reopen` or `queue reopen` brings it back.
 - `resumes followups [--days N] --person <p>` — submitted applications whose `follow_up` is due, marking those with nobody to write to and those too late to help; `queue next` hands out the rest.
 - `resumes app follow-up <dir> --sent "<to whom, how>"|--drafted|--none "<why>" [--next <days|date>] [--last]` records what became of one: sent, drafted for the person to send (`mail.replies` keeps sending to them), or not worth writing. It sets the next one as `followups.cadence` says (`--next`, `--last`; by default `follow_up_days` later, `follow_up_limit` in all).
 
 ## End of session
 
-1. `resumes run end --person <p>` — closes the run log.
+1. `resumes run end --person <p>` — closes the run log and commits every record, pushing when
+   the repository's owner turned that on (`checkpoint --auto-push on`, only on their words). `resumes checkpoint [--push]` does the same at any time.
 2. `resumes dashboard --person <p>` — writes `people/<p>/dashboard.md` (status counts, applications
    per week, held reasons, follow-ups due, queue/stale counts, searches due, guides needing review,
    and the stats tables below) entirely from records — never hand-edit its numbers.
