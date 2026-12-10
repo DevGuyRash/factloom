@@ -1,11 +1,15 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
 import { DEFAULT_SOURCE, defaultsInEffect, formatAnswer, loadAnswers, loadCatalog, loadKeptAnswers, openCoreQuestions, privateAnswersPath, savedAnswersPath, sessionAnswersPath, sessionHeader, type Answer, type CatalogEntry, type Policy } from "../lib/catalog.ts";
 import type { Command } from "../lib/command.ts";
 import { peek } from "../lib/frontmatter.ts";
 import { listApplications } from "../lib/applications.ts";
+import { withFileLock } from "../lib/lock.ts";
+import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { skipsByRule } from "../lib/queue.ts";
-import { rel, resolvePerson, today } from "../lib/repo.ts";
+import { personDir, rel, resolvePerson, today } from "../lib/repo.ts";
+import { anyActiveRun } from "../lib/runlog.ts";
 import { similarity } from "../lib/text.ts";
 import { POLICIES } from "../lib/schema.ts";
 
@@ -15,6 +19,12 @@ function upsert(path: string, header: string, entry: string, id: string) {
   const i = blocks.findIndex((b) => b.startsWith(`### ${id}\n`));
   if (i >= 0) blocks[i] = `${entry}\n\n`; else blocks.push(`${blocks[blocks.length - 1].endsWith("\n\n") ? "" : "\n"}${entry}\n`);
   writeFileSync(path, blocks.join(""));
+}
+
+/** Every worker applying for one person reads and writes the same answer files: their writes take turns. */
+function withAnswersLock<T>(person: string, work: () => T): T {
+  return withFileLock(join(personDir(person), ".answers.local.lock"), (lock) =>
+    `answers are busy: ${lock}. Retry after the other writer finishes. If a command stopped unexpectedly, inspect the lock's host and pid and verify that no writer remains before removing it.`, work);
 }
 
 /**
@@ -33,38 +43,47 @@ const command: Command = {
     const savedPath = savedAnswersPath(person), sessionPath = sessionAnswersPath(person);
     const catalog = new Map(loadCatalog().map((e) => [e.id, e]));
     if (sub === "start") {
-      const saved = loadKeptAnswers(person);
-      // The last session's answers carry over: the person gave them, and they stand until changed. A saved
-      // answer confirmed after that session is newer and wins. --fresh starts from the saved answers alone.
-      const previous = has(a, "fresh") || !existsSync(sessionPath) ? new Map<string, Answer>() : loadAnswers(sessionPath);
-      const previousDate = existsSync(sessionPath) ? String(peek(sessionPath)?.session ?? "") : "";
-      const merged = new Map<string, Answer>();
-      // Notes (per-employer exceptions, wording for free-text fields) travel with their answers.
-      for (const x of saved.values()) if (x.answer) merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes, source: x.source });
-      let carried = 0;
-      for (const x of previous.values()) {
-        // A default is the catalog's, not the person's: it is written fresh below, so a changed default takes effect.
-        if (!x.answer || x.source === DEFAULT_SOURCE) continue;
-        const s = saved.get(x.id);
-        const newerSaved = s?.confirmed && previousDate && s.confirmed > previousDate;
-        if (newerSaved) continue;
-        if (s?.answer !== x.answer) carried++;
-        merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes ?? (s?.answer === x.answer ? s.notes : undefined), source: x.source });
+      // Every worker applying for this person shares these answers: a fresh start would drop answers another
+      // worker's run is using, and every rewrite holds the answers lock so concurrent answers are never lost.
+      const busy = has(a, "fresh") ? anyActiveRun(person, loadPipelineConfig().run_active_minutes) : null;
+      if (busy) {
+        console.error(`another worker's run is open (${rel(busy.path)}): its session answers stand. Run onboarding start without --fresh, or change answers one at a time with onboarding answer.`);
+        return 1;
       }
-      const defaulted: string[] = [];
-      for (const e of catalog.values()) {
-        if (!e.default || merged.has(e.id)) continue;
-        merged.set(e.id, { id: e.id, answer: e.default, policy: e.policy, source: DEFAULT_SOURCE });
-        defaulted.push(e.id);
-      }
-      const entries = [...merged.values()].map(formatAnswer);
-      writeFileSync(sessionPath, `${sessionHeader(person)}\n${entries.join("\n\n")}${entries.length ? "\n" : ""}`);
-      const unconfirmed = [...saved.values()].filter((x) => x.answer && !x.confirmed).length;
-      const noted = [...merged.values()].filter((x) => x.notes).map((x) => x.id);
-      console.log(`wrote ${rel(sessionPath)} with ${entries.length} answers (${carried} carried over from the last session)${unconfirmed ? `; ${unconfirmed} saved answers have no Confirmed date and came from notes or the profile` : ""}`);
-      if (noted.length) console.log(`answers with notes (exceptions or wording that change how they apply): ${noted.join(", ")}`);
-      if (defaulted.length) console.log(`defaults in effect (${defaulted.length}), named to the person once as what you will do, until they say otherwise: ${defaulted.join(", ")}`);
-      return 0;
+      return withAnswersLock(person, () => {
+        const saved = loadKeptAnswers(person);
+        // The last session's answers carry over: the person gave them, and they stand until changed. A saved
+        // answer confirmed after that session is newer and wins. --fresh starts from the saved answers alone.
+        const previous = has(a, "fresh") || !existsSync(sessionPath) ? new Map<string, Answer>() : loadAnswers(sessionPath);
+        const previousDate = existsSync(sessionPath) ? String(peek(sessionPath)?.session ?? "") : "";
+        const merged = new Map<string, Answer>();
+        // Notes (per-employer exceptions, wording for free-text fields) travel with their answers.
+        for (const x of saved.values()) if (x.answer) merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes, source: x.source });
+        let carried = 0;
+        for (const x of previous.values()) {
+          // A default is the catalog's, not the person's: it is written fresh below, so a changed default takes effect.
+          if (!x.answer || x.source === DEFAULT_SOURCE) continue;
+          const s = saved.get(x.id);
+          const newerSaved = s?.confirmed && previousDate && s.confirmed > previousDate;
+          if (newerSaved) continue;
+          if (s?.answer !== x.answer) carried++;
+          merged.set(x.id, { id: x.id, answer: x.answer, policy: x.policy, notes: x.notes ?? (s?.answer === x.answer ? s.notes : undefined), source: x.source });
+        }
+        const defaulted: string[] = [];
+        for (const e of catalog.values()) {
+          if (!e.default || merged.has(e.id)) continue;
+          merged.set(e.id, { id: e.id, answer: e.default, policy: e.policy, source: DEFAULT_SOURCE });
+          defaulted.push(e.id);
+        }
+        const entries = [...merged.values()].map(formatAnswer);
+        writeFileSync(sessionPath, `${sessionHeader(person)}\n${entries.join("\n\n")}${entries.length ? "\n" : ""}`);
+        const unconfirmed = [...saved.values()].filter((x) => x.answer && !x.confirmed).length;
+        const noted = [...merged.values()].filter((x) => x.notes).map((x) => x.id);
+        console.log(`wrote ${rel(sessionPath)} with ${entries.length} answers (${carried} carried over from the last session)${unconfirmed ? `; ${unconfirmed} saved answers have no Confirmed date and came from notes or the profile` : ""}`);
+        if (noted.length) console.log(`answers with notes (exceptions or wording that change how they apply): ${noted.join(", ")}`);
+        if (defaulted.length) console.log(`defaults in effect (${defaulted.length}), named to the person once as what you will do, until they say otherwise: ${defaulted.join(", ")}`);
+        return 0;
+      });
     }
     if (sub === "find") {
       // The catalog entries a form's question most likely is, with this session's answer: no reading 400 lines.
@@ -98,20 +117,24 @@ const command: Command = {
         console.error(`note: ${id} is not in the catalog${near.length ? `; closest: ${near.join(", ")}` : ""}. Use a catalog id when one fits (onboarding find "<question as asked>"); a new question goes to the inbox for the catalog.`);
       }
       const answer = words.join(" ");
-      // Notes stay with an answer until replaced (--notes "<text>") or cleared (--notes "").
-      const sessionPrev = loadAnswers(sessionPath).get(id), savedPrev = loadAnswers(savedPath).get(id);
-      const notes = flag(a, "notes") ?? sessionPrev?.notes ?? (savedPrev?.answer === answer ? savedPrev.notes : undefined);
-      // The person's own answer replaces a default, and with it the default's source.
-      const source = sessionPrev?.source === DEFAULT_SOURCE ? undefined : sessionPrev?.source;
-      upsert(sessionPath, sessionHeader(person), formatAnswer({ id, answer, policy, notes, source }), id);
-      if (has(a, "save")) {
-        // A private detail is kept, but only in the git-ignored private file, never in the committed answers file.
-        const keepPath = entry?.local ? privateAnswersPath(person) : savedPath;
-        const header = entry?.local ? `---\ntype: private\nperson: ${person}\n---\n\n# Private details (kept out of git)\n` : `---\ntype: answers\nperson: ${person}\n---\n\n# Answers\n`;
-        const keptPrev = loadAnswers(keepPath).get(id);
-        const savedNotes = flag(a, "notes") ?? notes ?? keptPrev?.notes;
-        upsert(keepPath, header, formatAnswer({ id, answer, policy, confirmed: today(), notes: savedNotes, source: keptPrev?.source }), id);
-      }
+      // Other workers may be answering at the same moment: read and write the answer files under one lock.
+      const notes = withAnswersLock(person, () => {
+        // Notes stay with an answer until replaced (--notes "<text>") or cleared (--notes "").
+        const sessionPrev = loadAnswers(sessionPath).get(id), savedPrev = loadAnswers(savedPath).get(id);
+        const notes = flag(a, "notes") ?? sessionPrev?.notes ?? (savedPrev?.answer === answer ? savedPrev.notes : undefined);
+        // The person's own answer replaces a default, and with it the default's source.
+        const source = sessionPrev?.source === DEFAULT_SOURCE ? undefined : sessionPrev?.source;
+        upsert(sessionPath, sessionHeader(person), formatAnswer({ id, answer, policy, notes, source }), id);
+        if (has(a, "save")) {
+          // A private detail is kept, but only in the git-ignored private file, never in the committed answers file.
+          const keepPath = entry?.local ? privateAnswersPath(person) : savedPath;
+          const header = entry?.local ? `---\ntype: private\nperson: ${person}\n---\n\n# Private details (kept out of git)\n` : `---\ntype: answers\nperson: ${person}\n---\n\n# Answers\n`;
+          const keptPrev = loadAnswers(keepPath).get(id);
+          const savedNotes = flag(a, "notes") ?? notes ?? keptPrev?.notes;
+          upsert(keepPath, header, formatAnswer({ id, answer, policy, confirmed: today(), notes: savedNotes, source: keptPrev?.source }), id);
+        }
+        return notes;
+      });
       console.log(`${id}: ${answer}${has(a, "save") ? (entry?.local ? " (saved in the private file, which git ignores)" : " (saved)") : ""}${notes ? `\n  notes: ${notes}` : ""}`);
       // Held applications waiting on this answer can go ahead now.
       const apps = listApplications(person);
