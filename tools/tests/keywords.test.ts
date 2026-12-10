@@ -10,7 +10,8 @@ import { loadFacts, loadVariant, resolveContent, factsText } from "../src/render
 import test from "node:test";
 import { join, relative } from "node:path";
 import keywordCommand, { keywordReport } from "../src/commands/keywords.ts";
-import { readDoc } from "../src/lib/frontmatter.ts";
+import { readDoc, writeDoc } from "../src/lib/frontmatter.ts";
+import { freezeSubmissionArtifact, readSubmissionArtifact, writeBuildManifest } from "../src/lib/tailored-artifact.ts";
 import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
 
 function seed(fx: ReturnType<typeof makeFixture>): string {
@@ -268,14 +269,92 @@ test("keyword comparison uses final tailored bytes and produces a real before-af
 });
 
 
-test("unknown historical artifacts cannot be reconstructed from a current tailored spec", async () => {
+test("retained historical keywords use the frozen artifact without ranking current variants", async () => {
   const fx = makeFixture();
   try {
     const dir = seed(fx);
-    const record = join(dir, "record.md");
-    fx.write("people/pat-lee/applications/2026-10-01_acme_data-analyst/record.md", readFileSync(record, "utf8").replace("status: drafted", "status: rejected"));
-    fx.write("people/pat-lee/applications/2026-10-01_acme_data-analyst/resume-tailored.yaml", YAML.stringify({ type: "tailored-resume", person: "pat-lee", ...loadVariant("pat-lee", "data-analyst", fx.root) }));
-    await assert.rejects(keywordReport(dir, fx.root), /historical sent artifact unknown/);
+    const recordPath = join(dir, "record.md");
+    const record = readDoc(recordPath).data;
+    delete record.resume;
+    const variantFile = join(fx.root, "people/pat-lee/resumes/source/variants/data-analyst.yaml");
+    const variantBytes = readFileSync(variantFile);
+    const facts = loadFacts("pat-lee", fx.root);
+    const spec = {
+      ...loadVariant("pat-lee", "data-analyst", fx.root), output: "selected",
+      sections: [{ title: "Systems", labeled: ["systems"] }],
+    };
+    writeFileSync(join(dir, "resume-tailored.yaml"), YAML.stringify({ type: "tailored-resume", person: "pat-lee", ...spec }));
+    const prepared = join(dir, "selected.docx");
+    await render(loadTheme("classic-blue", fx.root), resolveContent(facts, spec), prepared);
+    const digest = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+    const revision = "fixture-source-before-current-variants";
+    writeBuildManifest(dir, dir, "pat-lee", { mode: "unknown" }, {
+      head: null, revision, facts: YAML.stringify(facts), variant: variantBytes.toString("utf8"), controls: null,
+    }, [prepared], true);
+    const association = freezeSubmissionArtifact(dir, record, prepared);
+    const historical = { ...record, status: "rejected", submission_artifact: { ...association, state: "submitted" } };
+    writeDoc(recordPath, historical);
+    const frozen = readSubmissionArtifact(dir, historical);
+    assert.ok(frozen.selected_file);
+    assert.ok(association.snapshot);
+    const retained = frozen.selected_file;
+    const expectedHash = digest(readFileSync(retained));
+    unlinkSync(prepared);
+    unlinkSync(variantFile);
+
+    for (const withCurrentVariant of [false, true]) {
+      if (withCurrentVariant) writeFileSync(variantFile, variantBytes);
+      const report = await keywordReport(dir, fx.root);
+      assert.equal(report.compared, relative(fx.root, retained));
+      assert.deepEqual(report.matched, ["rust"]);
+      assert.equal(report.ranking, undefined);
+      const { data, body } = readDoc(report.path);
+      assert.ok(!Object.hasOwn(data, "resume"));
+      assert.match(body, /Resume variant: not specified/);
+      assert.match(body, /Artifact identity: unknown \(captured at submit click\)/);
+      assert.ok(body.includes(`Artifact SHA256: ${expectedHash}`));
+      assert.ok(body.includes(`Sent source revision: ${revision}`));
+    }
+
+    writeDoc(recordPath, { ...historical, resume: "recorded-historical-variant" });
+    const recorded = await keywordReport(dir, fx.root);
+    assert.equal(readDoc(recorded.path).data.resume, "recorded-historical-variant");
+    assert.equal(recorded.compared, relative(fx.root, retained));
+
+    const saved = readFileSync(recorded.path);
+    const manifestPath = join(dir, association.snapshot);
+    // Replace only the synthetic owner marker and update its checksum to reach the owner check.
+    const wrongOwner = JSON.stringify({ ...JSON.parse(readFileSync(manifestPath, "utf8")), person: "fictional-other" });
+    writeFileSync(manifestPath, wrongOwner);
+    writeDoc(recordPath, { ...historical, submission_artifact: { ...historical.submission_artifact, sha256: digest(wrongOwner) } });
+    await assert.rejects(keywordReport(dir, fx.root), /snapshot does not match the application owner/);
+    assert.deepEqual(readFileSync(recorded.path), saved);
+  } finally { fx.cleanup(); }
+});
+
+
+test("unknown historical keywords cannot use a current tailored artifact, even without current variants", async () => {
+  const fx = makeFixture();
+  try {
+    const dir = seed(fx);
+    const recordPath = join(dir, "record.md");
+    const record = readDoc(recordPath).data;
+    delete record.resume;
+    writeDoc(recordPath, { ...record, status: "rejected" });
+    const variantFile = join(fx.root, "people/pat-lee/resumes/source/variants/data-analyst.yaml");
+    const variantBytes = readFileSync(variantFile);
+    const variant = loadVariant("pat-lee", "data-analyst", fx.root);
+    writeFileSync(join(dir, "resume-tailored.yaml"), YAML.stringify({ type: "tailored-resume", person: "pat-lee", ...variant }));
+    await render(loadTheme("classic-blue", fx.root), resolveContent(loadFacts("pat-lee", fx.root), variant), join(dir, `${variant.output}.docx`));
+    const report = join(dir, "keywords.md");
+    const saved = Buffer.from("Saved report must not be replaced.\n");
+    writeFileSync(report, saved);
+    unlinkSync(variantFile);
+    for (const withCurrentVariant of [false, true]) {
+      if (withCurrentVariant) writeFileSync(variantFile, variantBytes);
+      await assert.rejects(keywordReport(dir, fx.root), /historical sent artifact unknown: the historical submission has no exact artifact association/);
+      assert.deepEqual(readFileSync(report), saved);
+    }
     const current = await keywordReport(dir, fx.root, "data-analyst");
     assert.match(current.compared, /current-source projection; final file unverified/);
   } finally { fx.cleanup(); }
