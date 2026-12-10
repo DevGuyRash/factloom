@@ -1,8 +1,8 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { flag, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
-import { findOne, personDir, rel, resolvePerson, today } from "../lib/repo.ts";
+import { addInboxEntry, inboxPath } from "../lib/inbox.ts";
+import { rel, resolvePerson } from "../lib/repo.ts";
 
 /** Adds and lists inbox entries in the one format the skill describes. */
 const command: Command = {
@@ -12,7 +12,7 @@ const command: Command = {
   run(argv) {
     const a = parseArgs(argv);
     const person = resolvePerson(flag(a, "person"));
-    const path = findOne(person, "inbox") ?? join(personDir(person), "inbox.md");
+    const path = inboxPath(person);
     const text = existsSync(path) ? readFileSync(path, "utf8") : `---\ntype: inbox\nperson: ${person}\n---\n\n# Inbox\n`;
     if ((a._[0] ?? "list") === "list") {
       const entries = text.split(/^### /m).slice(1).map((b) => b.split("\n")[0]);
@@ -27,15 +27,7 @@ const command: Command = {
     const held = !answer || /^held\b/i.test(answer);
     const decided = flag(a, "decided") ?? (held ? "person" : undefined);
     if (!decided) { console.error("an answer that was used needs --decided person|derived:<source>, saying where it came from"); return 2; }
-    const entry = [
-      `### ${today()} ${flag(a, "company") ?? "unknown company"} (${flag(a, "site") ?? "unknown site"}): "${q}"`,
-      `- Answer used: ${answer ?? "held for the person"}`,
-      `- Decided by: ${decided}`,
-      `- Suggested id: ${flag(a, "id") ?? "new"}`,
-      `- Suggestion: ${flag(a, "suggest") ?? "add to catalog"}`,
-    ].join("\n");
-    writeFileSync(path, `${text.replace(/\s*$/, "")}\n\n${entry}\n`);
-    console.log(`added to ${rel(path)}`);
+    console.log(`added to ${rel(addInboxEntry(person, { company: flag(a, "company"), site: flag(a, "site"), question: q, answer, decided, id: flag(a, "id"), suggest: flag(a, "suggest") }))}`);
     return 0;
   },
 };
