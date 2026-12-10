@@ -104,7 +104,8 @@ test("CLI reconciles untrusted emails without changing employer/outcome and hold
 }));
 
 test("CLI legacy records stay untouched; new due follow-up actions require scoped verification", fixture((fx, cli) => {
-  const path = fx.write("people/pat-lee/applications/2025-01-01_legacy_analyst/record.md", "---\ntype: application\nperson: pat-lee\ncompany: Legacy Employer\nrole: Analyst\nstatus: submitted\napplied: 2025-01-01\nfollow_up: 2025-01-08\n---\n\nHistoric notes remain.\n");
+  const due = new Date(Date.now() - 2 * 86400000).toLocaleDateString("en-CA");
+  const path = fx.write("people/pat-lee/applications/2025-01-01_legacy_analyst/record.md", `---\ntype: application\nperson: pat-lee\ncompany: Legacy Employer\nrole: Analyst\nstatus: submitted\napplied: 2025-01-01\nfollow_up: ${due}\ncontact:\n  email: recruiter@legacy.example\n---\n\nHistoric notes remain.\n`);
   const dir = "people/pat-lee/applications/2025-01-01_legacy_analyst";
   const before = readFileSync(path, "utf8");
   assert.match(cli(["risk", "show", dir]), /unreviewed/);

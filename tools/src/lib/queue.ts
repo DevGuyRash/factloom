@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { readDoc, writeDoc } from "./frontmatter.ts";
 import { withFileLock } from "./lock.ts";
 import { findDuplicate, listApplications, type Application, type DuplicateMatch, type Record_ } from "./applications.ts";
-import { findEmployer } from "./employers.ts";
+import { findEmployer, loadEmployers } from "./employers.ts";
 import { loadPipelineConfig } from "./pipeline-config.ts";
 import { findOne, personDir, repoRoot, today } from "./repo.ts";
 import { FILE_NAMES, QUEUE_STATUS } from "./schema.ts";
@@ -105,6 +105,27 @@ export function claimFor(person: string, record: Pick<Record_, "url" | "source">
   });
 }
 
+/**
+ * Puts an unfinished application back in the queue as one worker's work in progress, unless another worker's claim
+ * on it is still live, which it returns instead. One the queue never held, or had closed, gets its entry (back).
+ */
+export function claimApplication(person: string, app: Application, worker: string | undefined, root = repoRoot()): Claim | null {
+  return withQueueLock(person, root, () => {
+    const { items } = loadQueue(person, root);
+    const r = app.record!;
+    const keys = postingLinkKeys(r);
+    const i = items.findIndex((q) => q.application === app.name || postingLinkKeys(q).some((key) => keys.includes(key)));
+    const by = i < 0 ? null : heldClaim(items[i], worker, loadPipelineConfig(root).queue_lease_minutes);
+    if (by) return by;
+    const base: QueueItem = i < 0 ? { url: String(r.url ?? r.source ?? app.name), company: String(r.company), role: String(r.role), found: today(), status: "queued" } : items[i];
+    const next = withoutUndefined({ ...base, ...claimPatch(worker), outcome: undefined, note: undefined, rule: undefined, application: app.name });
+    if (i < 0) items.push(next);
+    else items[i] = next;
+    saveQueue(person, items, root);
+    return null;
+  });
+}
+
 const withoutUndefined = (item: QueueItem): QueueItem => Object.fromEntries(Object.entries(item).filter(([, v]) => v !== undefined)) as QueueItem;
 
 export type AddResult = { added: boolean; reason?: "queued" | "applied"; item?: QueueItem; match?: DuplicateMatch };
@@ -180,7 +201,8 @@ function syncQueueUnlocked(person: string, root: string, apps: Application[]): n
   return closed;
 }
 
-export type Ranked = { item: QueueItem; why: string[] };
+/** `tier`: 0 in progress, 1 the person's picks and priority employers, 2 the rest. */
+export type Ranked = { item: QueueItem; why: string[]; tier: number; stale: boolean };
 
 const daysSince = (date: string) => Math.floor((Date.now() - Date.parse(`${date}T00:00:00`)) / 86400000);
 
@@ -190,22 +212,23 @@ const daysSince = (date: string) => Math.floor((Date.now() - Date.parse(`${date}
  * before stale; higher scores, then newer postings, first. The order is a default: the agent may take any item when it
  * has a reason.
  */
-export function rankQueue(person: string, root = repoRoot(), worker?: string): Ranked[] {
+export function rankQueue(person: string, root = repoRoot(), worker?: string, apps: Application[] = listApplications(person, root)): Ranked[] {
   const { items } = loadQueue(person, root);
   const cfg = loadPipelineConfig(root);
   const now = Date.now();
   const staleDays = cfg.stale_queue_days;
   const todayStr = today();
+  const employers = loadEmployers(person, root).items;
   // Risk holds stay on their application rather than being repeatedly offered as the next job.
   // Legacy records without screening metadata are left alone until a new progression action.
-  const riskHeldLinks = new Set(listApplications(person, root).flatMap((a) => a.record?.scam_review && scamBlocked(a.record) ? postingLinkKeys(a.record) : []));
+  const riskHeldLinks = new Set(apps.flatMap((a) => a.record?.scam_review && scamBlocked(a.record) ? postingLinkKeys(a.record) : []));
   // Another worker's live claim keeps an item out of this worker's suggestions; a lapsed one is open to anyone.
   const ranked = items.filter((i) => i.status !== "done" && !heldClaim(i, worker, cfg.queue_lease_minutes, now) && !postingLinkKeys(i).some((key) => riskHeldLinks.has(key))).map((item) => {
     const why: string[] = [];
     const lapsed = item.status === "in-progress" && item.worker !== worker && !!item.claimed;
     if (item.status === "in-progress") why.push(lapsed ? `claim by ${item.worker ?? "the unnamed worker"} lapsed` : "in progress");
     if (item.pick) why.push("the person's pick");
-    const priority = item.company ? findEmployer(person, item.company, root)?.priority === true : false;
+    const priority = item.company ? findEmployer(person, item.company, root, employers)?.priority === true : false;
     if (priority) why.push("priority employer");
     const age = daysSince(item.posted ?? item.found);
     const stale = daysSince(item.found) >= staleDays;
@@ -220,7 +243,7 @@ export function rankQueue(person: string, root = repoRoot(), worker?: string): R
     return { item, why, tier, stale, age, closing };
   });
   ranked.sort((a, b) => a.tier - b.tier || (a.closing ?? Infinity) - (b.closing ?? Infinity) || Number(a.stale) - Number(b.stale) || (b.item.score ?? -1) - (a.item.score ?? -1) || a.age - b.age);
-  return ranked.map(({ item, why }) => ({ item, why }));
+  return ranked.map(({ item, why, tier, stale }) => ({ item, why, tier, stale }));
 }
 
 /** The first item of `rankQueue`. */

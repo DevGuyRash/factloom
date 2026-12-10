@@ -25,10 +25,29 @@ export function readDoc<T = Record<string, unknown>>(path: string): Doc<T> {
   return { data: data as T, body };
 }
 
-/** Reads only the frontmatter; null when the file has none or it does not parse. */
-export function peek(path: string): Record<string, unknown> | null {
+/** What each file's frontmatter held when last peeked at, kept with the text it was parsed from. */
+const peeked = new Map<string, { text: string; data: Record<string, unknown> | null }>();
+
+/**
+ * Reads only the frontmatter; null when the file has none or it does not parse. Commands look documents up by type
+ * over and over, so a file whose text has not changed is not parsed again. Each caller gets its own copy.
+ */
+export const peek = (path: string): Record<string, unknown> | null => structuredClone(known(path));
+
+/** The frontmatter `type` of a file, or undefined. */
+export const typeOf = (path: string): unknown => known(path)?.type;
+
+function known(path: string): Record<string, unknown> | null {
   try {
-    return parse(readFileSync(path, "utf8")).data;
+    const text = readFileSync(path, "utf8");
+    const last = peeked.get(path);
+    if (last?.text === text) return last.data;
+    let data: Record<string, unknown> | null = null;
+    try {
+      data = parse(text).data;
+    } catch { /* does not parse: null, as for a file without frontmatter */ }
+    peeked.set(path, { text, data });
+    return data;
   } catch {
     return null;
   }

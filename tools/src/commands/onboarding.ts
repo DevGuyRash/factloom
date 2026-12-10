@@ -9,9 +9,11 @@ import { withFileLock } from "../lib/lock.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { skipsByRule } from "../lib/queue.ts";
 import { personDir, rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
+import { answerLookup, settles, waitsOn } from "../lib/holds.ts";
 import { addInboxEntry } from "../lib/inbox.ts";
 import { anyActiveRun } from "../lib/runlog.ts";
 import { similarity } from "../lib/text.ts";
+import { freeHold } from "../lib/worklist.ts";
 import { POLICIES } from "../lib/schema.ts";
 
 function upsert(path: string, header: string, entry: string, id: string) {
@@ -177,6 +179,8 @@ const command: Command = {
         return 2;
       }
       // Other workers may be answering at the same moment: read and write the answer files under one lock.
+      const before = answerLookup(person)(id);
+      const changed = before !== answer;
       const notes = withAnswersLock(person, () => {
         // Notes stay with an answer until replaced (--notes "<text>") or cleared (--notes "").
         const sessionPrev = loadAnswers(sessionPath).get(id), savedPrev = loadAnswers(savedPath).get(id);
@@ -196,10 +200,13 @@ const command: Command = {
         return notes;
       });
       console.log(`${id}: ${answer}${has(a, "save") ? (entry?.local ? " (saved in the private file, which git ignores)" : " (saved)") : ""}${notes ? `\n  notes: ${notes}` : ""}`);
-      // Held applications waiting on this answer can go ahead now.
+      // Held applications waiting on this answer come back through `queue next`. One that weighed the earlier answer
+      // (`app hold --unsettled`, `--refused`) is freed only when the answer changed.
       const apps = listApplications(person);
-      const waiting = apps.filter((x) => x.record?.status === "blocked" && x.record.waits_on === id);
-      if (waiting.length) console.log(`held applications waiting on ${id}: ${waiting.map((x) => x.name).join(", ")} (reopen them: app reopen <dir> --reason "answered")`);
+      const waiting = apps.filter((x) => x.record?.status === "blocked" && waitsOn(x.record) === id);
+      if (changed && settles(id, answer)) for (const x of waiting) if (x.record!.hold_unsettled || x.record!.hold_refused) freeHold(x);
+      const freed = settles(id, answer) ? waiting.filter((x) => changed || !(x.record!.hold_unsettled || x.record!.hold_refused)) : [];
+      if (freed.length) console.log(`frees ${freed.length} held application(s) waiting on ${id}; queue next hands them out: ${freed.slice(0, 5).map((x) => x.name).join(", ")}${freed.length > 5 ? `, and ${freed.length - 5} more` : ""}`);
       const pendingOn = apps.filter((x) => x.record?.status === "submitted" && x.record.pending_waits_on === id);
       if (pendingOn.length) console.log(`sent applications with a step waiting on ${id}: ${pendingOn.map((x) => x.name).join(", ")}`);
       // What the earlier answer ruled out, to screen again when the new one widens it.

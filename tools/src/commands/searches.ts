@@ -6,6 +6,8 @@ import {
   addSearch, closeSite, closures, dueSearches, loadSearches, loadSearchesDoc, markSearch, passStatus, pauseSearch, removeSearch, rotation,
   stamp, timeOf, type SearchItem, type SearchesDoc,
 } from "../lib/searches.ts";
+import { workerOf } from "../lib/runlog.ts";
+import { worklist } from "../lib/worklist.ts";
 
 function fmt(s: SearchItem): string {
   const yieldNote = s.last_found !== undefined || s.last_new !== undefined
@@ -48,7 +50,7 @@ const command: Command = {
   summary: "Saved searches: what to run next, record runs and passes, add, pause, close a site, remove",
   usage: [
     "resumes searches list|due [--person p]",
-    "resumes searches next [--count N] [--person p]",
+    'resumes searches next [--count N] [--anyway "<why>"] [--worker w] [--person p]',
     "resumes searches add <id> --url <url> [--variant v] [--site s] [--query q] [--filters f] [--every-days N] [--person p]",
     "resumes searches mark <search-id> [--found N] [--new N] [--person p]",
     "resumes searches pause <search-id> [--until YYYY-MM-DD] [--reason TEXT] [--clear] [--person p]",
@@ -87,6 +89,14 @@ const command: Command = {
         return 0;
       }
       for (const line of state(doc)) console.log(line);
+      // A new search only adds work, so what is already found or unfinished comes first.
+      const anyway = flag(a, "anyway")?.trim();
+      if (has(a, "anyway") && !anyway) throw new Error("--anyway needs the reason");
+      const { items: work } = worklist(person, { worker: workerOf(flag(a, "worker")) });
+      if (work.length && !anyway) {
+        console.error(`${work.length} thing(s) to work before searching for more: take them with queue next (submit, hold, or skip each). To search first all the same, pass --anyway "<why>".`);
+        return 1;
+      }
       const order = rotation(person).slice(0, count("count") ?? 1);
       if (!order.length) {
         console.log("every saved search is paused or on a closed site");

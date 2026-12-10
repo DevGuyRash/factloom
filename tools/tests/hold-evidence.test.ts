@@ -31,7 +31,7 @@ test("a hold without what was tried on this posting is refused and changes nothi
   assert.deepEqual(files.map((f) => readFileSync(f, "utf8")), before);
 }));
 
-test("a hold keeps what was tried and what reopens it; the waiting list shows what it waits on and asks for a retry of capability holds", fixture((fx, cli) => {
+test("a hold keeps what was tried and what reopens it; the waiting list shows when it is worked again", fixture((fx, cli) => {
   cli(["queue", "add", "--url", "https://boards.example/j/1", "--company", "Acme", "--role", "Analyst"]);
   const dir = cli(["app", "new", "--company", "Acme", "--role", "Analyst", "--url", "https://acme.example/jobs/1", "--source", "https://boards.example/j/1"]).out.trim();
   const out = cli(["app", "hold", dir, "--reason", "resume upload did not attach", "--tried", "file chooser, then the paste box", "--retry", "a fresh page next activation", "--kind", "upload"]).out;
@@ -42,14 +42,14 @@ test("a hold keeps what was tried and what reopens it; the waiting list shows wh
   assert.equal(data.retry_when, "a fresh page next activation");
   assert.match(body, /held — resume upload did not attach; tried: file chooser, then the paste box; retry when: a fresh page next activation/);
   const status = cli(["status"]).out;
-  assert.match(status, /upload \(1\): retry each once this activation on a fresh page before holding it again:/);
-  assert.match(status, /\(Acme — Analyst\): resume upload did not attach \(since \d{4}-\d{2}-\d{2}\)\n/);
+  assert.match(status, /to work again now: 0; 1 later, from \d{4}-\d{2}-\d{2}\n/);
+  assert.match(status, /upload \(1\):\n.*\(Acme — Analyst\): resume upload did not attach \(since \d{4}-\d{2}-\d{2}\) \[again \d{4}-\d{2}-\d{2}\] \[retry when: a fresh page next activation\]\n/);
   assert.doesNotMatch(status, /tried:/);
 }));
 
 test("a step waiting for the person keeps its form tab only while they are there; skip and submit name the tabs to close; a sent application's pending step needs no attempt", fixture((fx, cli) => {
   const ready = cli(["app", "new", "--company", "Beta", "--role", "Analyst", "--url", "https://beta.example/jobs/2"]).out.trim();
-  assert.match(cli(["app", "hold", ready, "--reason", "binding arbitration terms", "--tried", "filled every field; stopped at the terms", "--kind", "confirmation"]).out,
+  assert.match(cli(["app", "hold", ready, "--reason", "binding arbitration terms", "--tried", "filled every field; stopped at the terms", "--unsettled", "the approval leaves out arbitration", "--kind", "confirmation"]).out,
     /tabs: keep this posting's form tab \(https:\/\/beta\.example\/jobs\/2\) only while the person is here to confirm the step; otherwise close it/);
   assert.match(cli(["app", "skip", ready, "--reason", "the role closed"]).out, /tabs: close the tabs this posting opened \(https:\/\/beta\.example\/jobs\/2\)/);
 
