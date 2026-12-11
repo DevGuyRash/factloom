@@ -7,7 +7,7 @@ import YAML from "yaml";
 import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { readDoc, writeDoc } from "../lib/frontmatter.ts";
-import { extractDocumentText } from "../lib/pii.ts";
+import { extractDocumentText, extractDocumentTextFromBytes } from "../lib/pii.ts";
 import { personOf, personDir, repoRoot } from "../lib/repo.ts";
 import { FILE_NAMES } from "../lib/schema.ts";
 import { hasSubmissionHistory, readSubmissionArtifact } from "../lib/tailored-artifact.ts";
@@ -19,12 +19,31 @@ export type Coverage = FactEvidence & { present: boolean; relevant: boolean; omi
 export type KeywordOptions = { artifact?: string; spec?: string; source?: string; baseline?: string; omissions?: Record<string, string>; reportDir?: string };
 export type KeywordResult = { path: string; body: string; ranking?: Ranked[]; compared: string; matched: string[]; confirmedMissing: string[]; unconfirmed: string[]; coverage: Coverage[]; reviewDiff?: { added: string[]; removed: string[] } };
 const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-const hash = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
-async function artifactText(file: string): Promise<string> {
+const hashBytes = (content: Buffer) => createHash("sha256").update(content).digest("hex");
+const hash = (file: string) => hashBytes(readFileSync(file));
+function requireReviewDocument(file: string): void {
   if (!/\.(docx|pdf)$/i.test(file)) throw new Error(`${file}: final artifacts must be DOCX or PDF`);
-  const text = await extractDocumentText(file);
+}
+async function artifactText(file: string, captured?: Buffer): Promise<string> {
+  requireReviewDocument(file);
+  const text = captured === undefined ? await extractDocumentText(file) : await extractDocumentTextFromBytes(file, captured);
   if (text === null) throw new Error(`${file}: artifact text unavailable; comparison remains unverified`);
   return text;
+}
+type ArtifactReview = { path: string; text: string; sha256: string };
+async function reviewArtifact(file: string): Promise<ArtifactReview> {
+  requireReviewDocument(file);
+  let captured: Buffer;
+  try { captured = readFileSync(file); }
+  catch { throw new Error(`${file}: artifact text unavailable; comparison remains unverified`); }
+  const sha256 = hashBytes(captured);
+  return { path: file, text: await artifactText(file, captured), sha256 };
+}
+function requireUnchanged(review: ArtifactReview | undefined): void {
+  if (!review) return;
+  let current: string | undefined;
+  try { current = hash(review.path); } catch { /* disappearance also invalidates the review */ }
+  if (current !== review.sha256) throw new Error(`${review.path}: artifact changed during review; comparison remains unverified`);
 }
 function specAt(file: string, person: string): Variant {
   const value = YAML.parse(readFileSync(file, "utf8"));
@@ -55,6 +74,7 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
   let spec = opts.spec ? resolve(opts.spec) : undefined;
   let text: string;
   let compared: string;
+  let finalReview: ArtifactReview | undefined;
   let sourceRevision: string | null = null;
   let artifactIdentity = "unknown (no artifact provenance supplied)";
   const historical = record && hasSubmissionHistory(record.data);
@@ -82,10 +102,12 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
     const base = dirname(spec);
     artifact = [join(base, `${selected.output}.docx`), join(base, `${selected.output}.pdf`)].find(existsSync);
     if (!artifact && historical) throw new Error("historical tailored spec has no exact retained artifact; current facts cannot reconstruct sent bytes");
-    text = artifact ? await artifactText(artifact) : contentText(resolveContent(facts, selected));
+    finalReview = artifact ? await reviewArtifact(artifact) : undefined;
+    text = finalReview?.text ?? contentText(resolveContent(facts, selected));
     compared = artifact ? relative(root, artifact) : `${relative(root, spec)} (current-source projection; final file unverified)`;
   } else if (artifact) {
-    text = await artifactText(artifact);
+    finalReview = await reviewArtifact(artifact);
+    text = finalReview.text;
     compared = relative(root, artifact);
   } else {
     if (!variantName) throw new Error(`${dir}: ${person} has no resume variants to compare`);
@@ -107,10 +129,11 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
     sourceLeads = original.split(/\r?\n/).flatMap((line, i) => [...termsIn(lexicon, line)].some(t => postingTerms.has(t)) ? [`- ${relative(root, source)}:${i + 1}: ${line.trim()}`] : []);
   } else if (opts.source) throw new Error(`${source}: original source not found`);
   let reviewDiff: KeywordResult["reviewDiff"];
+  let baselineReview: ArtifactReview | undefined;
   if (opts.baseline) {
-    const before = await artifactText(resolve(opts.baseline));
+    baselineReview = await reviewArtifact(resolve(opts.baseline));
     const lines = (value: string) => value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
-    const oldLines = lines(before), newLines = lines(text);
+    const oldLines = lines(baselineReview.text), newLines = lines(text);
     // A literal changed block preserves ordering and duplicate lines without quadratic storage.
     let start = 0, oldEnd = oldLines.length, newEnd = newLines.length;
     while (start < oldEnd && start < newEnd && oldLines[start] === newLines[start]) start++;
@@ -125,7 +148,7 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
 ${variantName ? `Resume used: \`${variantName}\`` : "Resume variant: not specified"}
 Current facts SHA256: ${hash(factsPath(person, root))}
 Compared: ${compared}
-Artifact identity: ${artifactIdentity}${artifact ? `\nArtifact SHA256: ${hash(artifact)}` : ""}${sourceRevision ? `\nSent source revision: ${sourceRevision}` : ""}
+Artifact identity: ${artifactIdentity}${finalReview ? `\nArtifact SHA256: ${finalReview.sha256}` : ""}${sourceRevision ? `\nSent source revision: ${sourceRevision}` : ""}
 
 Source status reflects the current structured facts, not independent verification or historical qualification. Lexical presence does not establish required/preferred responsibility coverage, seniority, fit, or candidate beliefs. Review the official posting and original evidence. Held flags remain held until reconciled; confirmation references are leads, not automatic approval.
 ${ranking ? `\n## Variant ranking (no resume chosen yet)\n\n${ranking.map(r => `- \`${r.variant}\`: ${r.matched} matched`).join("\n")}\n` : ""}
@@ -155,7 +178,7 @@ ${sourceLeads.join("\n") || "- none found in the supplied source; this is not pr
 
 ## Actual text review diff
 
-${reviewDiff ? `Baseline: ${relative(root, resolve(opts.baseline!))}; SHA256: ${hash(resolve(opts.baseline!))}. Changed blocks retain any unchanged text between edits so ordering and duplicate lines remain visible.\n\nRemoved:\n${reviewDiff.removed.map(x => `- ${x}`).join("\n") || "- none"}\n\nAdded:\n${reviewDiff.added.map(x => `- ${x}`).join("\n") || "- none"}` : "Not performed: supply --baseline with the prior exact artifact. Text comparison does not replace visual layout or factual review."}
+${reviewDiff && baselineReview ? `Baseline: ${relative(root, baselineReview.path)}; SHA256: ${baselineReview.sha256}. Changed blocks retain any unchanged text between edits so ordering and duplicate lines remain visible.\n\nRemoved:\n${reviewDiff.removed.map(x => `- ${x}`).join("\n") || "- none"}\n\nAdded:\n${reviewDiff.added.map(x => `- ${x}`).join("\n") || "- none"}` : "Not performed: supply --baseline with the prior exact artifact. Text comparison does not replace visual layout or factual review."}
 `;
   const data: Record<string, unknown> = {
     type: "keyword-report", person, ...(variantName ? { resume: variantName } : {}),
@@ -164,6 +187,10 @@ ${reviewDiff ? `Baseline: ${relative(root, resolve(opts.baseline!))}; SHA256: ${
   if (posting.data.company) data.company = posting.data.company;
   if (posting.data.role) data.role = posting.data.role;
   const out = join(opts.reportDir ?? dir, FILE_NAMES.keywordReport);
+  // Text extraction can await while a separate local render replaces the file. Never publish a
+  // fingerprint for different bytes, or overwrite the previous report when that change is visible.
+  requireUnchanged(finalReview);
+  requireUnchanged(baselineReview);
   writeDoc(out, data, body);
   return { path: out, body, ranking, compared, matched, confirmedMissing: missing, unconfirmed, coverage, reviewDiff };
 }

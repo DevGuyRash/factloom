@@ -37,12 +37,14 @@ export type DocumentTextResult =
   | { status: "ok"; text: string }
   | { status: "unavailable" | "unreadable" | "unsupported" };
 
-function extractPdfText(path: string): DocumentTextResult {
+function extractPdfText(source: string | Buffer): DocumentTextResult {
   let failed = false;
   for (const bin of PDFTOTEXT_CANDIDATES) {
     try {
       // Do not surface extractor diagnostics, which can include private file data.
-      const text = execFileSync(bin, [path, "-"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+      const text = typeof source === "string"
+        ? execFileSync(bin, [source, "-"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+        : execFileSync(bin, ["-", "-"], { input: source, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] });
       return { status: "ok", text };
     } catch (error) {
       // A later candidate can still read it. If none does, remember any failure other than a missing executable.
@@ -69,6 +71,17 @@ export async function extractDocumentTextResult(path: string): Promise<DocumentT
 export async function extractDocumentText(path: string): Promise<string | null> {
   const result = await extractDocumentTextResult(path);
   return result.status === "ok" ? result.text : null;
+}
+
+/** Decode already captured bytes. The name is used only to select the format, never reopened. */
+export async function extractDocumentTextFromBytes(name: string, content: Buffer): Promise<string | null> {
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".docx")) return extractDocxText(content);
+  if (lower.endsWith(".pdf")) {
+    const result = extractPdfText(content);
+    return result.status === "ok" ? result.text : null;
+  }
+  return null;
 }
 
 export type Finding = { file: string; line: number; kind: string; snippet: string };
