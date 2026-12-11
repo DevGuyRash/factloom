@@ -282,6 +282,43 @@ for (const { sub, start, args, end, event } of [
   });
 }
 
+test("CLI hold refuses conflicting typed records before changing local state", (t) => {
+  const fx = makeFixture();
+  t.after(fx.cleanup);
+  const name = `${fixtureDate}_conflicting-fixture_analyst`;
+  const dir = `people/pat-lee/applications/${name}`;
+  const fields = { type: "application", person: "pat-lee", company: "Conflicting Fixture", role: "Analyst", updated: fixtureDate };
+  const stale = fx.write(`${dir}/old-copy.md`, stringify({
+    ...fields, status: "drafted", url: "https://example.invalid/old-copy",
+  }, "# Old fictional record\n\n## Notes\n\n"));
+  const canonical = fx.write(`${dir}/record.md`, stringify({
+    ...fields, status: "submitted", applied: fixtureDate, url: "https://example.invalid/canonical",
+  }, "# Canonical fictional record\n\n## Notes\n\n"));
+  const queue = fx.write("people/pat-lee/queue.md", stringify({
+    type: "queue", person: "pat-lee", items: [{
+      url: `application:${name}`, application: name, found: fixtureDate, status: "in-progress",
+    }],
+  }, "# Fictional queue\n"));
+  const runs = join(fx.root, "people/pat-lee/runs");
+  const run = fx.write("people/pat-lee/runs/fixture.md", stringify({
+    type: "run-log", person: "pat-lee", status: "running", started: `${fixtureDate}T12:00:00Z`,
+    counts: { submitted: 0, held: 0, skipped: 0, errors: 0 },
+  }, "# Fictional run log\n"));
+  const { cli, probes } = withCheckpointProbe(fx);
+  const observed = { stale, canonical, queue, run, checkpoint: probes };
+  const before = Object.entries(observed).map(([label, file]) => [label, file, readFileSync(file)] as const);
+  const runFiles = readdirSync(runs);
+  for (const ref of [`./${dir}/`, name, "conflicting-fixture"]) {
+    const r = cli(["app", "hold", ref, "--kind", "site", "--reason", "Fixture blocker", "--tried", "Reviewed the fictional fixture"]);
+    const changed = before.filter(([, file, bytes]) => !readFileSync(file).equals(bytes)).map(([label]) => label);
+    assert.deepEqual({ status: r.status, changed }, { status: 1, changed: [] }, `${ref}: ${r.stderr || r.stdout}`);
+    assert.equal(r.stdout, "", ref);
+    assert.match(r.stderr, /multiple application records/);
+    for (const file of ["old-copy.md", "record.md"]) assert.ok(r.stderr.includes(`${dir}/${file}`), r.stderr);
+    assert.deepEqual(readdirSync(runs), runFiles, ref);
+  }
+});
+
 test("CLI adds a Notes section to a legacy record only when a new note is recorded", fixture((fx, cli) => {
   const dir = "people/pat-lee/applications/2025-07-15_legacy_analyst";
   const body = '# Legacy history\r\n\r\n## References\r\n\r\nUnrelated text  \r\n';

@@ -25,14 +25,22 @@ import { DATE, APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } 
 import { parseWhen } from "../lib/when.ts";
 import { associateSubmissionArtifact, freezeSubmissionArtifact, tailoredDocuments, validateApplication, withArtifactLock } from "../lib/tailored-artifact.ts";
 
+/** A directory selector does not identify a record when more than one typed record lives there. */
+function requireUnambiguousApplication(app: Application): Application {
+  const conflicts = app.conflictingRecordPaths;
+  if (!conflicts?.length) return app;
+  const paths = conflicts.map((p) => `  ${JSON.stringify(rel(p))}`).join("\n");
+  throw new Error(`multiple application records in ${JSON.stringify(rel(app.dir))}:\n${paths}\nKeep one active application record per directory and retry.`);
+}
+
 /** Explicit paths must name an exact directory of the selected person; bare selectors may still be fuzzy. */
 function findApplicationWithExactPath(person: string, ref: string): Application {
-  if (!ref.includes("/") && !ref.includes(sep) && ref !== "." && ref !== "..") return findApplication(person, ref);
+  if (!ref.includes("/") && !ref.includes(sep) && ref !== "." && ref !== "..") return requireUnambiguousApplication(findApplication(person, ref));
   const root = repoRoot();
   const dir = resolve(root, ref);
   const app = listApplications(person, root).find((entry) => entry.dir === dir);
   if (!app) throw new Error(`no applications match ${ref}`);
-  return app;
+  return requireUnambiguousApplication(app);
 }
 
 /** Appends a dated line to Notes, applying a frontmatter patch (a key set to undefined is removed). */
@@ -157,7 +165,10 @@ const command: Command = {
       if (closes && !DATE.test(closes)) throw new Error("--closes takes YYYY-MM-DD, the last day the posting accepts applications");
       const details = detailsFromArgs(a);
       // Both records will receive a dated note. Reject an unsafe Markdown placement before creating the new one.
-      if (dup) applicationNotePlacement(dup.app.recordPath!, loadRecord(dup.app).body);
+      if (dup) {
+        const prior = requireUnambiguousApplication(dup.app);
+        applicationNotePlacement(prior.recordPath!, loadRecord(prior).body);
+      }
       // Claim the posting for this worker first: another worker's live claim means it is already being worked.
       const claim = claimFor(person, { url: job.url, source: job.source }, worker, closes ? { closes } : {});
       if (claim) {
@@ -211,7 +222,7 @@ const command: Command = {
       // context compaction), `status` says to check the site for a confirmation instead of sending it again.
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app submitting needs <dir>");
-      const app = findApplication(person, dirArg);
+      const app = requireUnambiguousApplication(findApplication(person, dirArg));
       const { data, body } = loadRecord(app);
       validateApplication(app.dir, person, repoRoot());
       if (data.person !== person) throw new Error("application record owner does not match this person");
@@ -275,7 +286,7 @@ const command: Command = {
     if (sub === "submit") {
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app submit needs <dir>");
-      const app = findApplication(person, dirArg);
+      const app = requireUnambiguousApplication(findApplication(person, dirArg));
       const { data, body } = loadRecord(app);
       validateApplication(app.dir, person, repoRoot());
       if (data.person !== person) throw new Error("application record owner does not match this person");
