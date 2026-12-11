@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
 import test from "node:test";
 import appCommand from "../src/commands/app.ts";
 import command from "../src/commands/proof.ts";
-import { readDoc } from "../src/lib/frontmatter.ts";
+import { readDoc, stringify } from "../src/lib/frontmatter.ts";
 import { makeFixture, verifyFixtureApplication } from "./helpers/fixture.ts";
 
 function withFixture(files: Record<string, string>, fn: (fx: ReturnType<typeof makeFixture>) => Promise<void> | void) {
@@ -35,7 +35,42 @@ test(
     assert.equal(code, 0);
     const { data } = readDoc(`${appDir}/record.md`);
     assert.equal(data.confirmation, "confirmation.txt");
-    assert.ok(readdirSync(appDir).includes("confirmation.txt"));
+    assert.equal(data.proof, "confirmation.txt");
+    assert.equal(readFileSync(join(appDir, "confirmation.txt"), "utf8"), "Confirmation #12345");
+  }),
+);
+
+test(
+  "proof refuses conflicting typed records before replacing a local confirmation",
+  withFixture({}, (fx) => {
+    const app = "people/pat-lee/applications/2025-07-15_fictional-proof_analyst";
+    const fields = { type: "application", person: "pat-lee", company: "Fictional Proof", role: "Analyst", status: "drafted", updated: "2025-07-15" };
+    const canonical = fx.write(`${app}/record.md`, stringify(fields, "# Canonical fictional record\n"));
+    const older = fx.write(`${app}/old-copy.md`, stringify(fields, "# Old fictional record\n"));
+    const dest = fx.write(`${app}/confirmation.txt`, "Existing fictional proof bytes.");
+    const source = fx.write("input.txt", "Different fictional proof bytes.");
+    const files = [canonical, older, dest, source];
+    const before = files.map((file) => readFileSync(file));
+
+    assert.throws(() => command.run([join(fx.root, app), source, "--person", "pat-lee"]), (error: unknown) =>
+      error instanceof Error && /multiple application records/.test(error.message)
+      && [canonical, older].every((file) => error.message.includes(JSON.stringify(relative(fx.root, file)))));
+    assert.deepEqual(files.map((file) => readFileSync(file)), before);
+  }),
+);
+
+test(
+  "proof leaves no local confirmation when the selected record is unreadable",
+  withFixture({}, (fx) => {
+    const app = "people/pat-lee/applications/2025-07-15_fictional-proof_analyst";
+    const malformed = "---\ntype: application\ncompany: [\n---\n";
+    const record = fx.write(`${app}/record.md`, malformed);
+    const source = fx.write("input.txt", "Fictional proof bytes.");
+
+    assert.throws(() => command.run([join(fx.root, app), source, "--person", "pat-lee"]), /invalid application frontmatter/);
+    assert.equal(existsSync(join(fx.root, app, "confirmation.txt")), false);
+    assert.equal(readFileSync(record, "utf8"), malformed);
+    assert.equal(readFileSync(source, "utf8"), "Fictional proof bytes.");
   }),
 );
 
