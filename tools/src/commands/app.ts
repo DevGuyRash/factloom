@@ -463,7 +463,7 @@ const command: Command = {
     if (sub === "details") {
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app details needs <dir>");
-      const app = findApplication(person, dirArg);
+      const app = findApplicationWithExactPath(person, dirArg);
       const { data } = loadRecord(app);
       const patch = detailsFromArgs(a, data);
       if (!Object.keys(patch).length) throw new Error("app details needs at least one employer, location, or contact flag");
@@ -477,7 +477,7 @@ const command: Command = {
       if (!dirArg || !kind) throw new Error(`app event needs <dir> <kind> (for example contacted or interview-attended; known: ${APPLICATION_EVENT_KINDS.join(", ")})`);
       // Lifecycle state changes have their own commands so status, reminders, and queue stay in sync.
       if (["created", "details-updated", "submitted", "held", "skipped", "reopened", "followed-up", "pending-resolved", "interview-scheduled", "interview-rescheduled", "interview-cancelled", "start-scheduled", ...OUTCOME_STATUS].includes(kind)) throw new Error("use app new/details/submit/hold/skip/reopen/resolve or outcome for this lifecycle event");
-      const app = findApplication(person, dirArg);
+      const app = findApplicationWithExactPath(person, dirArg);
       const { data } = loadRecord(app);
       const on = onFromArgs(a);
       const atArg = flag(a, "at");

@@ -4,7 +4,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import test from "node:test";
-import { stringify } from "../src/lib/frontmatter.ts";
+import { pathToFileURL } from "node:url";
+import type { Record_ } from "../src/lib/applications.ts";
+import { readDoc, stringify } from "../src/lib/frontmatter.ts";
 import { makeFixture, REAL_ROOT, answerEssentials } from "./helpers/fixture.ts";
 
 function fixture(fn: (fx: ReturnType<typeof makeFixture>, cli: (args: string[], expected?: number, stderr?: RegExp) => string) => void) {
@@ -151,6 +153,63 @@ test("CLI note rejects a different explicit directory without changing the selec
     assert.ok(r.stderr.trim(), `${ref}: expected a diagnostic`);
   }
 });
+
+for (const sub of ["details", "event"] as const) {
+  test(`CLI ${sub} rejects a different explicit directory before saving`, (t) => {
+    const fx = makeFixture();
+    t.after(fx.cleanup);
+    const name = "2025-07-15_metadata-fixture_analyst";
+    const dir = `people/pat-lee/applications/${name}`;
+    const path = fx.write(`${dir}/record.md`, stringify({
+      type: "application", person: "pat-lee", company: "Metadata Fixture", role: "Analyst",
+      status: "drafted", updated: "2025-07-15",
+    }, "# Fictional application\n\n## Notes\n\n"));
+    const probes = fx.write("checkpoint-probes.txt", "");
+    // Observe a checkpoint attempt in the CLI child without invoking Git or touching any repository.
+    const probe = fx.write("checkpoint-probe.mjs", `
+      import childProcess from "node:child_process";
+      import { appendFileSync } from "node:fs";
+      import { syncBuiltinESMExports } from "node:module";
+      childProcess.spawnSync = (command) => {
+        if (command !== "git") throw new Error("Unexpected child: " + command);
+        appendFileSync(${JSON.stringify(probes)}, "git\\n");
+        return { status: 1, stdout: "", stderr: "" };
+      };
+      syncBuiltinESMExports();
+    `);
+    const edit = (ref: string, value: string) => {
+      const args = sub === "details" ? ["--city", value] : ["contacted", "--on", "2025-07-16", "--note", value];
+      const r = spawnSync(process.execPath, [
+        "--import", pathToFileURL(probe).href, join(REAL_ROOT, "tools/src/cli.ts"), "app", sub, ref, ...args, "--person", "pat-lee",
+      ], { cwd: join(fx.root, "people", "pat-lee"), env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8" });
+      assert.ifError(r.error);
+      assert.equal(r.signal, null);
+      return r;
+    };
+    for (const [ref, value] of [[`./${dir}/`, "Relative marker"], [join(fx.root, dir), "Absolute marker"], [name, "Bare marker"]]) {
+      const r = edit(ref, value);
+      assert.equal(r.status, 0, `${ref}: ${r.stderr}`);
+      const { data } = readDoc<Record_>(path);
+      assert.equal(sub === "details" ? data.address_of_record?.city : data.events?.at(-1)?.note, value, ref);
+    }
+
+    const archive = `archive/${name}`;
+    mkdirSync(join(fx.root, archive), { recursive: true });
+    const before = readFileSync(path);
+    const beforeProbes = readFileSync(probes);
+    assert.ok(beforeProbes.length, "successful CLI writes must exercise the checkpoint probe");
+    for (const ref of [archive, join(fx.root, archive)]) {
+      const r = edit(ref, "Misaddressed marker");
+      assert.deepEqual({
+        status: r.status,
+        recordUnchanged: readFileSync(path).equals(before),
+        probesUnchanged: readFileSync(probes).equals(beforeProbes),
+      }, { status: 1, recordUnchanged: true, probesUnchanged: true }, `${ref}: ${r.stderr || r.stdout}`);
+      assert.equal(r.stdout, "", ref);
+      assert.ok(r.stderr.trim(), `${ref}: expected a diagnostic`);
+    }
+  });
+}
 
 test("CLI adds a Notes section to a legacy record only when a new note is recorded", fixture((fx, cli) => {
   const dir = "people/pat-lee/applications/2025-07-15_legacy_analyst";
