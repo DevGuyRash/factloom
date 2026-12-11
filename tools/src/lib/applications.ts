@@ -15,8 +15,8 @@ export type Record_ = ApplicationDetails & {
   events?: ApplicationEvent[]; custom_statuses?: string[];
   requisition?: string; score?: number; follow_up?: string; confirmation?: string; [k: string]: unknown;
 };
-/** One application directory. `recordError` says why a record.md that is there could not be read. */
-export type Application = { dir: string; name: string; recordPath: string | null; record: Record_ | null; postingPath: string | null; posting: Record<string, unknown> | null; recordError?: string };
+/** One application directory. `recordError` describes an unreadable record.md; conflicting paths are all typed records when there is more than one. */
+export type Application = { dir: string; name: string; recordPath: string | null; record: Record_ | null; postingPath: string | null; posting: Record<string, unknown> | null; recordError?: string; conflictingRecordPaths?: string[] };
 
 export const applicationsDir = (person: string, root = repoRoot()) => join(personDir(person, root), "applications");
 
@@ -28,9 +28,13 @@ export function listApplications(person: string, root = repoRoot()): Application
     const dir = join(base, name);
     let recordPath: string | null = null, postingPath: string | null = null;
     let record: Record_ | null = null, posting: Record<string, unknown> | null = null;
+    let conflictingRecordPaths: string[] | undefined;
     for (const p of walkMarkdown(dir)) {
       const fm = peek(p);
-      if (fm?.type === "application" && !recordPath) { recordPath = p; record = fm as Record_; }
+      if (fm?.type === "application") {
+        if (recordPath === null) { recordPath = p; record = fm as Record_; }
+        else (conflictingRecordPaths ??= [recordPath]).push(p);
+      }
       if (fm?.type === "posting" && !postingPath) { postingPath = p; posting = fm; }
     }
     // Diagnose an invalid conventional record when none was found by type.
@@ -48,7 +52,8 @@ export function listApplications(person: string, root = repoRoot()): Application
         recordError = e instanceof Error ? e.message.split("\n")[0] : String(e);
       }
     }
-    return { dir, name, recordPath, record, postingPath, posting, ...(recordError ? { recordError } : {}) };
+    return { dir, name, recordPath, record, postingPath, posting, ...(recordError ? { recordError } : {}),
+      ...(conflictingRecordPaths ? { conflictingRecordPaths } : {}) };
   });
 }
 

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { readFileSync, rmSync } from "node:fs";
+import { join, relative } from "node:path";
 import test from "node:test";
 import command from "../src/commands/export.ts";
-import { makeFixture } from "./helpers/fixture.ts";
+import { stringify } from "../src/lib/frontmatter.ts";
+import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
 
 function withFixture(files: Record<string, string>, fn: (fx: ReturnType<typeof makeFixture>) => Promise<void> | void) {
   return async () => {
@@ -52,3 +56,39 @@ test(
     },
   ),
 );
+
+test("CLI export refuses multiple valid records without emitting a partial CSV or JSON", withFixture({}, (fx) => {
+  const base = "people/pat-lee/applications/";
+  const folder = base + "2026-01-02_synthetic-second_analyst/";
+  const input = (company: string, status: string) => stringify({
+    type: "application", person: "pat-lee", company, role: "Analyst", status, updated: "2026-01-02",
+  });
+  const healthy = fx.write(base + "2026-01-01_synthetic-first_analyst/record.md", input("Healthy Synthetic", "drafted"));
+  const current = fx.write(folder + "record.md", input("Current Synthetic", "interviewing"));
+  const stale = fx.write(folder + "old-copy.md", input("Stale Synthetic", "drafted"));
+  const paths = [healthy, current, stale];
+  const before = paths.map((p) => readFileSync(p, "utf8"));
+  const run = (format: string) => spawnSync(
+    process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), "export", "--format", format, "--person", "pat-lee"],
+    { cwd: fx.root, env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8" },
+  );
+
+  for (const format of ["csv", "json"]) {
+    const r = run(format);
+    assert.ifError(r.error);
+    assert.equal(r.status, 1, [format, r.stderr, r.stdout].join("\n"));
+    assert.equal(r.stdout, "", "even the CSV header would make the incomplete export look usable");
+    assert.match(r.stderr, /multiple application records/);
+    for (const p of [current, stale]) assert.ok(r.stderr.includes(JSON.stringify(relative(fx.root, p))), r.stderr);
+  }
+  assert.deepEqual(paths.map((p) => readFileSync(p, "utf8")), before);
+
+  rmSync(stale);
+  const csv = run("csv"), json = run("json");
+  assert.equal(csv.status, 0, csv.stderr);
+  assert.equal(json.status, 0, json.stderr);
+  assert.deepEqual(csv.stdout.trimEnd().split(/\r?\n/).slice(1).map((row) => row.split(",", 1)[0]),
+    ["Healthy Synthetic", "Current Synthetic"]);
+  assert.deepEqual(JSON.parse(json.stdout).map((row: { company: string; status: string }) => [row.company, row.status]),
+    [["Healthy Synthetic", "drafted"], ["Current Synthetic", "interviewing"]]);
+}));

@@ -31,6 +31,11 @@ const command: Command = {
       const paths = unreadable.map((app) => `  ${JSON.stringify(rel(app.recordPath ?? app.dir))}`).join("\n");
       throw new Error(`export stopped: unreadable application records:\n${paths}\nRepair their frontmatter and retry; resumes status shows more detail.`);
     }
+    const conflicts = apps.flatMap((app) => app.conflictingRecordPaths ?? []);
+    if (conflicts.length) {
+      const paths = conflicts.map((path) => `  ${JSON.stringify(rel(path))}`).join("\n");
+      throw new Error(`export stopped: multiple application records in an application directory:\n${paths}\nKeep one active application record per directory and retry; resumes check shows more detail.`);
+    }
     const rows = apps.filter((x) => x.record !== null).map((x) => {
       const { data, body } = loadRecord(x);
       return { ...data, record_notes: applicationRecordNotes(body) };
