@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { DEFAULT_SOURCE, defaultsInEffect, formatAnswer, loadAnswers, loadCatalog, loadKeptAnswers, openCoreQuestions, privateAnswersPath, savedAnswersPath, sessionAnswersPath, sessionHeader, type Answer, type CatalogEntry, type Policy } from "../lib/catalog.ts";
+import { DEFAULT_SOURCE, catalogEntry, defaultsInEffect, formatAnswer, loadAnswers, loadCatalog, loadKeptAnswers, loadPrivateAnswers, openCoreQuestions, privateAnswerApplies, privateAnswersPath, savedAnswersPath, sessionAnswersPath, sessionHeader, type Answer, type CatalogEntry, type Policy } from "../lib/catalog.ts";
 import type { Command } from "../lib/command.ts";
 import { findCredentials } from "./credentials.ts";
 import { peek } from "../lib/frontmatter.ts";
@@ -75,7 +75,7 @@ export function writeSessionAnswers(person: string, fresh = false): { count: num
     const previousDate = existsSync(sessionPath) ? String(peek(sessionPath)?.session ?? "") : "";
     const merged = new Map<string, Answer>();
     // Notes (per-employer exceptions, wording for free-text fields) travel with their answers.
-    for (const x of saved.values()) if (x.answer) merged.set(x.id, { id: x.id, answer: x.answer, grants: x.grants, policy: x.policy, notes: x.notes, source: x.source, phrasings: x.phrasings });
+    for (const x of saved.values()) if (x.answer) merged.set(x.id, { id: x.id, answer: x.answer, grants: x.grants, local: x.local, policy: x.policy, notes: x.notes, source: x.source, phrasings: x.phrasings });
     let carried = 0;
     for (const x of previous.values()) {
       // A default is the catalog's, not the person's: it is written fresh below, so a changed default takes effect.
@@ -84,7 +84,7 @@ export function writeSessionAnswers(person: string, fresh = false): { count: num
       const newerSaved = s?.confirmed && previousDate && s.confirmed > previousDate;
       if (newerSaved) continue;
       if (s?.answer !== x.answer) carried++;
-      merged.set(x.id, { id: x.id, answer: x.answer, grants: x.grants, policy: x.policy, notes: x.notes ?? (s?.answer === x.answer ? s.notes : undefined), source: x.source, phrasings: unionPhrasings(x.phrasings, s?.phrasings) });
+      merged.set(x.id, { id: x.id, answer: x.answer, grants: x.grants, local: x.local ?? s?.local, policy: x.policy, notes: x.notes ?? (s?.answer === x.answer ? s.notes : undefined), source: x.source, phrasings: unionPhrasings(x.phrasings, s?.phrasings) });
     }
     const defaulted: string[] = [];
     for (const e of catalog.values()) {
@@ -113,6 +113,7 @@ const command: Command = {
     const a = parseArgs(argv, ["save", "fresh", "free-text"]);
     const person = resolvePerson(flag(a, "person"));
     const sub = a._[0] ?? "status";
+    const privatePath = privateAnswersPath(person), privateState = loadPrivateAnswers(person);
     const savedPath = savedAnswersPath(person), sessionPath = sessionAnswersPath(person);
     const catalog = new Map(loadCatalog().map((e) => [e.id, e]));
     if (sub === "start") {
@@ -133,12 +134,14 @@ const command: Command = {
       // The catalog entries a form's question most likely is, with this session's answer: no reading 400 lines.
       const asked = a._.slice(1).join(" ");
       if (!asked) throw new Error('onboarding find needs "<question as asked>"');
-      const session = loadAnswers(sessionPath), saved = loadAnswers(savedPath), kept = loadAnswers(privateAnswersPath(person));
+      const session = loadAnswers(sessionPath), saved = loadAnswers(savedPath), { answers: kept, privateIds } = privateState;
       const words = (s: string) => s.replace(/[._<>-]/g, " ");
       // Every wording a form used that an answer already settled counts, so the next form's wording finds the same answer.
-      const phrasings = (id: string) => [session, saved, kept].flatMap((m) => m.get(id)?.phrasings ?? []);
+      const phrasings = (id: string) => [session.get(id), saved.get(id), kept.get(id)?.record].flatMap((record) => record?.phrasings ?? []);
       const years = catalog.get("experience.years.<skill>");
-      const answeredOnly = [...new Set([...session.keys(), ...saved.keys()])].filter((id) => !catalog.has(id) && years && /^experience\.years\./.test(id))
+      // A private concrete skill can exist only in its kept file before a session starts.
+      const privateSkills = years?.local ? [...kept.keys()].filter((id) => /^experience\.years\./.test(id)) : [];
+      const answeredOnly = [...new Set([...session.keys(), ...saved.keys(), ...privateSkills])].filter((id) => !catalog.has(id) && years && /^experience\.years\./.test(id))
         .map((id): CatalogEntry => ({ ...years!, id, ask: `${years!.ask} (${id.slice("experience.years.".length)})` }));
       // A full label match keeps word order; only rank the remaining candidates by their sets of words.
       const orderedLabel = (s: string) => s.normalize("NFC").toLowerCase().trim()
@@ -153,8 +156,13 @@ const command: Command = {
         .sort((x, y) => y.s - x.s || Number(y.exact) - Number(x.exact))
         .slice(0, 5);
       for (const { e, s } of ranked) {
-        const answer = session.get(e.id)?.answer ?? saved.get(e.id)?.answer ?? kept.get(e.id)?.answer;
-        const shown = answer && e.local ? `answered (kept privately; read it from ${rel(session.get(e.id)?.answer ? sessionPath : privateAnswersPath(person))})` : answer ? `answer: ${answer}` : e.default ? `no answer yet; the default applies: ${e.default}` : "no answer yet";
+        const current = session.get(e.id), ordinary = saved.get(e.id), local = kept.get(e.id);
+        const usePrivate = privateAnswerApplies(local, ordinary);
+        const record = current ?? (usePrivate ? local.record : ordinary), answer = record?.answer;
+        // A carried private answer remains private even if the catalog or its original file changes.
+        const shown = answer && (e.local || record?.local || privateIds.has(e.id))
+          ? `answered (private; read it from ${rel(current ? sessionPath : usePrivate ? local.path : savedPath)})`
+          : answer ? `answer: ${answer}` : e.default ? `no answer yet; the default applies: ${e.default}` : "no answer yet";
         console.log(`${e.id} (${e.policy}, match ${s.toFixed(2)}): ${shown}\n  ask: ${e.ask}`);
       }
       return 0;
@@ -163,7 +171,7 @@ const command: Command = {
       const [, id, ...words] = a._;
       if (!id || !words.length) { console.error(command.usage); return 2; }
       // One skill's years (experience.years.python) follow the catalog's experience.years.<skill> entry.
-      const entry = catalog.get(id) ?? (/^experience\.years\./.test(id) ? catalog.get("experience.years.<skill>") : undefined);
+      const entry = catalogEntry(catalog, id);
       const policy = (flag(a, "policy") ?? entry?.policy ?? "confirm") as Policy;
       if (!POLICIES.includes(policy)) { console.error(`policy must be one of ${POLICIES.join(", ")}`); return 2; }
       const seen = flag(a, "seen")?.trim();
@@ -182,6 +190,11 @@ const command: Command = {
         return 2;
       }
       if (!entry) {
+        // A removed private entry must not become public via catalog creation or the review inbox.
+        if (loadAnswers(sessionPath).get(id)?.local || loadAnswers(savedPath).get(id)?.local || loadPrivateAnswers(person).privateIds.has(id)) {
+          console.error(`${id} was kept privately and is no longer in the catalog. Restore its private catalog entry before recording another answer.`);
+          return 2;
+        }
         // A question the catalog lacks becomes an entry worded for any employer, so every later form finds this answer;
         // an id made up on the spot without one is never found again.
         const ask = flag(a, "ask")?.trim();
@@ -200,25 +213,44 @@ const command: Command = {
       const given = { answer, ...(grants !== undefined ? { grants } : {}) };
       const before = answerLookup(person)(id);
       const changed = before?.answer !== answer || (LEAVE_QUESTIONS.has(id) && before.grants !== grants);
-      const notes = withAnswersLock(person, () => {
+      const { notes, keepPrivate } = withAnswersLock(person, () => {
         // Notes stay with an answer until replaced (--notes "<text>") or cleared (--notes "").
-        const sessionPrev = loadAnswers(sessionPath).get(id), savedPrev = loadAnswers(savedPath).get(id);
+        const kept = loadPrivateAnswers(person), local = kept.answers.get(id), saved = loadAnswers(savedPath), ordinary = saved.get(id);
+        const privatePrev = privateAnswerApplies(local, ordinary) ? local.record : undefined;
+        const sessionPrev = loadAnswers(sessionPath).get(id), savedPrev = privatePrev ?? ordinary;
+        const keepPrivate = !!(entry?.local || kept.privateIds.has(id) || sessionPrev?.local || savedPrev?.local);
+        if (keepPrivate && has(a, "save") && !existsSync(privatePath)) {
+          // Creating the canonical store changes which legacy entries can supply an answer. Never let
+          // that operation turn a refusal into a default, or reveal an older conflicting ordinary decision.
+          const review = new Set(kept.firstSaveReview);
+          review.delete(id); // This explicit, validated answer is being kept in the canonical store.
+          for (const [other, prior] of kept.answers) {
+            const ordinary = saved.get(other);
+            if (other !== id && ordinary?.answer && formatAnswer(ordinary) !== formatAnswer(prior.record)) review.add(other);
+          }
+          if (review.size) {
+            const ids = [...review], source = kept.answers.get(ids[0])!.path;
+            throw new Error(`cannot create ${rel(privatePath)} without changing existing answers: ${ids.join(", ")}. Review the historical private file ${rel(source)} and reconcile those entries locally before retrying; no answer was written.`);
+          }
+        }
         const notes = flag(a, "notes") ?? sessionPrev?.notes ?? (savedPrev?.answer === answer ? savedPrev.notes : undefined);
-        const phrasings = unionPhrasings(sessionPrev?.phrasings ?? savedPrev?.phrasings, seen ? [seen] : undefined);
+        const phrasings = unionPhrasings(privatePrev?.phrasings, sessionPrev?.phrasings ?? savedPrev?.phrasings, seen ? [seen] : undefined);
         // The person's own answer replaces a default, and with it the default's source.
-        const source = sessionPrev?.source === DEFAULT_SOURCE ? undefined : sessionPrev?.source;
-        upsert(sessionPath, sessionHeader(person), formatAnswer({ ...given, id, policy, notes, source, phrasings }), id);
+        const priorSource = sessionPrev?.source ?? (privatePrev?.answer === answer ? privatePrev.source : undefined);
+        const source = priorSource === DEFAULT_SOURCE ? undefined : priorSource;
+        upsert(sessionPath, sessionHeader(person), formatAnswer({ ...given, id, policy, local: keepPrivate ? true : undefined, notes, source, phrasings }), id);
         if (has(a, "save")) {
           // A private detail is kept, but only in the git-ignored private file, never in the committed answers file.
-          const keepPath = entry?.local ? privateAnswersPath(person) : savedPath;
-          const header = entry?.local ? `---\ntype: private\nperson: ${person}\n---\n\n# Private details (kept out of git)\n` : `---\ntype: answers\nperson: ${person}\n---\n\n# Answers\n`;
-          const keptPrev = loadAnswers(keepPath).get(id);
+          const keepPath = keepPrivate ? privateAnswersPath(person) : savedPath;
+          const header = keepPrivate ? `---\ntype: private\nperson: ${person}\n---\n\n# Private details (kept out of git)\n` : `---\ntype: answers\nperson: ${person}\n---\n\n# Answers\n`;
+          const keptPrev = keepPrivate ? privatePrev : savedPrev;
           const savedNotes = flag(a, "notes") ?? notes ?? keptPrev?.notes;
-          upsert(keepPath, header, formatAnswer({ ...given, id, policy, confirmed: today(), notes: savedNotes, source: keptPrev?.source, phrasings: unionPhrasings(keptPrev?.phrasings, phrasings) }), id);
+          upsert(keepPath, header, formatAnswer({ ...given, id, policy, confirmed: today(), notes: savedNotes, source: keptPrev?.source ?? (keepPrivate ? source : undefined), phrasings: unionPhrasings(keptPrev?.phrasings, phrasings) }), id);
         }
-        return notes;
+        return { notes, keepPrivate };
       });
-      console.log(`${id}: ${answer}${has(a, "save") ? (entry?.local ? " (saved in the private file, which git ignores)" : " (saved)") : ""}${notes ? `\n  notes: ${notes}` : ""}`);
+      if (keepPrivate) console.log(`${id}: answered privately (read it from ${rel(has(a, "save") ? privatePath : sessionPath)})`);
+      else console.log(`${id}: ${answer}${has(a, "save") ? " (saved)" : ""}${notes ? `\n  notes: ${notes}` : ""}`);
       // An account needs a password from somewhere, and a run nobody attends cannot ask for it later.
       if (id === "accounts.handling" && grants) {
         if (!/password manager|session password/i.test(answer)) console.log("note: this names no source for passwords: ask whether they come from the person's password manager or a session password, and record the answer with it");
@@ -245,12 +277,21 @@ const command: Command = {
       }
       return 0;
     }
-    const saved = loadAnswers(savedPath);
+    const saved = loadAnswers(savedPath), { answers: kept, privateIds } = privateState, session = loadAnswers(sessionPath);
     console.log(`saved answers (${rel(savedPath)}):`);
-    for (const x of saved.values()) console.log(`  ${x.confirmed ? "✓" : "?"} ${x.id}: ${x.answer || "(blank)"}${x.confirmed ? "" : "  ← confirm with the person"}`);
-    // Private answers are named, not shown: read the private file when a form needs one.
-    const kept = [...loadAnswers(privateAnswersPath(person)).values()].filter((x) => x.answer);
-    if (kept.length) console.log(`kept privately (${rel(privateAnswersPath(person))}, ignored by git): ${kept.map((x) => x.id).join(", ")}`);
+    for (const x of saved.values()) {
+      const entry = catalogEntry(catalog, x.id);
+      const shown = !x.answer ? "(blank)" : x.local || session.get(x.id)?.local || privateIds.has(x.id) || entry?.local ? "(private; value hidden)" : x.answer;
+      console.log(`  ${x.confirmed ? "✓" : "?"} ${x.id}: ${shown}${x.confirmed ? "" : "  ← confirm with the person"}`);
+    }
+    // Name private answers under the files that actually supplied them; never print their content.
+    const byPath = new Map<string, string[]>();
+    for (const [id, local] of kept) if (local.record.answer && privateAnswerApplies(local, saved.get(id))) {
+      const { path } = local;
+      if (!byPath.has(path)) byPath.set(path, []);
+      byPath.get(path)!.push(id);
+    }
+    for (const [path, ids] of byPath) console.log(`kept privately (${rel(path)}, ignored by git): ${ids.join(", ")}`);
     const open = openCoreQuestions(person);
     const groups: [string, CatalogEntry[]][] = [
       [`open essential questions (${open.filter((q) => q.essential).length}): forms ask these most; settle them before applying while the person is here, otherwise the applications that need one wait on it`, open.filter((q) => q.essential)],
