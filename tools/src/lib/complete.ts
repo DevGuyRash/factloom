@@ -227,19 +227,23 @@ function completeArguments(forms: Form[], rest: string[], cur: string): Completi
     return among.flatMap((f) => f.flags).find((f) => f.name === name);
   };
   // Words typed so far, split into flags (and their values) and positionals.
+  // Split at the marker before consuming flag values, so a value cannot swallow it.
+  const delimiter = rest.indexOf("--");
+  const optionsOpen = delimiter < 0;
+  const beforeDelimiter = optionsOpen ? rest : rest.slice(0, delimiter);
   const positionals: string[] = [];
   const flagsUsed = new Map<string, string | true>();
-  for (let i = 0; i < rest.length; i++) {
-    const t = rest[i];
-    if (t === "--") { positionals.push(...rest.slice(i + 1)); break; }
+  for (let i = 0; i < beforeDelimiter.length; i++) {
+    const t = beforeDelimiter[i];
     if (t.startsWith("--")) {
       const f = flagOf(t, forms);
       if (t.includes("=")) flagsUsed.set(t.slice(2, t.indexOf("=")), t.slice(t.indexOf("=") + 1));
-      else if (f?.value && i + 1 < rest.length) { flagsUsed.set(f.name, rest[i + 1]); i++; } else flagsUsed.set(t.slice(2), true);
+      else if (f?.value && i + 1 < beforeDelimiter.length) { flagsUsed.set(f.name, beforeDelimiter[i + 1]); i++; } else flagsUsed.set(t.slice(2), true);
       continue;
     }
     positionals.push(t);
   }
+  if (!optionsOpen) positionals.push(...rest.slice(delimiter + 1));
   const subWords = new Set(forms.flatMap((f) => f.words));
   const sub = positionals.length && subWords.has(positionals[0]) ? positionals.shift() : undefined;
   const applicable = sub ? forms.filter((f) => f.words.includes(sub)) : forms;
@@ -248,7 +252,7 @@ function completeArguments(forms: Form[], rest: string[], cur: string): Completi
   const person = typeof personFlag === "string" ? personFlag : undefined;
 
   const prev = rest[rest.length - 1];
-  if (prev !== undefined && prev.startsWith("--") && !prev.includes("=") && !cur.startsWith("--")) {
+  if (optionsOpen && prev !== undefined && prev.startsWith("--") && !prev.includes("=") && !cur.startsWith("--")) {
     const f = flagOf(prev, applicable);
     if (f?.value) return offer(f.value, cur, person);
   }
@@ -258,7 +262,7 @@ function completeArguments(forms: Form[], rest: string[], cur: string): Completi
     for (const f of applicable.flatMap((x) => x.flags)) if (f.repeatable || !flagsUsed.has(f.name)) seen.add(`--${f.name}`);
     return [...seen].filter((n) => n.startsWith(cur)).sort().map((value) => ({ value }));
   };
-  if (cur.startsWith("-")) return { candidates: flagCandidates(), fallback: "none" };
+  if (optionsOpen && cur.startsWith("-")) return { candidates: flagCandidates(), fallback: "none" };
 
   // The next positional: a subcommand word, or what the plain form(s) expect at this position.
   const result: Completion = { candidates: [], fallback: "none" };
@@ -272,7 +276,7 @@ function completeArguments(forms: Form[], rest: string[], cur: string): Completi
   }
   result.candidates = [...new Map(result.candidates.map((c) => [c.value, c])).values()];
   // With nothing else to offer on an empty word, show the flags: they are how the command is shaped.
-  if (!result.candidates.length && result.fallback === "none" && cur === "") result.candidates = flagCandidates();
+  if (optionsOpen && !result.candidates.length && result.fallback === "none" && cur === "") result.candidates = flagCandidates();
   return result;
 }
 

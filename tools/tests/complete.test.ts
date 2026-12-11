@@ -206,6 +206,35 @@ test("`resumes __complete` speaks the protocol: candidates, then a last line say
   } finally { fx.cleanup(); }
 });
 
+test("the launcher respects the command's option delimiter", {
+  skip: process.platform === "win32" ? "POSIX launcher" : false,
+}, async (t) => {
+  const fx = makeFixture();
+  try {
+    const cases: [label: string, earlier: string[], current: string, reply: string][] = [
+      ["ordinary paths still complete", ["import"], "doc", ":files\n"],
+      ["flags still complete before the delimiter", ["import"], "--ke", "--keep\n:none\n"],
+      ["the same prefix is a possible filename after the delimiter", ["import", "--keep", "--"], "--ke", ":files\n"],
+      ["a subcommand still offers its flags before the delimiter", ["themes", "preview"], "--p", "--person\n--png\n:none\n"],
+      ["a subcommand with no positional cannot offer flags after the delimiter", ["themes", "preview", "--"], "--p", ":none\n"],
+      ["an empty word after the delimiter also cannot fall back to flags", ["themes", "preview", "--person", "pat-lee", "--"], "", ":none\n"],
+      ["a prior positional that looks like a flag cannot take a value", ["email", "reconcile", "--source", "fixture reference", "--", "--source"], "doc", ":files\n"],
+      ["a missing flag value cannot consume the delimiter or hide a filled slot", ["tailor", "--theme", "--", "--already-typed"], "", ":none\n"],
+    ];
+    for (const [label, earlier, current, reply] of cases) {
+      await t.test(label, () => {
+        const result = spawnSync("./resumes", ["__complete", `--cur=${current}`, "--", ...earlier], {
+          cwd: REAL_ROOT, encoding: "utf8", timeout: 10_000, env: { ...process.env, RESUMES_ROOT: fx.root },
+        });
+        assert.ifError(result.error);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stderr, "");
+        assert.equal(result.stdout, reply);
+      });
+    }
+  } finally { fx.cleanup(); }
+});
+
 test("`resumes completion <shell>` prints each script and refuses anything else", () => {
   for (const [shell, file] of Object.entries(SHELLS)) {
     const r = cli(["completion", shell]);
@@ -272,7 +301,7 @@ test("bash: the function completes commands, flags, and values, and leaves --fla
   assert.ok(out.includes("complete -F _resumes_complete resumes") && out.includes("complete -F _resumes_complete ./resumes"));
 });
 
-test("bash: file and directory replies keep literal glob characters and whitespace", {
+test("bash: file and directory replies keep literal glob characters, whitespace and leading hyphens", {
   skip: process.platform === "win32" || !present("bash"),
 }, () => {
   const fx = makeFixture({
@@ -281,16 +310,18 @@ test("bash: file and directory replies keep literal glob characters and whitespa
     "drop/candidate-application-[1]/.keep": "",
     "drop/candidate-application-1/.keep": "",
     "drop/ordinary letter draft.md": "",
+    "--keep report.md": "",
+    "--neutral-fixture/.keep": "",
   });
   try {
     const script = [
       'source <("$TEST_LAUNCHER" completion bash)',
-      'COMP_WORDS=("$TEST_LAUNCHER" "$1" "$2"); COMP_CWORD=2',
+      'COMP_WORDS=("$TEST_LAUNCHER" "$@"); COMP_CWORD=$#',
       '_resumes_complete',
       'printf "%s\\0" "${COMPREPLY[@]}"',
     ].join("\n");
-    const completePath = (command: string, prefix: string): string[] => {
-      const result = spawnSync("bash", ["--noprofile", "--norc", "-c", script, "fixture", command, prefix], {
+    const completePath = (...words: string[]): string[] => {
+      const result = spawnSync("bash", ["--noprofile", "--norc", "-c", script, "fixture", ...words], {
         cwd: fx.root, encoding: "utf8", timeout: 10_000,
         env: {
           PATH: process.env.PATH, HOME: fx.root, LC_ALL: "C",
@@ -307,11 +338,15 @@ test("bash: file and directory replies keep literal glob characters and whitespa
       completePath("letter", "drop/candidate-resume-["),
       completePath("tailor", "drop/candidate-application-"),
       completePath("letter", "drop/ordinary"),
+      completePath("import", "--keep", "--", "--ke"),
+      completePath("tailor", "--", "--ne"),
     ], [
       ["drop/candidate-resume-2.md", "drop/candidate-resume-[2].md"],
       ["drop/candidate-resume-[2].md"],
       ["drop/candidate-application-1", "drop/candidate-application-[1]"],
       ["drop/ordinary letter draft.md"],
+      ["--keep report.md"],
+      ["--neutral-fixture"],
     ]);
   } finally { fx.cleanup(); }
 });
