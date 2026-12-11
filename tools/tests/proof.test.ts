@@ -41,6 +41,34 @@ test(
 );
 
 test(
+  "proof requires an exact application path before replacing a local confirmation",
+  withFixture({}, (fx) => {
+    const name = "2025-07-15_fictional-proof_analyst";
+    const app = `people/pat-lee/applications/${name}`;
+    const fields = { type: "application", person: "pat-lee", company: "Fictional Proof", role: "Analyst", status: "drafted", updated: "2025-07-15" };
+    const record = fx.write(`${app}/record.md`, stringify(fields, "# Fictional record\n"));
+    const dest = fx.write(`${app}/confirmation.txt`, "Existing fictional proof bytes.");
+    const source = fx.write("input.txt", "Different fictional proof bytes.");
+    const before = [record, dest, source].map((file) => readFileSync(file));
+    const other = `people/jordan-rivera/applications/${name}`;
+    fx.write(`${other}/record.md`, stringify({ ...fields, person: "jordan-rivera" }, "# Other fictional record\n"));
+
+    for (const ref of [`archive/${name}`, join(fx.root, other), "archive/fictional-proof"]) {
+      assert.throws(() => command.run([ref, source, "--person", "pat-lee"]), /no applications match/);
+      assert.deepEqual([record, dest, source].map((file) => readFileSync(file)), before);
+      assert.equal(existsSync(join(fx.root, other, "confirmation.txt")), false);
+    }
+
+    for (const ref of [`./${app}/`, name, "fictional-proof"]) {
+      writeFileSync(source, ref);
+      assert.equal(command.run([ref, source, "--person", "pat-lee"]), 0);
+      assert.equal(readFileSync(dest, "utf8"), ref);
+      assert.equal(readDoc(record).data.proof, "confirmation.txt");
+    }
+  }),
+);
+
+test(
   "proof refuses conflicting typed records before replacing a local confirmation",
   withFixture({}, (fx) => {
     const app = "people/pat-lee/applications/2025-07-15_fictional-proof_analyst";

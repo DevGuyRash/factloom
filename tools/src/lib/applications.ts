@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { parse, peek, readDoc, stringify } from "./frontmatter.ts";
 import { assessScam } from "./scam.ts";
 import { applicationNotePlacement, appendEvent } from "./application-history.ts";
@@ -78,6 +78,16 @@ export function findApplication(person: string, ref: string, root = repoRoot()):
   if (partial.length === 1) return partial[0];
   const near = (partial.length ? partial : [...apps].sort((x, y) => similarity(y.name.replace(/[_-]/g, " "), base.replace(/[_-]/g, " ")) - similarity(x.name.replace(/[_-]/g, " "), base.replace(/[_-]/g, " ")))).slice(0, 5);
   throw new Error(`${partial.length ? "several" : "no"} applications match ${ref}${near.length ? `; nearest: ${near.map((a) => a.name).join(", ")}` : ""}`);
+}
+
+/** Explicit paths must name an exact directory of the selected person; bare selectors may still be fuzzy. */
+export function findApplicationWithExactPath(person: string, ref: string): Application {
+  if (!ref.includes("/") && !ref.includes(sep) && ref !== "." && ref !== "..") return requireUnambiguousApplication(findApplication(person, ref));
+  const root = repoRoot();
+  const dir = resolve(root, ref);
+  const app = listApplications(person, root).find((entry) => entry.dir === dir);
+  if (!app) throw new Error(`no applications match ${ref}`);
+  return requireUnambiguousApplication(app);
 }
 
 /** Slugs are cut to whole words within a length that keeps paths short on every system. */

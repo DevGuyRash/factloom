@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { flag, parseArgs } from "../lib/args.ts";
-import { findApplication, loadRecord, requireUnambiguousApplication } from "../lib/applications.ts";
+import { findApplicationWithExactPath, loadRecord } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { writeDoc } from "../lib/frontmatter.ts";
 import { rel, resolvePerson, today } from "../lib/repo.ts";
@@ -17,7 +17,7 @@ const command: Command = {
     const [dirArg, file] = a._;
     if (!dirArg || !file) throw new Error("proof needs <dir> <file>");
     if (!existsSync(file)) throw new Error(`${file} does not exist`);
-    const app = requireUnambiguousApplication(findApplication(person, dirArg));
+    const app = findApplicationWithExactPath(person, dirArg);
     // Validate the selected record before creating or replacing any confirmation file.
     const { data, body } = loadRecord(app);
     const ext = extname(file) || ".txt";
