@@ -21,6 +21,31 @@ function fixture(fn: (fx: ReturnType<typeof makeFixture>, cli: (args: string[], 
 
 const score = (out: string, id: string) => Number(out.match(new RegExp(`^${id.replace(/\./g, "\\.")} \\([a-z]+, match ([\\d.]+)\\)`, "m"))?.[1] ?? 0);
 
+test("an exact form label beats the same words asking for the opposite availability", fixture((fx, cli) => {
+  const weekdays = "Can you work weekdays but not weekends?", weekends = "Can you work weekends but not weekdays?";
+  const catalog = "---\ntype: onboarding-catalog\n---\n\n## Schedules\n\n";
+  fx.write("shared/onboarding.md", catalog +
+    `### schedule.weekdays-only\n- Ask: Weekday-only shifts\n- Seen as: "${weekdays}", "Available weekdays but not weekends for this role.", "Availability for the weekday rota"\n- Policy: confirm\n\n` +
+    `### schedule.weekends-only\n- Ask: Weekend-only shifts\n- Seen as: "${weekends}", "Available weekends but not weekdays for this role?"\n- Policy: confirm\n`);
+  const restate = (seen = "") => fx.write("custom/onboarding.md", catalog +
+    `### schedule.weekdays-only\n- Ask: Weekday coverage preference\n- Policy: ask\n${seen ? `- Seen as: "${seen}"\n` : ""}`);
+  const find = (q: string) => cli(["onboarding", "find", q]).out;
+  const first = (q: string) => find(q).split("\n")[0];
+  restate("Can you cover weekday mornings?");
+  cli(["onboarding", "answer", "schedule.weekdays-only", "Yes"]);
+  cli(["onboarding", "answer", "schedule.weekends-only", "No"]);
+  assert.match(first("Can you cover weekday mornings?"), /^schedule\.weekdays-only .*answer: Yes$/);
+  assert.ok(score(find("Availability for the weekday rota"), "schedule.weekdays-only") < 1, "explicit wording replaces the old aliases");
+
+  restate();
+  assert.equal(score(find("Availability for the weekday rota"), "schedule.weekdays-only"), 1, "restating the question and policy without aliases inherits them");
+  assert.match(first("Weekday coverage"), /^schedule\.weekdays-only \(ask, .*answer: Yes$/, "ordinary non-exact matches still work");
+  assert.match(first(weekdays), /^schedule\.weekdays-only \(ask, .*answer: Yes$/);
+  for (const label of [weekends, "CAN YOU WORK WEEKENDS  BUT NOT WEEKDAYS", "Available weekends but not weekdays for this role."]) {
+    assert.match(first(label), /^schedule\.weekends-only \(confirm, .*answer: No$/, label);
+  }
+}));
+
 test("a wording a form used is kept with its answer, and a later wording close to it finds the same answer first", fixture((fx, cli) => {
   cli(["onboarding", "start"]);
   const asked = "Is any coworker at this firm a friend of yours?";

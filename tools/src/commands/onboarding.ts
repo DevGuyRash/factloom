@@ -140,9 +140,17 @@ const command: Command = {
       const years = catalog.get("experience.years.<skill>");
       const answeredOnly = [...new Set([...session.keys(), ...saved.keys()])].filter((id) => !catalog.has(id) && years && /^experience\.years\./.test(id))
         .map((id): CatalogEntry => ({ ...years!, id, ask: `${years!.ask} (${id.slice("experience.years.".length)})` }));
+      // A full label match keeps word order; only rank the remaining candidates by their sets of words.
+      const orderedLabel = (s: string) => s.normalize("NFC").toLowerCase().trim()
+        .replace(/^["“]|["”]$/g, "").replace(/[?!.]+$/, "").trim().replace(/\s+/g, " ");
+      const question = orderedLabel(asked);
       const ranked = [...catalog.values(), ...answeredOnly]
-        .map((e) => ({ e, s: Math.max(similarity(asked, words(e.id)), similarity(asked, e.ask), ...(e.seenAs ?? "").split(/",\s*"/).map((p) => similarity(asked, p)), ...phrasings(e.id).map((p) => similarity(asked, p))) }))
-        .sort((x, y) => y.s - x.s)
+        .map((e) => {
+          const labels = [words(e.id), e.ask, ...(e.seenAs ?? "").split(/",\s*"/), ...phrasings(e.id)];
+          const exact = question !== "" && labels.some((p) => orderedLabel(p) === question);
+          return { e, exact, s: exact ? 1 : Math.max(...labels.map((p) => similarity(asked, p))) };
+        })
+        .sort((x, y) => y.s - x.s || Number(y.exact) - Number(x.exact))
         .slice(0, 5);
       for (const { e, s } of ranked) {
         const answer = session.get(e.id)?.answer ?? saved.get(e.id)?.answer ?? kept.get(e.id)?.answer;
