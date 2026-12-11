@@ -334,7 +334,7 @@ const command: Command = {
       const dueArg = flag(a, "due");
       const due = dueArg === undefined ? undefined : parseWhen(dueArg)?.text;
       if (dueArg !== undefined && !due) throw new Error("--due takes YYYY-MM-DD, or a date and time with its UTC offset such as 2026-10-12T14:00-07:00");
-      const app = findApplication(person, dirArg);
+      const app = findApplicationWithExactPath(person, dirArg);
       if (has(a, "answers") && flag(a, "answers") === undefined) throw new Error("--answers needs a file or -");
       const answersFile = flag(a, "answers");
       const record = loadRecord(app).data;
@@ -389,7 +389,7 @@ const command: Command = {
       const dirArg = a._[0];
       const reason = flag(a, "reason");
       if (!dirArg || !reason) throw new Error("app skip needs <dir> --reason TEXT");
-      const app = findApplication(person, dirArg);
+      const app = findApplicationWithExactPath(person, dirArg);
       const rule = flag(a, "rule");
       note(app, `skipped — ${reason}`, { status: "skipped", skip_rule: rule }, { kind: "skipped", status: "skipped" });
       updateFor(person, loadRecord(app).data, { status: "done", outcome: "skipped", note: reason, application: app.name, ...(rule ? { rule } : {}) });
@@ -404,7 +404,7 @@ const command: Command = {
       const dirArg = a._[0];
       const reason = flag(a, "reason");
       if (!dirArg || !reason) throw new Error("app reopen needs <dir> --reason TEXT");
-      const app = findApplication(person, dirArg);
+      const app = findApplicationWithExactPath(person, dirArg);
       reopenApplication(app, reason);
       console.log(`reopened ${rel(app.dir)}: ${reason}`);
       return 0;
@@ -417,7 +417,7 @@ const command: Command = {
       if (!dirArg || [sent, none, drafted].filter(Boolean).length !== 1) throw new Error('app follow-up needs <dir> and one of --sent "<to whom, how>", --drafted, or --none "<why>"');
       const next = flag(a, "next");
       if (has(a, "next") && !(next && (DATE.test(next) || /^\d+$/.test(next)))) throw new Error("--next takes a number of days or a YYYY-MM-DD date");
-      const app = findApplication(person, dirArg);
+      const app = findApplicationWithExactPath(person, dirArg);
       const { data } = loadRecord(app);
       if (data.status !== "submitted") throw new Error(`${rel(app.dir)} is ${data.status}; only a sent application without an answer is followed up`);
       if (!none) requireScamClear(data, "Following up");
@@ -449,7 +449,7 @@ const command: Command = {
       // The pending step of a sent application (an assessment, an account at the employer) is done.
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app resolve needs <dir>");
-      const app = findApplication(person, dirArg);
+      const app = findApplicationWithExactPath(person, dirArg);
       const { data } = loadRecord(app);
       if (!wasSent(data) || !data.pending) throw new Error(`${rel(app.dir)} has no pending step to resolve (a held application is finished with app reopen or app submit)`);
       const done = String(data.pending);

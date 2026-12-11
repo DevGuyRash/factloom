@@ -7,7 +7,7 @@ import test from "node:test";
 import { pathToFileURL } from "node:url";
 import type { Record_ } from "../src/lib/applications.ts";
 import { readDoc, stringify } from "../src/lib/frontmatter.ts";
-import { makeFixture, REAL_ROOT, answerEssentials } from "./helpers/fixture.ts";
+import { makeFixture, REAL_ROOT, answerEssentials, verifyFixtureApplication } from "./helpers/fixture.ts";
 
 function fixture(fn: (fx: ReturnType<typeof makeFixture>, cli: (args: string[], expected?: number, stderr?: RegExp) => string) => void) {
   return () => {
@@ -23,6 +23,31 @@ function fixture(fn: (fx: ReturnType<typeof makeFixture>, cli: (args: string[], 
     };
     try { fn(fx, cli); } finally { fx.cleanup(); }
   };
+}
+
+function withCheckpointProbe(fx: ReturnType<typeof makeFixture>) {
+  const probes = fx.write("checkpoint-probes.txt", "");
+  // Observe a checkpoint attempt in the CLI child without invoking Git or touching any repository.
+  const probe = fx.write("checkpoint-probe.mjs", `
+    import childProcess from "node:child_process";
+    import { appendFileSync } from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    childProcess.spawnSync = (command) => {
+      if (command !== "git") throw new Error("Unexpected child: " + command);
+      appendFileSync(${JSON.stringify(probes)}, "git\\n");
+      return { status: 1, stdout: "", stderr: "" };
+    };
+    syncBuiltinESMExports();
+  `);
+  const cli = (args: string[]) => {
+    const r = spawnSync(process.execPath, [
+      "--import", pathToFileURL(probe).href, join(REAL_ROOT, "tools/src/cli.ts"), ...args, "--person", "pat-lee",
+    ], { cwd: join(fx.root, "people", "pat-lee"), env: { ...process.env, RESUMES_ROOT: fx.root, RESUMES_WORKER: "" }, encoding: "utf8" });
+    assert.ifError(r.error);
+    assert.equal(r.signal, null);
+    return r;
+  };
+  return { cli, probes };
 }
 
 test("CLI retains known interaction counts after hired and custom outcomes without inventing applied dates", fixture((fx, cli) => {
@@ -164,27 +189,10 @@ for (const sub of ["details", "event"] as const) {
       type: "application", person: "pat-lee", company: "Metadata Fixture", role: "Analyst",
       status: "drafted", updated: "2025-07-15",
     }, "# Fictional application\n\n## Notes\n\n"));
-    const probes = fx.write("checkpoint-probes.txt", "");
-    // Observe a checkpoint attempt in the CLI child without invoking Git or touching any repository.
-    const probe = fx.write("checkpoint-probe.mjs", `
-      import childProcess from "node:child_process";
-      import { appendFileSync } from "node:fs";
-      import { syncBuiltinESMExports } from "node:module";
-      childProcess.spawnSync = (command) => {
-        if (command !== "git") throw new Error("Unexpected child: " + command);
-        appendFileSync(${JSON.stringify(probes)}, "git\\n");
-        return { status: 1, stdout: "", stderr: "" };
-      };
-      syncBuiltinESMExports();
-    `);
+    const { cli, probes } = withCheckpointProbe(fx);
     const edit = (ref: string, value: string) => {
       const args = sub === "details" ? ["--city", value] : ["contacted", "--on", "2025-07-16", "--note", value];
-      const r = spawnSync(process.execPath, [
-        "--import", pathToFileURL(probe).href, join(REAL_ROOT, "tools/src/cli.ts"), "app", sub, ref, ...args, "--person", "pat-lee",
-      ], { cwd: join(fx.root, "people", "pat-lee"), env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8" });
-      assert.ifError(r.error);
-      assert.equal(r.signal, null);
-      return r;
+      return cli(["app", sub, ref, ...args]);
     };
     for (const [ref, value] of [[`./${dir}/`, "Relative marker"], [join(fx.root, dir), "Absolute marker"], [name, "Bare marker"]]) {
       const r = edit(ref, value);
@@ -207,6 +215,69 @@ for (const sub of ["details", "event"] as const) {
       }, { status: 1, recordUnchanged: true, probesUnchanged: true }, `${ref}: ${r.stderr || r.stdout}`);
       assert.equal(r.stdout, "", ref);
       assert.ok(r.stderr.trim(), `${ref}: expected a diagnostic`);
+    }
+  });
+}
+
+const fixtureDate = "2025-07-15";
+for (const { sub, start, args, end, event } of [
+  { sub: "hold", start: { status: "drafted" }, args: ["--reason", "Fixture blocker", "--tried", "Checked the fictional form"], end: "blocked", event: "held" },
+  { sub: "skip", start: { status: "drafted" }, args: ["--reason", "Fixture posting closed"], end: "skipped", event: "skipped" },
+  { sub: "reopen", start: { status: "blocked", hold_kind: "site" }, args: ["--reason", "Fixture blocker resolved"], end: "drafted", event: "reopened" },
+  { sub: "follow-up", start: { status: "submitted", applied: fixtureDate, follow_up: fixtureDate }, args: ["--none", "Fixture needs no follow-up"], end: "submitted", event: "note" },
+  { sub: "resolve", start: { status: "submitted", applied: fixtureDate, pending: "Fixture pending step", pending_since: fixtureDate }, args: [], end: "submitted", event: "pending-resolved" },
+] as const) {
+  test(`CLI ${sub} rejects a different explicit lifecycle directory before saving`, (t) => {
+    const fx = makeFixture();
+    t.after(fx.cleanup);
+    const name = `${fixtureDate}_lifecycle-fixture_analyst`;
+    const dir = `people/pat-lee/applications/${name}`;
+    const recordPath = `${dir}/record.md`, queuePath = "people/pat-lee/queue.md", runPath = "people/pat-lee/runs/fixture.md";
+    const { cli, probes } = withCheckpointProbe(fx);
+    const seed = () => {
+      fx.write(recordPath, stringify({
+        type: "application", person: "pat-lee", company: "Lifecycle Fixture", role: "Analyst", updated: fixtureDate, ...start,
+      }, "# Fictional application\n\n## Notes\n\n"));
+      if (sub === "reopen") verifyFixtureApplication(fx.root, dir);
+      fx.write(queuePath, stringify({
+        type: "queue", person: "pat-lee", items: [{
+          url: `application:${name}`, application: name, found: fixtureDate,
+          ...(start.status === "drafted" ? { status: "in-progress" } : { status: "done", outcome: start.status === "blocked" ? "held" : "submitted" }),
+        }],
+      }, "# Fictional queue\n"));
+      fx.write(runPath, stringify({
+        type: "run-log", person: "pat-lee", status: "running", started: `${fixtureDate}T12:00:00Z`,
+        counts: { submitted: 0, held: 0, skipped: 0, errors: 0 },
+      }, "# Fictional run log\n"));
+    };
+    const change = (ref: string) => cli(["app", sub, ref, ...args]);
+    const record = join(fx.root, recordPath);
+    for (const ref of [`./${dir}/`, join(fx.root, dir), name]) {
+      seed();
+      const r = change(ref);
+      assert.equal(r.status, 0, `${ref}: ${r.stderr}`);
+      const { data } = readDoc<Record_>(record);
+      assert.equal(data.status, end, ref);
+      assert.equal(data.events?.at(-1)?.kind, event, ref);
+      if (sub === "follow-up") assert.equal(data.follow_up, undefined, ref);
+      if (sub === "resolve") assert.equal(data.pending, undefined, ref);
+    }
+    assert.ok(readFileSync(probes).length > 0, "successful writes must exercise the checkpoint probe");
+
+    // Restore each verb's eligible state; a successful control may have already closed it.
+    seed();
+    const archive = `archive/${name}`;
+    mkdirSync(join(fx.root, archive), { recursive: true });
+    const observed = { record, queue: join(fx.root, queuePath), run: join(fx.root, runPath), checkpoint: probes };
+    const before = Object.entries(observed).map(([label, file]) => [label, file, readFileSync(file)] as const);
+    const runFiles = readdirSync(join(fx.root, "people/pat-lee/runs"));
+    for (const ref of [archive, join(fx.root, archive)]) {
+      const r = change(ref);
+      const changed = before.filter(([, file, bytes]) => !readFileSync(file).equals(bytes)).map(([label]) => label);
+      assert.deepEqual({ status: r.status, changed }, { status: 1, changed: [] }, `${ref}: ${r.stderr || r.stdout}`);
+      assert.equal(r.stdout, "", ref);
+      assert.ok(r.stderr.includes(ref), `${ref}: expected a diagnostic naming the rejected path`);
+      assert.deepEqual(readdirSync(join(fx.root, "people/pat-lee/runs")), runFiles, ref);
     }
   });
 }
