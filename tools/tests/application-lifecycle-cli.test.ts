@@ -1,7 +1,7 @@
 // Public CLI regressions for transitions with unknown dates, terminal reminders, and safe retry.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import test from "node:test";
 import { stringify } from "../src/lib/frontmatter.ts";
@@ -82,6 +82,40 @@ test("CLI adds notes before custom trailing sections and exports the same dated 
   ]);
   assert.equal(body(), saved, "exports and structured history must not edit the record");
 }));
+
+test("CLI history resolves explicit paths without falling back to the application name", (t) => {
+  const fx = makeFixture();
+  t.after(fx.cleanup);
+  const name = "2025-07-15_example-works_analyst";
+  const dir = `people/pat-lee/applications/${name}`;
+  const events = [{ kind: "note", on: "2025-07-15", recorded_at: "2025-07-15T12:00:00Z", note: "Synthetic application history" }];
+  fx.write(`${dir}/record.md`, stringify({
+    type: "application", person: "pat-lee", company: "Example Works", role: "Analyst",
+    status: "drafted", updated: "2025-07-15", events,
+  }, ""));
+  const history = (ref: string) => {
+    const r = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), "app", "history", ref, "--format", "json", "--person", "pat-lee"], {
+      cwd: join(fx.root, "people", "pat-lee"), env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8",
+    });
+    assert.ifError(r.error);
+    assert.equal(r.signal, null);
+    return r;
+  };
+  for (const ref of [join(fx.root, dir), `./${dir}/`, name, "example-works"]) {
+    const r = history(ref);
+    assert.equal(r.status, 0, `${ref}: ${r.stderr}`);
+    assert.deepEqual(JSON.parse(r.stdout), events, ref);
+  }
+
+  const archive = `archive/${name}`;
+  mkdirSync(join(fx.root, archive), { recursive: true });
+  for (const ref of [archive, join(fx.root, archive)]) {
+    const r = history(ref);
+    assert.notEqual(r.status, 0, `${ref} returned another application's history: ${r.stdout}`);
+    assert.equal(r.stdout, "", ref);
+    assert.ok(r.stderr.trim(), `${ref}: expected a diagnostic`);
+  }
+});
 
 test("CLI adds a Notes section to a legacy record only when a new note is recorded", fixture((fx, cli) => {
   const dir = "people/pat-lee/applications/2025-07-15_legacy_analyst";
