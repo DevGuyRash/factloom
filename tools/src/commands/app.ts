@@ -25,8 +25,8 @@ import { DATE, APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } 
 import { parseWhen } from "../lib/when.ts";
 import { associateSubmissionArtifact, freezeSubmissionArtifact, tailoredDocuments, validateApplication, withArtifactLock } from "../lib/tailored-artifact.ts";
 
-/** Explicit history paths name an exact directory of the selected person, never a fuzzy basename. */
-function findHistoryApplication(person: string, ref: string): Application {
+/** Explicit paths must name an exact directory of the selected person; bare selectors may still be fuzzy. */
+function findApplicationWithExactPath(person: string, ref: string): Application {
   if (!ref.includes("/") && !ref.includes(sep) && ref !== "." && ref !== "..") return findApplication(person, ref);
   const root = repoRoot();
   const dir = resolve(root, ref);
@@ -503,7 +503,7 @@ const command: Command = {
     if (sub === "history") {
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app history needs <dir>");
-      const { data } = loadRecord(findHistoryApplication(person, dirArg));
+      const { data } = loadRecord(findApplicationWithExactPath(person, dirArg));
       const format = flag(a, "format") ?? "text";
       if (!["text", "json"].includes(format)) throw new Error("--format must be text or json");
       const events = data.events ?? [];
@@ -518,7 +518,7 @@ const command: Command = {
       const [dirArg, ...words] = a._;
       const text = words.join(" ").trim();
       if (!dirArg || !text) throw new Error('app note needs <dir> "<text>"');
-      const app = findApplication(person, dirArg);
+      const app = findApplicationWithExactPath(person, dirArg);
       note(app, text.replace(/\s*\n\s*/g, " "), {}, { on: onFromArgs(a) });
       console.log(`noted in ${rel(app.recordPath!)}`);
       return 0;
