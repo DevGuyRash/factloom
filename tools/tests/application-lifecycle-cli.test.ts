@@ -117,6 +117,41 @@ test("CLI history resolves explicit paths without falling back to the applicatio
   }
 });
 
+test("CLI note rejects a different explicit directory without changing the selected record", (t) => {
+  const fx = makeFixture();
+  t.after(fx.cleanup);
+  const name = "2025-07-15_note-fixture_analyst";
+  const dir = `people/pat-lee/applications/${name}`;
+  const path = fx.write(`${dir}/record.md`, stringify({
+    type: "application", person: "pat-lee", company: "Note Fixture", role: "Analyst",
+    status: "drafted", updated: "2025-07-15",
+  }, "# Fictional application\n\n## Notes\n\n"));
+  const note = (ref: string, value: string) => {
+    const r = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), "app", "note", ref, value, "--on", "2025-07-16", "--person", "pat-lee"], {
+      cwd: join(fx.root, "people", "pat-lee"), env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8",
+    });
+    assert.ifError(r.error);
+    assert.equal(r.signal, null);
+    return r;
+  };
+  for (const [ref, value] of [[`./${dir}/`, "Relative note"], [join(fx.root, dir), "Absolute note"], [name, "Bare name note"], ["note-fixture", "Bare fragment note"]]) {
+    const r = note(ref, value);
+    assert.equal(r.status, 0, `${ref}: ${r.stderr}`);
+    assert.ok(readFileSync(path, "utf8").includes(`- 2025-07-16: ${value}\n`), ref);
+  }
+
+  const archive = `archive/${name}`;
+  mkdirSync(join(fx.root, archive), { recursive: true });
+  const before = readFileSync(path);
+  for (const ref of [archive, join(fx.root, archive)]) {
+    const r = note(ref, "Misaddressed note");
+    assert.ok(readFileSync(path).equals(before), `${ref} changed the selected record (exit ${r.status}): ${r.stdout}`);
+    assert.notEqual(r.status, 0, ref);
+    assert.equal(r.stdout, "", ref);
+    assert.ok(r.stderr.trim(), `${ref}: expected a diagnostic`);
+  }
+});
+
 test("CLI adds a Notes section to a legacy record only when a new note is recorded", fixture((fx, cli) => {
   const dir = "people/pat-lee/applications/2025-07-15_legacy_analyst";
   const body = '# Legacy history\r\n\r\n## References\r\n\r\nUnrelated text  \r\n';
