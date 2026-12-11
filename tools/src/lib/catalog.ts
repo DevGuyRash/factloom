@@ -1,9 +1,9 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { parse } from "./frontmatter.ts";
-import { dataLayers } from "./layers.ts";
-import { findOne, personDir, repoRoot, today } from "./repo.ts";
-import { FILE_NAMES, POLICIES } from "./schema.ts";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { parse, peek } from "./frontmatter.ts";
+import { dataLayers, engineRoot } from "./layers.ts";
+import { findOne, personDir, rel, repoRoot, today, walkMarkdown } from "./repo.ts";
+import { FILE_NAMES, LEAVE_QUESTIONS, POLICIES, SENSITIVE_ANSWER_PREFIXES } from "./schema.ts";
 
 export type Policy = (typeof POLICIES)[number];
 /** `essential` entries are core entries asked before the first application; `core` covers both. */
@@ -12,7 +12,7 @@ export type Policy = (typeof POLICIES)[number];
 export type CatalogEntry = { id: string; core: boolean; essential: boolean; section: string; ask: string; seenAs?: string; shape?: string; policy: Policy; local: boolean; default?: string };
 /** `phrasings`: the questions as forms worded them that this answer settled, so `onboarding find` matches the next one. */
 /** `grants`: for a question that asks for leave (`holds.ts` lists them), whether the answer lets the agent go ahead. */
-export type Answer = { id: string; grants?: boolean; answer: string; policy: Policy; confirmed?: string; notes?: string; source?: string; phrasings?: string[] };
+export type Answer = { id: string; local?: true; grants?: boolean; answer: string; policy: Policy; confirmed?: string; notes?: string; source?: string; phrasings?: string[] };
 
 const field = (block: string, name: string) => block.match(new RegExp(`^- ${name}:[ \\t]*(.*)$`, "m"))?.[1].trim();
 
@@ -25,6 +25,11 @@ export function loadCatalog(root = repoRoot()): CatalogEntry[] {
   const byId = new Map<string, CatalogEntry>();
   for (const path of dataLayers("onboarding.md", root)) for (const e of catalogEntries(path)) byId.set(e.id, { ...e, seenAs: e.seenAs ?? byId.get(e.id)?.seenAs });
   return [...byId.values()];
+}
+
+/** Concrete years-of-experience IDs inherit the one existing skill template; other IDs match literally. */
+export function catalogEntry(catalog: ReadonlyMap<string, CatalogEntry>, id: string): CatalogEntry | undefined {
+  return catalog.get(id) ?? (/^experience\.years\./.test(id) ? catalog.get("experience.years.<skill>") : undefined);
 }
 
 function catalogEntries(path: string): CatalogEntry[] {
@@ -46,7 +51,7 @@ function catalogEntries(path: string): CatalogEntry[] {
   return out;
 }
 
-const ANSWER_FIELDS = ["Answer", "Grants", "Policy", "Confirmed", "Notes", "Source", "Phrasings"];
+const ANSWER_FIELDS = ["Answer", "Grants", "Policy", "Confirmed", "Notes", "Source", "Phrasings", "Stored"];
 
 /** Phrasings are kept quoted and separated by semicolons: `"Do you need sponsorship?"; "Will you require a visa?"`. */
 const parsePhrasings = (text: string | undefined) => text ? [...text.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => m[1].replace(/\\"/g, '"')) : undefined;
@@ -77,6 +82,7 @@ export function parseAnswers(text: string): Map<string, Answer> {
     const f = answerFields(block);
     out.set(id, {
       id, answer: f.get("Answer") ?? "", policy: (f.get("Policy") as Policy) ?? "confirm",
+      ...(f.get("Stored") === "local" ? { local: true } : {}),
       ...(/^(?:yes|no)$/i.test(f.get("Grants") ?? "") ? { grants: /^yes$/i.test(f.get("Grants")!) } : {}),
       confirmed: f.get("Confirmed") || undefined, notes: f.get("Notes") || undefined, source: f.get("Source") || undefined,
       ...(parsePhrasings(f.get("Phrasings"))?.length ? { phrasings: parsePhrasings(f.get("Phrasings")) } : {}),
@@ -86,7 +92,7 @@ export function parseAnswers(text: string): Map<string, Answer> {
 }
 
 export const formatAnswer = (a: Answer) =>
-  [`### ${a.id}`, `- Answer: ${a.answer}`, ...(a.grants !== undefined ? [`- Grants: ${a.grants ? "yes" : "no"}`] : []), `- Policy: ${a.policy}`, ...(a.confirmed !== undefined ? [`- Confirmed: ${a.confirmed}`] : []),
+  [`### ${a.id}`, `- Answer: ${a.answer}`, ...(a.local ? ["- Stored: local"] : []), ...(a.grants !== undefined ? [`- Grants: ${a.grants ? "yes" : "no"}`] : []), `- Policy: ${a.policy}`, ...(a.confirmed !== undefined ? [`- Confirmed: ${a.confirmed}`] : []),
    ...(a.notes ? [`- Notes: ${a.notes}`] : []), ...(a.source ? [`- Source: ${a.source}`] : []),
    ...(a.phrasings?.length ? [`- Phrasings: ${formatPhrasings(a.phrasings)}`] : [])].join("\n");
 
@@ -94,18 +100,76 @@ export function savedAnswersPath(person: string, root = repoRoot()) {
   return findOne(person, "answers", root) ?? join(personDir(person, root), "answers.md");
 }
 export const sessionAnswersPath = (person: string, root = repoRoot()) => join(personDir(person, root), FILE_NAMES.sessionAnswers);
-/**
- * Kept answers that must stay out of git: `private.local.md`, which git ignores. Another file of `type: private`
- * (a street address kept on its own) stands in only while that one does not exist.
- */
+/** The only write destination for kept private answers. Other private documents are read-only inputs. */
 export function privateAnswersPath(person: string, root = repoRoot()) {
-  const own = join(personDir(person, root), "private.local.md");
-  return existsSync(own) ? own : findOne(person, "private", root) ?? own;
+  const path = join(personDir(person, root), "private.local.md");
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) throw new Error(`${rel(path, root)} must be a regular file or absent; not using this private store`);
+  return path;
+}
+
+type PrivateAnswer = { record: Answer; path: string; fallback?: boolean };
+
+/** A preexisting ordinary answer stays ahead of a newly discovered fallback. An actual canonical entry,
+ * including a deliberately blank one, or the formerly active alternate without a canonical store, wins. */
+export function privateAnswerApplies(local: PrivateAnswer | undefined, ordinary: Answer | undefined): local is PrivateAnswer {
+  return !!local && (!local.fallback || !ordinary?.answer);
+}
+
+/** Without a canonical store, keep the historical first file in effect, including restrictions. Beside
+ * a canonical store only recover populated private form details, never an extra source of authority. */
+export function loadPrivateAnswers(person: string, root = repoRoot()) {
+  const own = privateAnswersPath(person, root), canonicalExists = existsSync(own);
+  const answers = new Map<string, PrivateAnswer>(), privateIds = new Set<string>();
+  const firstSaveReview = new Set<string>();
+  for (const [id, record] of loadAnswers(own)) { privateIds.add(id); answers.set(id, { record, path: own }); }
+  for (const path of walkMarkdown(personDir(person, root))) {
+    if (path === own) continue;
+    const stat = lstatSync(path, { throwIfNoEntry: false });
+    if (!stat) continue;
+    // A candidate we cannot safely classify must not make an old refusal disappear into a default.
+    // With an existing canonical store this source was inactive; don't follow it or promote the next file.
+    if (!stat.isFile()) {
+      if (!canonicalExists) throw new Error(`cannot safely identify the historical private store: ${rel(path, root)} is not a regular file. Inspect that entry locally before continuing.`);
+      break;
+    }
+    const meta = peek(path);
+    if (meta?.type !== "private") continue;
+    if (!basename(path).includes(".local.") || (meta.person !== undefined && meta.person !== person)) {
+      if (!canonicalExists) throw new Error(`cannot safely use historical private file ${rel(path, root)}. Verify its owner and ignored *.local.md filename locally before continuing.`);
+      break;
+    }
+    const effective = new Map(loadCatalog(root).map((e) => [e.id, e]));
+    const engine = new Map(catalogEntries(join(engineRoot(), "shared", "onboarding.md")).map((e) => [e.id, e]));
+    const fallback = canonicalExists;
+    for (const [id, record] of loadAnswers(path)) {
+      const entry = catalogEntry(effective, id), builtIn = catalogEntry(engine, id);
+      const declaredLocal = !!(entry?.local || builtIn?.local);
+      // Built-in decision/settings IDs do not become form details by being relabeled locally.
+      // An unrecognized built-in override requires review instead of risking a change of authority.
+      const formDetail = !builtIn || builtIn.local || builtIn.id === "experience.years.<skill>" ||
+        SENSITIVE_ANSWER_PREFIXES.some((prefix) => prefix.endsWith(".") ? id.startsWith(prefix) : id === prefix);
+      const decision = LEAVE_QUESTIONS.has(id) || record.grants !== undefined;
+      const recoverable = !!record.answer && declaredLocal && formDetail && !decision;
+      if (record.answer || decision) privateIds.add(id);
+      // Any dropped value can change behavior, including defaults implemented outside the catalog.
+      if (!fallback && !recoverable && (record.answer || decision)) firstSaveReview.add(id);
+      if (!answers.has(id) && (!fallback || recoverable)) answers.set(id, { record, path, fallback });
+    }
+    break;
+  }
+  return { answers, privateIds, firstSaveReview };
 }
 
 /** Answers the person chose to keep: the committed answers file, plus the private ones kept out of git. */
 export function loadKeptAnswers(person: string, root = repoRoot()): Map<string, Answer> {
-  return new Map([...loadAnswers(savedAnswersPath(person, root)), ...loadAnswers(privateAnswersPath(person, root))]);
+  const kept = loadPrivateAnswers(person, root), answers = loadAnswers(savedAnswersPath(person, root));
+  for (const [id, local] of kept.answers) if (privateAnswerApplies(local, answers.get(id))) answers.set(id, local.record);
+  for (const id of kept.privateIds) {
+    const record = answers.get(id);
+    if (record) answers.set(id, { ...record, local: true });
+  }
+  return answers;
 }
 
 export function loadAnswers(path: string): Map<string, Answer> {

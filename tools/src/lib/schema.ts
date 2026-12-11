@@ -82,6 +82,8 @@ export const RESPONDED_STATUS: readonly ApplicationStatus[] = ["rejected", "inte
 export const INTERVIEW_STATUS: readonly ApplicationStatus[] = ["interviewing", "offer"];
 export const QUEUE_STATUS = ["queued", "in-progress", "done"] as const;
 export const POLICIES = ["auto", "confirm", "ask", "person"] as const;
+/** Questions that ask for leave: who takes a step, or whether the agent may act without asking each time. */
+export const LEAVE_QUESTIONS: ReadonlySet<string> = new Set(["accounts.handling", "mail.verification", "consent.standing-approval", "consent.required-terms"]);
 
 /** Enumerated frontmatter fields, keyed by document type. */
 export const ENUMS: ReadonlyArray<{ type: DocType; field: string; values: readonly string[] }> = [

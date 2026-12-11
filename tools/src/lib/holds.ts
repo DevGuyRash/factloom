@@ -2,6 +2,8 @@ import { loadAnswers, loadCatalog, loadKeptAnswers, sessionAnswersPath, type Ans
 import type { Record_ } from "./applications.ts";
 import type { PipelineConfig } from "./pipeline-config.ts";
 import { repoRoot, today } from "./repo.ts";
+import { LEAVE_QUESTIONS } from "./schema.ts";
+export { LEAVE_QUESTIONS };
 
 /** Kinds of hold, so the waiting list groups what the person must do and each kind comes back at its own pace. */
 export const HOLD_KINDS = ["answer", "person-step", "account", "captcha", "upload", "site", "confirmation", "other"] as const;
@@ -25,9 +27,6 @@ export function answerLookup(person: string, root = repoRoot()): AnswerLookup {
     return given ?? (defaults.get(id) ? { answer: defaults.get(id)! } : undefined);
   };
 }
-
-/** Questions that ask for leave: who takes a step, or whether the agent may act without asking each time. */
-export const LEAVE_QUESTIONS: ReadonlySet<string> = new Set(["accounts.handling", "mail.verification", "consent.standing-approval", "consent.required-terms"]);
 
 /**
  * Whether an answer to one of those gives the agent leave: as recorded with it (`onboarding answer --grants yes|no`),
