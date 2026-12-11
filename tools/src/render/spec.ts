@@ -58,8 +58,15 @@ export const factsPath = (person: string, root = repoRoot()) => join(sourceDir(p
 export const variantsDir = (person: string, root = repoRoot()) => join(sourceDir(person, root), "variants");
 export const variantPath = (person: string, name: string, root = repoRoot()) => join(variantsDir(person, root), `${name}.yaml`);
 
+/** The exact bytes parsed, for reports that fingerprint their source. */
+export function captureFacts(person: string, root = repoRoot()): { path: string; bytes: Buffer; facts: Facts } {
+  const path = factsPath(person, root);
+  const bytes = readFileSync(path);
+  return { path, bytes, facts: YAML.parse(bytes.toString("utf8")) as Facts };
+}
+
 export function loadFacts(person: string, root = repoRoot()): Facts {
-  return YAML.parse(readFileSync(factsPath(person, root), "utf8")) as Facts;
+  return captureFacts(person, root).facts;
 }
 
 export function listVariants(person: string, root = repoRoot()): string[] {

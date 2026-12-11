@@ -334,6 +334,34 @@ test("keyword final and baseline fingerprints use their captured DOCX and PDF by
   } finally { fx.cleanup(); }
 });
 
+test("keywords refuses facts replaced during document extraction without changing the saved report", async () => {
+  const fx = makeFixture();
+  try {
+    const dir = seed(fx);
+    const factsFile = join(fx.root, "people/pat-lee/resumes/source/facts.yaml");
+    const artifact = join(dir, "review.docx");
+    const variant = loadVariant("pat-lee", "data-analyst", fx.root);
+    const original = readFileSync(factsFile);
+    await render(loadTheme("classic-blue", fx.root), resolveContent(loadFacts("pat-lee", fx.root), variant), artifact);
+    const saved = await keywordReport(dir, fx.root, undefined, { artifact });
+    const previous = readFileSync(saved.path);
+    assert.match(saved.body, /confirmed source fact\)\n\n- Python/);
+    assert.ok(saved.body.includes(`Current facts SHA256: ${createHash("sha256").update(original).digest("hex")}`));
+
+    const replacement = Buffer.from(original.toString("utf8").replaceAll("Python", "Go"));
+    const running = keywordReport(dir, fx.root, undefined, { artifact });
+    // The DOCX is read synchronously, then decompressed asynchronously.
+    writeFileSync(factsFile, replacement);
+    await assert.rejects(running, /facts changed during review/);
+    assert.deepStrictEqual(readFileSync(saved.path), previous);
+
+    const updated = await keywordReport(dir, fx.root, undefined, { artifact });
+    assert.ok(!updated.matched.includes("python"));
+    assert.ok(updated.confirmedMissing.includes("go"));
+    assert.ok(updated.body.includes(`Current facts SHA256: ${createHash("sha256").update(replacement).digest("hex")}`));
+  } finally { fx.cleanup(); }
+});
+
 test("keywords refuses a document replaced during inspection and preserves the saved review", async (t) => {
   const fx = makeFixture();
   const previous = process.env.RESUMES_ROOT;

@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
-import { extname, join, resolve, sep } from "node:path";
+import { extname, join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { createApplication, describeApplication, findApplication, findDuplicate, listApplications, loadRecord, requireUnambiguousApplication, type Application } from "../lib/applications.ts";
+import { createApplication, describeApplication, findApplication, findApplicationWithExactPath, findDuplicate, loadRecord, requireUnambiguousApplication, type Application } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
 import { readDoc, writeDoc } from "../lib/frontmatter.ts";
@@ -24,16 +24,6 @@ import { normalizeAt } from "../lib/when.ts";
 import { DATE, APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } from "../lib/schema.ts";
 import { parseWhen } from "../lib/when.ts";
 import { associateSubmissionArtifact, freezeSubmissionArtifact, tailoredDocuments, validateApplication, withArtifactLock } from "../lib/tailored-artifact.ts";
-
-/** Explicit paths must name an exact directory of the selected person; bare selectors may still be fuzzy. */
-function findApplicationWithExactPath(person: string, ref: string): Application {
-  if (!ref.includes("/") && !ref.includes(sep) && ref !== "." && ref !== "..") return requireUnambiguousApplication(findApplication(person, ref));
-  const root = repoRoot();
-  const dir = resolve(root, ref);
-  const app = listApplications(person, root).find((entry) => entry.dir === dir);
-  if (!app) throw new Error(`no applications match ${ref}`);
-  return requireUnambiguousApplication(app);
-}
 
 /** Appends a dated line to Notes, applying a frontmatter patch (a key set to undefined is removed). */
 function note(app: Application, line: string, patch: Record<string, unknown> = {}, event: Partial<ApplicationEvent> = {}, answersFile?: string) {

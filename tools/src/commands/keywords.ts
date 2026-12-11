@@ -12,7 +12,7 @@ import { personOf, personDir, repoRoot } from "../lib/repo.ts";
 import { FILE_NAMES } from "../lib/schema.ts";
 import { hasSubmissionHistory, readSubmissionArtifact } from "../lib/tailored-artifact.ts";
 import { labelOf, loadLexicon, termsIn } from "../render/lexicon.ts";
-import { contentText, factEvidence, factsPath, factsText, findDocInDir, listVariants, loadFacts, loadVariant, resolveContent, type FactEvidence, type Variant } from "../render/spec.ts";
+import { captureFacts, contentText, factEvidence, factsText, findDocInDir, listVariants, loadVariant, resolveContent, type FactEvidence, type Variant } from "../render/spec.ts";
 
 export type Ranked = { variant: string; matched: number };
 export type Coverage = FactEvidence & { present: boolean; relevant: boolean; omission?: string };
@@ -39,11 +39,11 @@ async function reviewArtifact(file: string): Promise<ArtifactReview> {
   const sha256 = hashBytes(captured);
   return { path: file, text: await artifactText(file, captured), sha256 };
 }
-function requireUnchanged(review: ArtifactReview | undefined): void {
+function requireUnchanged(review: Pick<ArtifactReview, "path" | "sha256"> | undefined, kind = "artifact"): void {
   if (!review) return;
   let current: string | undefined;
   try { current = hash(review.path); } catch { /* disappearance also invalidates the review */ }
-  if (current !== review.sha256) throw new Error(`${review.path}: artifact changed during review; comparison remains unverified`);
+  if (current !== review.sha256) throw new Error(`${review.path}: ${kind} changed during review; comparison remains unverified`);
 }
 function specAt(file: string, person: string): Variant {
   const value = YAML.parse(readFileSync(file, "utf8"));
@@ -58,7 +58,8 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
   if (!posting) throw new Error(`${dir}: no posting snapshot (type: posting)`);
   const record = findDocInDir(dir, "application");
   const recorded = typeof record?.data.resume === "string" ? record.data.resume : undefined;
-  const facts = loadFacts(person, root);
+  const { facts, path, bytes } = captureFacts(person, root);
+  const factsReview = { path, sha256: hashBytes(bytes) };
   if (facts?.person != null && facts.person !== person) {
     throw new Error("facts owner does not match the application person; check resumes/source/facts.yaml before retrying");
   }
@@ -146,7 +147,7 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
   const body = `# Keyword report${title ? `: ${title}` : ""}
 
 ${variantName ? `Resume used: \`${variantName}\`` : "Resume variant: not specified"}
-Current facts SHA256: ${hash(factsPath(person, root))}
+Current facts SHA256: ${factsReview.sha256}
 Compared: ${compared}
 Artifact identity: ${artifactIdentity}${finalReview ? `\nArtifact SHA256: ${finalReview.sha256}` : ""}${sourceRevision ? `\nSent source revision: ${sourceRevision}` : ""}
 
@@ -191,6 +192,7 @@ ${reviewDiff && baselineReview ? `Baseline: ${relative(root, baselineReview.path
   // fingerprint for different bytes, or overwrite the previous report when that change is visible.
   requireUnchanged(finalReview);
   requireUnchanged(baselineReview);
+  requireUnchanged(factsReview, "facts");
   writeDoc(out, data, body);
   return { path: out, body, ranking, compared, matched, confirmedMissing: missing, unconfirmed, coverage, reviewDiff };
 }
