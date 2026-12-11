@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { extname, join, resolve, sep } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { createApplication, describeApplication, findApplication, findDuplicate, listApplications, loadRecord, type Application } from "../lib/applications.ts";
+import { createApplication, describeApplication, findApplication, findDuplicate, listApplications, loadRecord, requireUnambiguousApplication, type Application } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
 import { readDoc, writeDoc } from "../lib/frontmatter.ts";
@@ -24,14 +24,6 @@ import { normalizeAt } from "../lib/when.ts";
 import { DATE, APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } from "../lib/schema.ts";
 import { parseWhen } from "../lib/when.ts";
 import { associateSubmissionArtifact, freezeSubmissionArtifact, tailoredDocuments, validateApplication, withArtifactLock } from "../lib/tailored-artifact.ts";
-
-/** A directory selector does not identify a record when more than one typed record lives there. */
-function requireUnambiguousApplication(app: Application): Application {
-  const conflicts = app.conflictingRecordPaths;
-  if (!conflicts?.length) return app;
-  const paths = conflicts.map((p) => `  ${JSON.stringify(rel(p))}`).join("\n");
-  throw new Error(`multiple application records in ${JSON.stringify(rel(app.dir))}:\n${paths}\nKeep one active application record per directory and retry.`);
-}
 
 /** Explicit paths must name an exact directory of the selected person; bare selectors may still be fuzzy. */
 function findApplicationWithExactPath(person: string, ref: string): Application {

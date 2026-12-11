@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { parse, peek, readDoc, stringify } from "./frontmatter.ts";
 import { assessScam } from "./scam.ts";
 import { applicationNotePlacement, appendEvent } from "./application-history.ts";
-import { personDir, repoRoot, stamp, today, walkMarkdown } from "./repo.ts";
+import { personDir, rel, repoRoot, stamp, today, walkMarkdown } from "./repo.ts";
 import { APPLICATION_DIR, FILE_NAMES, type ApplicationStatus, type ApplicationDetails, type ApplicationEvent, type ScamReview } from "./schema.ts";
 import { normalizeCompany, normalizeUrl, postingLinkKeys, similarity, slugify } from "./text.ts";
 import { renderTemplate } from "./templates.ts";
@@ -55,6 +55,14 @@ export function listApplications(person: string, root = repoRoot()): Application
     return { dir, name, recordPath, record, postingPath, posting, ...(recordError ? { recordError } : {}),
       ...(conflictingRecordPaths ? { conflictingRecordPaths } : {}) };
   });
+}
+
+/** A directory selector does not identify a record when more than one typed record lives there. */
+export function requireUnambiguousApplication(app: Application): Application {
+  const conflicts = app.conflictingRecordPaths;
+  if (!conflicts?.length) return app;
+  const paths = conflicts.map((p) => `  ${JSON.stringify(rel(p))}`).join("\n");
+  throw new Error(`multiple application records in ${JSON.stringify(rel(app.dir))}:\n${paths}\nKeep one active application record per directory and retry.`);
 }
 
 /**
