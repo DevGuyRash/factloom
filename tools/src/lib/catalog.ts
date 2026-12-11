@@ -18,11 +18,12 @@ const field = (block: string, name: string) => block.match(new RegExp(`^- ${name
 
 /**
  * Entries of the onboarding catalog: shared/onboarding.md, then custom/onboarding.md (an entry there
- * with the same id replaces the shared one; new ids are added).
+ * with the same id replaces the shared one, keeping the shared wordings unless it lists its own; new ids
+ * are added).
  */
 export function loadCatalog(root = repoRoot()): CatalogEntry[] {
   const byId = new Map<string, CatalogEntry>();
-  for (const path of dataLayers("onboarding.md", root)) for (const e of catalogEntries(path)) byId.set(e.id, e);
+  for (const path of dataLayers("onboarding.md", root)) for (const e of catalogEntries(path)) byId.set(e.id, { ...e, seenAs: e.seenAs ?? byId.get(e.id)?.seenAs });
   return [...byId.values()];
 }
 
@@ -93,8 +94,14 @@ export function savedAnswersPath(person: string, root = repoRoot()) {
   return findOne(person, "answers", root) ?? join(personDir(person, root), "answers.md");
 }
 export const sessionAnswersPath = (person: string, root = repoRoot()) => join(personDir(person, root), FILE_NAMES.sessionAnswers);
-/** Kept answers that must stay out of git: `private.local.md` (`type: private`), which git ignores. */
-export const privateAnswersPath = (person: string, root = repoRoot()) => findOne(person, "private", root) ?? join(personDir(person, root), "private.local.md");
+/**
+ * Kept answers that must stay out of git: `private.local.md`, which git ignores. Another file of `type: private`
+ * (a street address kept on its own) stands in only while that one does not exist.
+ */
+export function privateAnswersPath(person: string, root = repoRoot()) {
+  const own = join(personDir(person, root), "private.local.md");
+  return existsSync(own) ? own : findOne(person, "private", root) ?? own;
+}
 
 /** Answers the person chose to keep: the committed answers file, plus the private ones kept out of git. */
 export function loadKeptAnswers(person: string, root = repoRoot()): Map<string, Answer> {

@@ -146,7 +146,7 @@ const command: Command = {
         .slice(0, 5);
       for (const { e, s } of ranked) {
         const answer = session.get(e.id)?.answer ?? saved.get(e.id)?.answer ?? kept.get(e.id)?.answer;
-        const shown = answer && e.local ? "answered (kept privately; read it from the private file)" : answer ? `answer: ${answer}` : e.default ? `no answer yet; the default applies: ${e.default}` : "no answer yet";
+        const shown = answer && e.local ? `answered (kept privately; read it from ${rel(session.get(e.id)?.answer ? sessionPath : privateAnswersPath(person))})` : answer ? `answer: ${answer}` : e.default ? `no answer yet; the default applies: ${e.default}` : "no answer yet";
         console.log(`${e.id} (${e.policy}, match ${s.toFixed(2)}): ${shown}\n  ask: ${e.ask}`);
       }
       return 0;

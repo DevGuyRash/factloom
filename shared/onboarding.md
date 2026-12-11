@@ -470,33 +470,38 @@ Optional, kept apart from hiring decisions, and always open to declining. Record
 
 ### eeo.gender (essential)
 - Ask: How do you want to answer gender on voluntary self-identification forms?
+- Seen as: "Gender", "What is your gender?", "Sex"
 - Shape: choice or decline
 - Policy: auto
 
 ### eeo.race-ethnicity (essential)
 - Ask: How do you want to answer race, ethnicity, and Hispanic or Latino questions?
+- Seen as: "Are you Hispanic or Latino?", "What is your race?", "Race/Ethnicity", "Please identify your race"
 - Shape: choice or decline
 - Policy: auto
 
 ### eeo.veteran (essential)
 - Ask: How do you want to answer protected-veteran status questions, including "Have you served in the military?" outside the self-identification block?
+- Seen as: "Veteran status", "Are you a protected veteran?", "Have you served in the military?"
 - Shape: choice or decline
 - Policy: auto
 
 ### eeo.disability (essential)
 - Ask: How do you want to answer the voluntary disability self-identification form, and may its name-and-date line be filled with your legal name and the date?
+- Seen as: "Disability status", "Do you have a disability?", "Do you have a disability, or have you had one in the past?", "Voluntary Self-Identification of Disability"
 - Shape: choice or decline; name line yes / no
 - Policy: auto
 
 ### eeo.sexual-orientation (essential)
 - Ask: How do you want to answer sexual-orientation or gender-identity questions when they appear?
+- Seen as: "What is your sexual orientation?", "Sexual orientation", "Do you identify as LGBTQ+?"
 - Shape: choice or decline
+- Policy: auto
 
 ### eeo.other-demographics (essential)
 - Ask: Some forms add other voluntary demographic questions: age range, transgender identity, first-generation status, parental or caregiver status, national origin, religion. How should each be answered, or are they all declined?
-- Seen as: "What is your age range?", "Do you identify as transgender?", "Are you a first-generation college graduate?", "Demographic survey (optional)"
+- Seen as: "What is your age range?", "Do you identify as transgender?", "Are you a first-generation college graduate?", "Are you a parent or caregiver?", "What is your religion?", "What is your national origin?", "Demographic survey (optional)"
 - Shape: per question, a choice or decline; or decline all
-- Policy: auto
 - Policy: auto
 
 ## Interviews, consent, accommodations
