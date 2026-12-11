@@ -11,6 +11,7 @@ import test from "node:test";
 import { join, relative } from "node:path";
 import keywordCommand, { keywordReport } from "../src/commands/keywords.ts";
 import { readDoc, writeDoc } from "../src/lib/frontmatter.ts";
+import { extractDocumentText, extractDocumentTextFromBytes } from "../src/lib/pii.ts";
 import { freezeSubmissionArtifact, readSubmissionArtifact, writeBuildManifest } from "../src/lib/tailored-artifact.ts";
 import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
 
@@ -268,6 +269,107 @@ test("keyword comparison uses final tailored bytes and produces a real before-af
   } finally { fx.cleanup(); }
 });
 
+
+function reviewPdf(word: "Python" | "Rust"): Buffer {
+  const content = `BT /F1 12 Tf 72 720 Td (${word}) Tj ET\n`;
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}endstream`,
+  ];
+  let pdf = "%PDF-1.4\n";
+  const offsets = objects.map((obj, i) => {
+    const offset = Buffer.byteLength(pdf);
+    pdf += `${i + 1} 0 obj\n${obj}\nendobj\n`;
+    return offset;
+  });
+  const xref = Buffer.byteLength(pdf);
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+    + offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("")
+    + `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(pdf);
+}
+
+test("keyword final and baseline fingerprints use their captured DOCX and PDF bytes", async (t) => {
+  if (!["/usr/bin/pdftotext", "pdftotext"].some((bin) =>
+    spawnSync(bin, ["-v"], { stdio: "ignore", timeout: 2000 }).status === 0)) {
+    t.skip("pdftotext is not available");
+    return;
+  }
+  const fx = makeFixture();
+  try {
+    const dir = seed(fx);
+    const facts = loadFacts("pat-lee", fx.root);
+    const variant = loadVariant("pat-lee", "data-analyst", fx.root);
+    const theme = loadTheme("classic-blue", fx.root);
+    const docx = join(dir, "source.docx"), pdf = join(dir, "source.pdf"), other = join(dir, "other.docx");
+    await render(theme, resolveContent(facts, variant), docx);
+    await render(theme, resolveContent(facts, { ...variant, sections: [{ title: "Systems", labeled: ["systems"] }] }), other);
+    const docxBytes = readFileSync(docx), pdfBytes = reviewPdf("Rust");
+    writeFileSync(pdf, pdfBytes);
+
+    // The byte reader must trust the content handed to it, not current bytes at the nominal name.
+    assert.match(await extractDocumentText(docx) ?? "", /Python/);
+    assert.match(await extractDocumentText(pdf) ?? "", /Rust/);
+    assert.match(await extractDocumentTextFromBytes(docx, readFileSync(other)) ?? "", /Rust/);
+    assert.match(await extractDocumentTextFromBytes(pdf, reviewPdf("Python")) ?? "", /Python/);
+    const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
+    for (const [artifact, baseline, finalBytes, baselineBytes, finalWord, baselineWord] of [
+      [docx, pdf, docxBytes, pdfBytes, "Python", "Rust"],
+      [pdf, docx, pdfBytes, docxBytes, "Rust", "Python"],
+    ] as const) {
+      const report = await keywordReport(dir, fx.root, undefined, { artifact, baseline });
+      assert.ok(report.matched.includes(finalWord.toLowerCase()));
+      assert.ok(!report.matched.includes(baselineWord.toLowerCase()));
+      assert.ok(report.reviewDiff?.removed.includes(baselineWord)
+        || report.reviewDiff?.removed.some((line) => line.includes(baselineWord)));
+      assert.ok(report.reviewDiff?.added.some((line) => line.includes(finalWord)));
+      assert.ok(report.body.includes(`Artifact SHA256: ${sha(finalBytes)}`));
+      assert.ok(report.body.split("\n").find((line) => line.startsWith("Baseline:"))?.includes(`SHA256: ${sha(baselineBytes)}`));
+    }
+    assert.deepStrictEqual(readFileSync(docx), docxBytes);
+    assert.deepStrictEqual(readFileSync(pdf), pdfBytes);
+  } finally { fx.cleanup(); }
+});
+
+test("keywords refuses a document replaced during inspection and preserves the saved review", async (t) => {
+  const fx = makeFixture();
+  const previous = process.env.RESUMES_ROOT;
+  process.env.RESUMES_ROOT = fx.root;
+  const errors: string[] = [];
+  const reporter = t.mock.method(console, "error", (message: string) => errors.push(message));
+  try {
+    const dir = seed(fx);
+    const facts = loadFacts("pat-lee", fx.root);
+    const variant = loadVariant("pat-lee", "data-analyst", fx.root);
+    const theme = loadTheme("classic-blue", fx.root);
+    const artifact = join(dir, "review.docx");
+    const out = join(dir, "keywords.md");
+    const replacement = join(dir, "replacement.docx");
+    await render(theme, resolveContent(facts, variant), artifact);
+    await render(theme, resolveContent(facts, { ...variant, sections: [{ title: "Systems", labeled: ["systems"] }] }), replacement);
+    await keywordReport(dir, fx.root, undefined, { artifact });
+    const previousReport = readFileSync(out);
+    const replacementBytes = readFileSync(replacement);
+    const running = keywordCommand.run([dir, "--artifact", artifact]);
+    // The DOCX reader takes its bytes synchronously, then awaits ZIP extraction.
+    writeFileSync(artifact, replacementBytes);
+    assert.strictEqual(await running, 1);
+    assert.match(errors[0], /artifact changed during review; comparison remains unverified/);
+    assert.deepStrictEqual(readFileSync(out), previousReport);
+
+    const stable = await keywordReport(dir, fx.root, undefined, { artifact });
+    assert.match(stable.body, /confirmed source fact\)\n\n- Rust\b/);
+    assert.ok(stable.body.includes(`Artifact SHA256: ${createHash("sha256").update(replacementBytes).digest("hex")}`));
+  } finally {
+    reporter.mock.restore();
+    if (previous === undefined) delete process.env.RESUMES_ROOT;
+    else process.env.RESUMES_ROOT = previous;
+    fx.cleanup();
+  }
+});
 
 test("explicit keyword specs use retained bytes without ranking current variants", async () => {
   const fx = makeFixture();
