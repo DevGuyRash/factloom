@@ -25,7 +25,8 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
    - `resumes searches add <id> --url <url> --variant <v> --site <s> --query <q>` saves a new one; it
      refuses a taken id, a search already saved, and a resume that is not active.
      `searches remove <id>` drops one.
-2. `resumes queue list --person <p>` — see what is already queued, including anything stale.
+2. `resumes queue list --person <p>` — see what is already queued, including anything stale. Finished
+   postings leave `queue.md` for `queue-finished/` when a run starts; the commands still know them.
 3. `resumes status --person <p>` — one screen: any submit clicked but not recorded (check the site,
    never resend), held applications grouped by kind with what each waits on, sent ones with a step
    pending, unreadable records, queue and stale counts, follow-ups due, inbox size, guides awaiting

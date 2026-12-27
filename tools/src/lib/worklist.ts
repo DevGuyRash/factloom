@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { listApplications, loadRecord, type Application, type Record_ } from "./applications.ts";
+import { listApplications, loadRecord, wasSent, type Application, type Record_ } from "./applications.ts";
 import { appendEvent, writeApplicationNote } from "./application-history.ts";
 import { writeDoc } from "./frontmatter.ts";
 import { addDays, answerLookup, deadlineOf, followUpState, holdPlan, pendingPlan } from "./holds.ts";
@@ -10,7 +10,7 @@ import { rel, repoRoot, today } from "./repo.ts";
 import { DATE, TERMINAL_APPLICATION_STATUS } from "./schema.ts";
 import { requireScamClear, scamBlocked } from "./scam.ts";
 import { approvalOpen } from "./standing.ts";
-import { heldReason, wasSent } from "./stats.ts";
+import { heldReason } from "./stats.ts";
 import { postingLinkKeys } from "./text.ts";
 import { listWorkers, resumesOf } from "./workers.ts";
 

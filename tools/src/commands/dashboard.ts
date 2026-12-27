@@ -2,12 +2,12 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { flag, parseArgs } from "../lib/args.ts";
 import { calendarDate } from "../lib/application-history.ts";
-import { listApplications } from "../lib/applications.ts";
+import { listApplications, wasSent } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { personDir, rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
 import { FILE_NAMES } from "../lib/schema.ts";
-import { computeStats, pendingSnapshot, wasSent, type GroupCounts } from "../lib/stats.ts";
+import { computeStats, pendingSnapshot, type GroupCounts } from "../lib/stats.ts";
 import { renderTemplate } from "../lib/templates.ts";
 
 function weekOf(dateStr: string): string {

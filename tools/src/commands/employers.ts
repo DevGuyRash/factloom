@@ -2,6 +2,7 @@ import { flag, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { blockEmployer, findEmployer, loadEmployers, priorityEmployer } from "../lib/employers.ts";
 import { resolvePerson } from "../lib/repo.ts";
+import { locked } from "../lib/queue.ts";
 
 /** Checks, lists, blocks, or priority-marks employers (people/<person>/employers.md), matched by normalizeCompany. */
 const command: Command = {
@@ -45,4 +46,4 @@ const command: Command = {
     return 2;
   },
 };
-export default command;
+export default locked(command, ([sub]) => sub === "block" || sub === "priority");

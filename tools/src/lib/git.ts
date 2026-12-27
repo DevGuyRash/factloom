@@ -181,7 +181,7 @@ export function ensureUpstreamRemote(cwd: string): { remote: Remote; added?: str
   if (existing) return { remote: existing };
   const name = freeRemoteName(cwd);
   if (!name) return { error: `remotes named ${ENGINE_REMOTE_NAMES.join(", ")} already point elsewhere; add the engine yourself: git remote add <name> ${upstreamUrl()}` };
-  const added = git(["remote", "add", name, upstreamUrl()], cwd);
+  const added = git(["remote", "add", "-t", "main", name, upstreamUrl()], cwd);
   if (added.ok) git(["remote", "set-url", "--push", name, DISABLED_PUSH], cwd);
   const remote = upstreamRemote(cwd);
   if (!added.ok || !remote) return { error: `could not add the engine as remote ${name}: ${added.err || "unknown error"}` };

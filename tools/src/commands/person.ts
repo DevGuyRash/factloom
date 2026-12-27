@@ -5,7 +5,7 @@ import { flag, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { peek } from "../lib/frontmatter.ts";
 import { findByType, findOne, listPeople, personDir, rel, resolvePerson, today } from "../lib/repo.ts";
-import { DATE } from "../lib/schema.ts";
+import { calendarDate } from "../lib/when.ts";
 import { renderTemplate } from "../lib/templates.ts";
 import { slugify } from "../lib/text.ts";
 
@@ -55,7 +55,7 @@ const command: Command = {
       const words = a._.slice(1).join(" ").trim();
       if (!words) { console.error('person instruct needs the person\'s own words, quoted exactly'); return 2; }
       const on = flag(a, "on") ?? today();
-      if (!DATE.test(on)) throw new Error("--on takes YYYY-MM-DD");
+      if (!calendarDate(on)) throw new Error("--on takes a real YYYY-MM-DD date");
       const person = resolvePerson(flag(a, "person"));
       console.log(`${rel(addInstruction(person, words, on, flag(a, "via")))}: standing instruction recorded; the next batch reads it there. When it changes what the person approves, give the schedule its prompt again (template batch-prompt or automation-prompt)`);
       return 0;

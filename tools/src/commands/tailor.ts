@@ -26,6 +26,7 @@ import { loadTheme } from "../render/theme.ts";
 import { artifactIdentitySuffix, captureBuildSource, effectiveArtifactIdentity, safeArtifactPath, tailoredDestination, validateApplication, validateOutput, withArtifactLock, writeBuildManifest } from "../lib/tailored-artifact.ts";
 import { factsPath, variantPath } from "../render/spec.ts";
 import { keywordReport } from "./keywords.ts";
+import { withQueueLock } from "../lib/queue.ts";
 
 function scoreText(lexicon: Lexicon, postingTerms: Set<string>, text: string): number {
   let n = 0;
@@ -108,8 +109,10 @@ export async function tailorApplication(dir: string, opts: { variant?: string; a
     // The variant used is the record's resume, so the record says what went out.
     writeBuildManifest(dir, out, person, identity, source, files, confirms.length === 0);
     if (!opts.revision && record && opts.variant && record.data.resume !== opts.variant) {
-      const doc = readDoc(record.path);
-      writeDoc(record.path, { ...doc.data, resume: opts.variant }, doc.body);
+      withQueueLock(person, root, () => {
+        const doc = readDoc(record.path);
+        writeDoc(record.path, { ...doc.data, resume: opts.variant }, doc.body);
+      });
     }
     const report = await keywordReport(dir, root, variantName, { artifact: files.find((f) => f.endsWith(".docx")), spec: specPath, reportDir: out });
     return { specPath, files, pages, reportPath: report.path, limit: tailored.pages, fits, floor: [...belowFloor(content, facts, tailored, loadPipelineConfig(root).resume_floor), ...(await extractionGaps(content, files))] };

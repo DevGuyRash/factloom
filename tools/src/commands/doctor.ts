@@ -6,7 +6,7 @@ import { peek } from "../lib/frontmatter.ts";
 import { githubDestination, PRIVATE_REMOTE_KEY, pushGuardReadiness, remotes, repoSlug, ROLE_KEY, sameRepo, upstreamRemote, upstreamUrl, visibility } from "../lib/git.ts";
 import { engineRoot } from "../lib/layers.ts";
 import { dropWaiting } from "../lib/intake.ts";
-import { findByType, listPeople, personDir, rel, repoRoot } from "../lib/repo.ts";
+import { findByType, listPeople, personDir, personDocs, rel, repoRoot } from "../lib/repo.ts";
 import { listVariants, loadVariant } from "../render/spec.ts";
 import { loadTheme } from "../render/theme.ts";
 import { missingFonts } from "./themes.ts";
@@ -16,7 +16,7 @@ type Check = { name: string; ok: boolean; detail: string; fix?: string; fatal?: 
 
 /** People with a profile that is not marked `example: true`. */
 const realPeople = (root: string): string[] =>
-  listPeople(root).filter((p) => findByType(personDir(p, root), "profile").some((f) => peek(f)?.example !== true));
+  listPeople(root).filter((p) => personDocs(p, "profile", root).some((f) => peek(f)?.example !== true));
 
 function which(cmd: string): boolean {
   try {

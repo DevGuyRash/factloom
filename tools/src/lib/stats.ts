@@ -1,14 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { applicationRecordProseLines } from "./application-history.ts";
-import { listApplications, type Record_ } from "./applications.ts";
+import { listApplications, wasSent, type Record_ } from "./applications.ts";
 import { peek, readDoc } from "./frontmatter.ts";
 import { answerLookup, followUpState, holdPlan } from "./holds.ts";
 import { dropWaiting, factsWithoutExperience, importedNotes } from "./intake.ts";
 import { normalizePayPeriod, PAY_PERIOD_USAGE, type PayPeriod } from "./pay-period.ts";
 import { loadPipelineConfig } from "./pipeline-config.ts";
 import { loadQueue } from "./queue.ts";
-import { findByType, personDir, rel, repoRoot, today } from "./repo.ts";
+import { findOne, personDocs, rel, repoRoot, today } from "./repo.ts";
 import { dueSearches } from "./searches.ts";
 import { FILE_NAMES, INTERVIEW_STATUS, RESPONDED_STATUS, TERMINAL_APPLICATION_STATUS } from "./schema.ts";
 import { scamBlocked, scamState, scamReasons } from "./scam.ts";
@@ -31,16 +31,6 @@ function bump(map: Record<string, GroupCounts>, key: string, record: Record_) {
   if (statuses.some((s) => RESPONDED_STATUS.includes(s))) c.responded++;
   if (statuses.some((s) => INTERVIEW_STATUS.includes(s)) || events.some((e) => e.kind === "interview-attended")) c.interview++;
 }
-
-/** Statuses of an application that went to the employer. */
-const SENT = new Set(["submitted", "rejected", "interviewing", "offer", "closed", "hired", "started", "not-hired"]);
-
-/** Keep known employer interaction through later outcomes, even when its original applied date is unknown.
- * Reading history is evidence for counts only: it never invents an applied/contact date on the record.
- * Work-not-available alone can describe a posting closed before applying, so it needs earlier sent evidence.
- */
-export const wasSent = (r: Pick<Record_, "status" | "applied" | "events">) => SENT.has(r.status) || !!r.applied ||
-  (Array.isArray(r.events) && r.events.some((e) => e && (e.kind === "submitted" || e.kind === "interview-attended" || SENT.has(e.status ?? ""))));
 
 /** Where a posting was found: a link's host, or the source label as given. */
 const sourceKey = (source: unknown) => {
@@ -230,12 +220,13 @@ export function pendingSnapshot(person: string, root = repoRoot()): PendingSnaps
   const { items } = loadQueue(person, root);
   const open = items.filter((i) => i.status !== "done");
   const queueStale = open.filter((i) => daysSince(i.found) >= cfg.stale_queue_days).length;
-  const inboxPath = findByType(personDir(person, root), "inbox")[0];
+  const inboxPath = findOne(person, "inbox", root);
   const inboxCount = inboxPath ? (readFileSync(inboxPath, "utf8").match(/^### /gm) ?? []).length : 0;
-  const guidesNeedingReview = findByType(personDir(person, root), "resume-guide")
+  const guides = personDocs(person, "resume-guide", root);
+  const guidesNeedingReview = guides
     .filter((p) => peek(p)?.status === "needs-review")
     .map((path) => ({ path }));
-  const guidesNeedingResearch = findByType(personDir(person, root), "resume-guide").flatMap((path) => {
+  const guidesNeedingResearch = guides.flatMap((path) => {
     const value = peek(path)?.researched;
     const researched = typeof value === "string" && value ? value : null;
     return !researched || daysSince(researched) >= cfg.guide_research_days ? [{ path, researched }] : [];

@@ -7,6 +7,7 @@ import { batchCounts, currentBatch } from "../lib/batch.ts";
 import { endRun, logEvent, logWorker, notePause, tryStartRun, workerOf } from "../lib/runlog.ts";
 import { checkUsage, formatAllowances } from "../lib/usage.ts";
 import { expireOpen, worklist } from "../lib/worklist.ts";
+import { moveFinished } from "../lib/queue.ts";
 
 const KINDS = ["applied", "held", "skipped", "error", "note"] as const;
 type Kind = (typeof KINDS)[number];
@@ -51,6 +52,7 @@ const command: Command = {
         takeover: has(a, "takeover"), retryNow: has(a, "retry-now"), breaker: cfg,
         prepare: () => {
           try {
+            moveFinished(person);
             expired = expireOpen(person);
             brief = activationBrief(person, lastActivity(person, worker), undefined, worker);
           } catch (cause) {

@@ -1,7 +1,7 @@
 import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { resolvePerson, today } from "../lib/repo.ts";
-import { DATE } from "../lib/schema.ts";
+import { calendarDate } from "../lib/when.ts";
 import {
   addSearch, closeSite, closures, dueSearches, loadSearches, loadSearchesDoc, markSearch, passStatus, pauseSearch, removeSearch, rotation,
   searchScope, stamp, timeOf, type SearchItem, type SearchesDoc, type SearchScope,
@@ -9,6 +9,7 @@ import {
 import { batchOver } from "../lib/batch.ts";
 import { workerOf } from "../lib/runlog.ts";
 import { worklist } from "../lib/worklist.ts";
+import { locked } from "../lib/queue.ts";
 
 function fmt(s: SearchItem): string {
   const yieldNote = s.last_found !== undefined || s.last_new !== undefined
@@ -31,7 +32,7 @@ function state(doc: SearchesDoc, scope?: SearchScope): string[] {
 /** A date or date-time for --until; a bare date means the start of that day. */
 function until(value: string | undefined, fallback: string): string {
   const v = value ?? fallback;
-  if (!DATE.test(v) && !Number.isFinite(timeOf(v))) throw new Error(`--until takes YYYY-MM-DD or a date and time, not ${v}`);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v) ? !calendarDate(v) : !Number.isFinite(timeOf(v))) throw new Error(`--until takes YYYY-MM-DD or a date and time, not ${v}`);
   return v;
 }
 
@@ -176,4 +177,4 @@ const command: Command = {
     return 2;
   },
 };
-export default command;
+export default locked(command, ([sub]) => !["list", "due", "next"].includes(sub));

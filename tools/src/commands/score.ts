@@ -3,9 +3,9 @@ import { findApplication, listApplications, loadRecord, type Application } from 
 import type { Command } from "../lib/command.ts";
 import { writeDoc } from "../lib/frontmatter.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
-import { updateFor } from "../lib/queue.ts";
+import { updateFor, withQueueLock } from "../lib/queue.ts";
 import { workerOf } from "../lib/runlog.ts";
-import { rel, resolvePerson, today } from "../lib/repo.ts";
+import { rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
 import { scamBlocked, scamState } from "../lib/scam.ts";
 import { computeScore, describeParts, minimumScore, mustHaveMinimum, parseFitSpec, scoreParts, type Fit, type Minimum } from "../lib/scoring.ts";
 
@@ -25,9 +25,17 @@ export function verdict(score: number, min: Minimum, fit: Fit, mustHaves: Minimu
 }
 
 /** Scores one application (or all) from its record's `fit:` map; writes `score` to the record and, when queued, to the queue item too. */
-function scoreOne(person: string, app: Application): { score: number; fit: Fit } | null {
+function scoreOne(person: string, app: Application, set: { fit?: Partial<Fit>; resume?: string } = {}): { score: number; fit: Fit } | null {
+  return withQueueLock(person, repoRoot(), () => scoreLocked(person, app, set));
+}
+
+function scoreLocked(person: string, app: Application, set: { fit?: Partial<Fit>; resume?: string }): { score: number; fit: Fit } | null {
   const { data, body } = loadRecord(app);
-  const fit = (data as Record<string, unknown>).fit as Fit | undefined;
+  // --fit and --resume write the record's fit map and chosen resume, so nobody edits its YAML by hand.
+  if (set.resume) data.resume = set.resume;
+  if (set.fit) data.fit = { ...((data.fit as Fit | undefined) ?? {}), ...set.fit };
+  const fit = data.fit as Fit | undefined;
+  if (!fit && set.resume) writeDoc(app.recordPath!, data, body);
   if (!fit) return null;
   const score = computeScore(fit);
   data.score = score;
@@ -44,7 +52,6 @@ const command: Command = {
   run(argv) {
     const a = parseArgs(argv, ["all"]);
     const person = resolvePerson(flag(a, "person"));
-    const apps = listApplications(person);
     const worker = workerOf(flag(a, "worker"));
     const min = minimumScore(person, undefined, undefined, worker);
     const share = mustHaveMinimum(person, undefined, undefined, worker);
@@ -61,6 +68,7 @@ const command: Command = {
 
     if (has(a, "all")) {
       let scored = 0;
+      const apps = listApplications(person);
       for (const app of apps) {
         const s = scoreOne(person, app);
         if (s !== null) {
@@ -76,16 +84,7 @@ const command: Command = {
     const dirArg = a._[0];
     if (!dirArg) throw new Error("score needs <dir> or --all");
     const app = findApplication(person, dirArg);
-    // --fit and --resume write the record's fit map and chosen resume, so nobody edits its YAML by hand.
-    const resume = flag(a, "resume");
-    if (spec !== undefined || resume) {
-      const { data, body } = loadRecord(app);
-      const record = data as Record<string, unknown>;
-      if (spec !== undefined) record.fit = { ...((record.fit as Fit | undefined) ?? {}), ...parseFitSpec(spec) };
-      if (resume) record.resume = resume;
-      writeDoc(app.recordPath!, record, body);
-    }
-    const s = scoreOne(person, findApplication(person, app.name));
+    const s = scoreOne(person, app, { fit: spec === undefined ? undefined : parseFitSpec(spec), resume: flag(a, "resume") });
     if (s === null) {
       console.error(`${rel(app.dir)}: no fit: map in the record`);
       return 1;

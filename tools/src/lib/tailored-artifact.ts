@@ -7,8 +7,8 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import YAML from "yaml";
 import type { Variant } from "../render/spec.ts";
 import { personDir, stamp } from "./repo.ts";
-import { wasSent } from "./stats.ts";
 import type { Record_ } from "./applications.ts";
+import { wasSent } from "./applications.ts";
 
 export type ArtifactIdentity = { mode: "genuine_career" | "synthetic_research" | "unknown"; batch_id?: string };
 type Source = { head: string | null; revision: string; facts: string; variant: string; controls: string | null };

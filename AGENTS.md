@@ -24,7 +24,7 @@ Markdown files declare their role with a frontmatter `type`. Locate files by typ
 | `stories` | situation-action-result stories keyed by competency | person directory |
 | `inbox` | new questions and suggestions awaiting the person's review | person directory |
 | `notes` | imported or freeform notes, including text imported from a resume file | person directory |
-| `queue` | postings found but not yet worked | person directory |
+| `queue` | postings found but not yet worked; finished ones move to `queue-finished/` when a run starts | person directory |
 | `searches` | saved searches per resume variant | person directory |
 | `employers` | blocked and priority employers | person directory |
 | `worker` | what one browser's agent applies for, when a person's browsers differ | person `workers/` |

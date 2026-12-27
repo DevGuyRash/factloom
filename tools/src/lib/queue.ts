@@ -1,12 +1,14 @@
-import { existsSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { flag, parseArgs } from "./args.ts";
+import type { Command } from "./command.ts";
 import { peek, readDoc, writeDoc } from "./frontmatter.ts";
 import { withFileLock } from "./lock.ts";
-import { findDuplicate, listApplications, type Application, type DuplicateMatch, type Record_ } from "./applications.ts";
+import { findDuplicate, listApplications, wasSent, type Application, type DuplicateMatch, type Record_ } from "./applications.ts";
 import { findEmployer, loadEmployers } from "./employers.ts";
 import { deadlineOf } from "./holds.ts";
 import { loadPipelineConfig } from "./pipeline-config.ts";
-import { findOne, personDir, repoRoot, today } from "./repo.ts";
+import { findOne, personDir, repoRoot, resolvePerson, today } from "./repo.ts";
 import { FILE_NAMES, QUEUE_STATUS } from "./schema.ts";
 import { scamBlocked } from "./scam.ts";
 import { normalizeUrl, postingLinkKeys } from "./text.ts";
@@ -33,13 +35,32 @@ export function queuePath(person: string, root = repoRoot()): string {
 }
 
 /**
- * Every read-modify-write of a person's queue holds this lock, so workers in several browsers sharing the queue never
- * overwrite each other's changes. Operations nest: one that calls another under the lock keeps it.
+ * Every read-modify-write of a person's queue, application records, and lists holds this one lock, so workers in
+ * several browsers never overwrite each other's changes. Operations nest: one that calls another under the lock keeps it.
  */
 export function withQueueLock<T>(person: string, root: string, work: () => T): T {
-  return withFileLock(join(personDir(person, root), ".queue.local.lock"), (lock) =>
-    `queue is busy: ${lock}. Retry after the other writer finishes. If a command stopped unexpectedly, inspect the lock's host and pid and verify that no writer remains before removing it.`, work);
+  const hold = () => withFileLock(join(personDir(person, root), ".queue.local.lock"), (lock) =>
+    `queue is busy: ${lock}. Nothing was changed. Retry after the other writer finishes. If a command stopped unexpectedly, inspect the lock's host and pid and verify that no writer remains before removing it.`, work);
+  if (afterwards) return hold();
+  const later: (() => void)[] = afterwards = [];
+  try {
+    return hold();
+  } finally {
+    afterwards = null;
+    for (const write of later) write();
+  }
 }
+
+let afterwards: (() => void)[] | null = null;
+
+/** Writes to the run log once the queue's lock is released: a starting run holds the log while it takes the queue, so waiting for the log here could stop both. */
+export const afterQueueLock = (write: () => void): void => void (afterwards ? afterwards.push(write) : write());
+
+/** A command that holds the person's lock from reading a record to writing it, when `changes` says it writes one. */
+export const locked = (command: Command, changes: (argv: string[]) => boolean = () => true): Command => ({
+  ...command,
+  run: (argv) => (changes(argv) ? withQueueLock(resolvePerson(flag(parseArgs(argv), "person")), repoRoot(), () => command.run(argv)) : command.run(argv)),
+});
 
 export function loadQueue(person: string, root = repoRoot()): { path: string; items: QueueItem[]; body: string } {
   const path = queuePath(person, root);
@@ -54,6 +75,61 @@ export function saveQueue(person: string, items: QueueItem[], root = repoRoot())
     writeDoc(path, { type: "queue", person, items }, body);
     return path;
   });
+}
+
+/**
+ * Postings finished before the current run started, one JSON object a line, in a file for each month they were found:
+ * the queue itself stays small enough to read and save at every step, and `queue add` still knows them all. A posting
+ * can have several lines (reopened, then finished again): the last one holds, and an item back in the queue comes first.
+ */
+const finishedDir = (person: string, root: string) => join(personDir(person, root), "queue-finished");
+
+export function loadFinished(person: string, root = repoRoot()): QueueItem[] {
+  const dir = finishedDir(person, root), out = new Map<string, QueueItem>();
+  if (!existsSync(dir)) return [];
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".jsonl")).sort()) {
+    for (const [n, line] of readFileSync(join(dir, file), "utf8").split("\n").entries()) {
+      if (!line.trim()) continue;
+      try {
+        const item = JSON.parse(line) as QueueItem;
+        out.set(item.url, item);
+      } catch {
+        throw new Error(`${join(dir, file)}:${n + 1}: not a line of JSON; put it right (Git has the last good version) and retry`);
+      }
+    }
+  }
+  return [...out.values()];
+}
+
+/** Every posting the person's queue ever held: the ones in the queue, then the finished ones that left it. */
+export function allItems(person: string, root = repoRoot()): QueueItem[] {
+  const { items } = loadQueue(person, root), here = new Set(items.map((i) => i.url));
+  return [...items, ...loadFinished(person, root).filter((i) => !here.has(i.url))];
+}
+
+/** Moves finished postings out of the queue; `run start` calls it. They are written down there before they leave here. */
+export function moveFinished(person: string, root = repoRoot()): number {
+  return withQueueLock(person, root, () => {
+    const { items } = loadQueue(person, root), done = items.filter((i) => i.status === "done");
+    if (!done.length) return 0;
+    const months = new Map<string, string>();
+    for (const item of done) {
+      const month = /^\d{4}-\d{2}/.exec(String(item.found))?.[0] ?? "0000-00";
+      months.set(month, `${months.get(month) ?? ""}${JSON.stringify(item)}\n`);
+    }
+    mkdirSync(finishedDir(person, root), { recursive: true });
+    for (const [month, lines] of months) appendFileSync(join(finishedDir(person, root), `${month}.jsonl`), lines);
+    saveQueue(person, items.filter((i) => i.status !== "done"), root);
+    return done.length;
+  });
+}
+
+/** Where the posting stands in `items`, brought back from the finished ones when it is only there; -1 when unknown. */
+function locate(person: string, root: string, items: QueueItem[], is: (i: QueueItem) => boolean): number {
+  const i = items.findIndex(is);
+  if (i >= 0) return i;
+  const finished = loadFinished(person, root).find(is);
+  return finished ? items.push(finished) - 1 : -1;
 }
 
 /** How the reason of work closed out in bulk starts: by the pipeline's own limits, or on the person's word. */
@@ -84,7 +160,7 @@ export function claimItem(person: string, url: string, worker: string | undefine
   return withQueueLock(person, root, () => {
     const { items } = loadQueue(person, root);
     const key = normalizeUrl(url);
-    const i = items.findIndex((x) => normalizeUrl(x.url) === key);
+    const i = locate(person, root, items, (x) => normalizeUrl(x.url) === key);
     if (i < 0) return null;
     const by = heldClaim(items[i], worker, loadPipelineConfig(root).queue_lease_minutes);
     if (by) return { claimed: false, item: items[i], by };
@@ -122,7 +198,7 @@ export function claimApplication(person: string, app: Application, worker: strin
     const { items } = loadQueue(person, root);
     const r = app.record!;
     const keys = postingLinkKeys(r);
-    const i = items.findIndex((q) => q.application === app.name || postingLinkKeys(q).some((key) => keys.includes(key)));
+    const i = locate(person, root, items, (q) => q.application === app.name || postingLinkKeys(q).some((key) => keys.includes(key)));
     const by = i < 0 ? null : heldClaim(items[i], worker, loadPipelineConfig(root).queue_lease_minutes);
     if (by) return by;
     // A record without a link gets an address of its own: a source label is shared by other postings.
@@ -143,24 +219,24 @@ export type AddResult = { added: boolean; reason?: "queued" | "applied"; item?: 
  * Adds a posting unless it is already queued or already applied for (the same link, or the same requisition).
  * A posting whose company and title only resemble an earlier application is added, with `match` naming it.
  */
-export function enqueue(person: string, item: Omit<QueueItem, "found" | "status"> & Partial<Pick<QueueItem, "found" | "status">>, root = repoRoot()): AddResult {
-  return withQueueLock(person, root, () => enqueueUnlocked(person, item, root));
+export function enqueue(person: string, item: Omit<QueueItem, "found" | "status"> & Partial<Pick<QueueItem, "found" | "status">>, root = repoRoot(), apps = listApplications(person, root)): AddResult {
+  return withQueueLock(person, root, () => enqueueUnlocked(person, item, root, apps));
 }
 
-function enqueueUnlocked(person: string, item: Omit<QueueItem, "found" | "status"> & Partial<Pick<QueueItem, "found" | "status">>, root: string): AddResult {
+function enqueueUnlocked(person: string, item: Omit<QueueItem, "found" | "status"> & Partial<Pick<QueueItem, "found" | "status">>, root: string, apps: Application[]): AddResult {
   const { items } = loadQueue(person, root);
   const keys = postingLinkKeys(item);
-  const existing = items.find((i) => postingLinkKeys(i).some((key) => keys.includes(key)));
+  const same = (i: QueueItem) => postingLinkKeys(i).some((key) => keys.includes(key));
+  const existing = items.find(same) ?? loadFinished(person, root).find(same);
   if (existing) return { added: false, reason: "queued", item: existing };
-  const match = findDuplicate(person, { company: item.company, role: item.role, url: item.url, source: item.source }, root);
+  const match = findDuplicate(person, { company: item.company, role: item.role, url: item.url, source: item.source }, root, apps);
   if (match && match.by !== "title") return { added: false, reason: "applied", match };
   const next: QueueItem = { found: today(), status: "queued", ...item, url: item.url };
   saveQueue(person, [...items, next], root);
   return { added: true, item: next, ...(match ? { match } : {}) };
 }
 
-const SENT = new Set(["submitted", "rejected", "interviewing", "offer", "closed", "withdrawn", "hired", "started", "not-hired"]);
-const outcomeOf = (r: Record_) => (r.status === "blocked" ? "held" : r.applied || SENT.has(r.status) ? "submitted" : r.status);
+const outcomeOf = (r: Record_) => (r.status === "blocked" ? "held" : wasSent(r) ? "submitted" : r.status);
 
 /** The open queue items for one application: those that name it, or whose link is its employer link or its job-board link. */
 function itemsFor(items: QueueItem[], record: Pick<Record_, "url" | "source">, name?: string): number[] {
@@ -272,7 +348,7 @@ export function updateItem(person: string, url: string, patch: Partial<QueueItem
   return withQueueLock(person, root, () => {
     const { items } = loadQueue(person, root);
     const key = normalizeUrl(url);
-    const i = items.findIndex((x) => normalizeUrl(x.url) === key);
+    const i = locate(person, root, items, (x) => normalizeUrl(x.url) === key);
     if (i < 0) return null;
     items[i] = { ...items[i], ...patch };
     saveQueue(person, items, root);
@@ -285,7 +361,7 @@ export function skipsByRule(person: string, root = repoRoot()): Map<string, { qu
   const out = new Map<string, { queue: QueueItem[]; apps: Application[] }>();
   const slot = (rule: string) => out.get(rule) ?? out.set(rule, { queue: [], apps: [] }).get(rule)!;
   const apps = listApplications(person, root);
-  for (const i of loadQueue(person, root).items) {
+  for (const i of allItems(person, root)) {
     if (i.outcome !== "skipped" || CLOSED_OUT.test(i.note ?? "")) continue;
     // A skipped application has its own record; count it there, once.
     if (i.application && apps.some((x) => x.name === i.application && x.record?.status === "skipped")) continue;

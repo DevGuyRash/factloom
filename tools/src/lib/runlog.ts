@@ -1,7 +1,7 @@
-import { existsSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
-import { basename, dirname, join } from "node:path";
-import { peek, readDoc, stringify } from "./frontmatter.ts";
+import { existsSync, readdirSync, statSync, utimesSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { basename, join } from "node:path";
+import { peek, readDoc, stringify, writeText } from "./frontmatter.ts";
 import { withFileLock } from "./lock.ts";
 import { flag, parseArgs } from "./args.ts";
 import { personDir, repoRoot, resolvePerson } from "./repo.ts";
@@ -22,19 +22,7 @@ function withRunLock<T>(person: string, root: string, work: () => T): T {
     "If a command stopped unexpectedly, inspect the lock's host and pid and verify that no writer remains before removing it; --takeover does not bypass this lock.", work);
 }
 
-// Readers outside the lock see either complete version, never a truncated document.
-function writeRunText(path: string, text: string, preserveTimes = false): void {
-  const temporary = join(dirname(path), `.${basename(path)}.${randomUUID()}.local.tmp`);
-  try {
-    const existing = existsSync(path) ? statSync(path) : null;
-    const mode = existing ? existing.mode & 0o777 : 0o600;
-    writeFileSync(temporary, text, { flag: "wx", mode });
-    if (preserveTimes && existing) utimesSync(temporary, existing.atimeMs / 1000, existing.mtimeMs / 1000);
-    renameSync(temporary, path);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
+const writeRunText = (path: string, text: string, keepTimes = false): void => writeText(path, text, { mode: 0o600, keepTimes });
 
 function writeRunDoc(path: string, data: RunLogDoc, body: string, preserveTimes = false): void {
   writeRunText(path, stringify(data, body), preserveTimes);

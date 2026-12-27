@@ -8,6 +8,7 @@ import { rel, resolvePerson, today } from "../lib/repo.ts";
 import { assessScam, resolveScam, scamState, scamReasons } from "../lib/scam.ts";
 import { forgetVerification, rememberVerification } from "../lib/verified-employers.ts";
 import type { ScamReview } from "../lib/schema.ts";
+import { locked } from "../lib/queue.ts";
 
 export function riskSummary(review: ScamReview | undefined, url?: string): string {
   const state = scamState(review, url);
@@ -63,4 +64,4 @@ const command: Command = {
     return 0;
   },
 };
-export default command;
+export default locked(command, ([sub]) => sub !== "show");

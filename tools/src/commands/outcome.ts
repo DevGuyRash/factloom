@@ -1,10 +1,11 @@
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { listApplications, loadRecord } from "../lib/applications.ts";
+import { findApplication, loadRecord } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { rel, resolvePerson, today } from "../lib/repo.ts";
 import { APPLICATION_LABEL, OUTCOME_STATUS, OUTCOME_FEEDBACK_RECONCILIATION, type ApplicationStatus, type OutcomeFeedback } from "../lib/schema.ts";
 import { appendEvent, calendarDate, onFromArgs, writeApplicationNote } from "../lib/application-history.ts";
 import { normalizeAt } from "../lib/when.ts";
+import { locked } from "../lib/queue.ts";
 
 const OUTCOMES: readonly ApplicationStatus[] = OUTCOME_STATUS;
 
@@ -54,8 +55,7 @@ const command: Command = {
     const on = onFromArgs(a);
     const start = flag(a, "start");
     if (has(a, "start") && (status !== "hired" || !start || !calendarDate(start))) throw new Error("--start goes with hired and takes a real YYYY-MM-DD date");
-    const app = listApplications(person).find((x) => x.dir === dirArg || x.name === dirArg || rel(x.dir) === dirArg);
-    if (!app) throw new Error(`no application matches ${dirArg}`);
+    const app = findApplication(person, dirArg);
     const { data, body } = loadRecord(app);
     if (!OUTCOMES.includes(status)) {
       if (data.custom_statuses != null && !Array.isArray(data.custom_statuses)) throw new Error("custom_statuses must be a list; repair the record before updating it");
@@ -111,4 +111,4 @@ const command: Command = {
     return 0;
   },
 };
-export default command;
+export default locked(command);

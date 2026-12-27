@@ -1,14 +1,14 @@
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { createApplication, describeApplication, findApplication, findApplicationWithExactPath, findDuplicate, loadRecord, requireUnambiguousApplication, type Application } from "../lib/applications.ts";
+import { createApplication, describeApplication, findApplication, findDuplicate, loadRecord, requireUnambiguousApplication, wasSent, type Application } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
 import { readDoc, writeDoc } from "../lib/frontmatter.ts";
 import { letterProblems } from "../checks/cover-letter-lint.ts";
 import { normalizePayPeriod, PAY_PERIOD_USAGE } from "../lib/pay-period.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
-import { claimFor, updateFor } from "../lib/queue.ts";
+import { afterQueueLock, claimFor, locked, updateFor, withQueueLock } from "../lib/queue.ts";
 import { findByType, rel, repoRoot, resolvePerson, stamp, today } from "../lib/repo.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { applicationNotePlacement, appendEvent, DETAILS_USAGE, detailsFromArgs, eventDate, onFromArgs, writeApplicationNote } from "../lib/application-history.ts";
@@ -18,12 +18,10 @@ import { agentDirected, quotedForRecord } from "../lib/page-content.ts";
 import { requireScamClear } from "../lib/scam.ts";
 import { writeSessionAnswers } from "./onboarding.ts";
 import { clearFromMemory } from "../lib/verified-employers.ts";
-import { wasSent } from "../lib/stats.ts";
 import { addDays, answerLookup, grantsLeave, HOLD_KINDS, holdDates, settles, waitsOn } from "../lib/holds.ts";
 import { closeHeld, reopenApplication } from "../lib/worklist.ts";
-import { normalizeAt } from "../lib/when.ts";
-import { DATE, APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } from "../lib/schema.ts";
-import { parseWhen } from "../lib/when.ts";
+import { APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } from "../lib/schema.ts";
+import { calendarDate, normalizeAt, parseWhen } from "../lib/when.ts";
 import { associateSubmissionArtifact, freezeSubmissionArtifact, tailoredDocuments, validateApplication, withArtifactLock } from "../lib/tailored-artifact.ts";
 
 /** Appends a dated line to Notes, applying a frontmatter patch (a key set to undefined is removed). */
@@ -100,7 +98,7 @@ const command: Command = {
     // Settle whose run log the outcome goes to before any record changes, so a refusal never leaves a half-recorded step.
     if (!has(a, "no-log") && ["new", "submitting", "submit", "hold", "skip", "follow-up"].includes(sub ?? "")) logWorker(person, worker);
     const log = (kind: "applied" | "held" | "skipped" | "note", message: string) => {
-      if (!has(a, "no-log")) logEvent(person, kind, message, undefined, worker);
+      if (!has(a, "no-log")) afterQueueLock(() => logEvent(person, kind, message, undefined, worker));
     };
     const number = (name: string) => {
       if (!has(a, name)) return undefined;
@@ -143,9 +141,9 @@ const command: Command = {
         }
       }
       const posted = flag(a, "posted");
-      if (posted && !DATE.test(posted)) throw new Error("--posted takes YYYY-MM-DD");
+      if (posted && !calendarDate(posted)) throw new Error("--posted takes a real YYYY-MM-DD date");
       const closes = flag(a, "closes");
-      if (closes && !DATE.test(closes)) throw new Error("--closes takes YYYY-MM-DD, the last day the posting accepts applications");
+      if (closes && !calendarDate(closes)) throw new Error("--closes takes a real YYYY-MM-DD date, the last day the posting accepts applications");
       const details = detailsFromArgs(a);
       // Both records will receive a dated note. Reject an unsafe Markdown placement before creating the new one.
       if (dup) {
@@ -164,7 +162,7 @@ const command: Command = {
       }, undefined, { distinct: true, requireWritableNotes: !!dup });
       if (dup) {
         note(app, `a different job from ${dup.app.name}: ${because}`);
-        note(dup.app, `${app.name} is a different job: ${because}`);
+        withQueueLock(person, repoRoot(), () => note(dup.app, `${app.name} is a different job: ${because}`));
       }
       if (closes) {
         const { data, body } = loadRecord(app);
@@ -205,7 +203,7 @@ const command: Command = {
       // context compaction), `status` says to check the site for a confirmation instead of sending it again.
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app submitting needs <dir>");
-      const app = requireUnambiguousApplication(findApplication(person, dirArg));
+      const app = findApplication(person, dirArg);
       const { data, body } = loadRecord(app);
       validateApplication(app.dir, person, repoRoot());
       if (data.person !== person) throw new Error("application record owner does not match this person");
@@ -270,13 +268,13 @@ const command: Command = {
     if (sub === "submit") {
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app submit needs <dir>");
-      const app = requireUnambiguousApplication(findApplication(person, dirArg));
+      const app = findApplication(person, dirArg);
       const { data, body } = loadRecord(app);
       validateApplication(app.dir, person, repoRoot());
       if (data.person !== person) throw new Error("application record owner does not match this person");
       requireScamClear(data, "Recording a submission");
       const applied = onFromArgs(a);
-      if (!DATE.test(applied)) throw new Error("app submit --on takes YYYY-MM-DD");
+      if (!calendarDate(applied)) throw new Error("app submit --on takes a real YYYY-MM-DD date");
       if (data.applied) throw new Error(`already submitted on ${data.applied}; use app note or outcome, never submit twice`);
       // Read all caller-supplied inputs before copying proof or changing the durable record. A missing
       // answers file must leave this unsent record retriable, including its queue and run-log state.
@@ -287,7 +285,7 @@ const command: Command = {
       const cfg = loadPipelineConfig();
       // The pipeline's follow_up_days is the default; a posting that states its own timeline can set another.
       const followUp = flag(a, "follow-up");
-      if (followUp && !DATE.test(followUp) && !/^\d+$/.test(followUp)) throw new Error("--follow-up takes a number of days or a YYYY-MM-DD date");
+      if (followUp && !calendarDate(followUp) && !/^\d+$/.test(followUp)) throw new Error("--follow-up takes a number of days or a YYYY-MM-DD date");
       const confirmation = flag(a, "confirmation");
       const proof = flag(a, "proof");
       if (proof && !existsSync(proof)) throw new Error(`${proof} does not exist`);
@@ -297,7 +295,7 @@ const command: Command = {
         data.submission_artifact = submission_artifact;
         data.applied = applied;
         if (!data.date_contacted || applied < data.date_contacted) data.date_contacted = applied;
-        data.follow_up = followUp && DATE.test(followUp) ? followUp : addDays(applied, followUp ? Number(followUp) : cfg.follow_up_days);
+        data.follow_up = followUp && calendarDate(followUp) ? followUp : addDays(applied, followUp ? Number(followUp) : cfg.follow_up_days);
         data.updated = today();
         delete data.submit_clicked;
         delete data.due;
@@ -329,7 +327,7 @@ const command: Command = {
       const dueArg = flag(a, "due");
       const due = dueArg === undefined ? undefined : parseWhen(dueArg)?.text;
       if (dueArg !== undefined && !due) throw new Error("--due takes YYYY-MM-DD, or a date and time with its UTC offset such as 2026-10-12T14:00-07:00");
-      const app = findApplicationWithExactPath(person, dirArg);
+      const app = findApplication(person, dirArg);
       if (has(a, "answers") && flag(a, "answers") === undefined) throw new Error("--answers needs a file or -");
       const answersFile = flag(a, "answers");
       const record = loadRecord(app).data;
@@ -384,7 +382,7 @@ const command: Command = {
       const dirArg = a._[0];
       const reason = flag(a, "reason");
       if (!dirArg || !reason) throw new Error("app skip needs <dir> --reason TEXT");
-      const app = findApplicationWithExactPath(person, dirArg);
+      const app = findApplication(person, dirArg);
       const rule = flag(a, "rule");
       note(app, `skipped — ${reason}`, { status: "skipped", skip_rule: rule }, { kind: "skipped", status: "skipped" });
       updateFor(person, loadRecord(app).data, { status: "done", outcome: "skipped", note: reason, application: app.name, ...(rule ? { rule } : {}) });
@@ -399,7 +397,7 @@ const command: Command = {
       const dirArg = a._[0];
       const reason = flag(a, "reason");
       if (!dirArg || !reason) throw new Error("app reopen needs <dir> --reason TEXT");
-      const app = findApplicationWithExactPath(person, dirArg);
+      const app = findApplication(person, dirArg);
       reopenApplication(app, reason);
       console.log(`reopened ${rel(app.dir)}: ${reason}`);
       return 0;
@@ -411,8 +409,8 @@ const command: Command = {
       const sent = flag(a, "sent")?.trim(), none = flag(a, "none")?.trim(), drafted = has(a, "drafted");
       if (!dirArg || [sent, none, drafted].filter(Boolean).length !== 1) throw new Error('app follow-up needs <dir> and one of --sent "<to whom, how>", --drafted, or --none "<why>"');
       const next = flag(a, "next");
-      if (has(a, "next") && !(next && (DATE.test(next) || /^\d+$/.test(next)))) throw new Error("--next takes a number of days or a YYYY-MM-DD date");
-      const app = findApplicationWithExactPath(person, dirArg);
+      if (has(a, "next") && !(next && (calendarDate(next) || /^\d+$/.test(next)))) throw new Error("--next takes a number of days or a YYYY-MM-DD date");
+      const app = findApplication(person, dirArg);
       const { data } = loadRecord(app);
       if (data.status !== "submitted") throw new Error(`${rel(app.dir)} is ${data.status}; only a sent application without an answer is followed up`);
       if (!none) requireScamClear(data, "Following up");
@@ -432,7 +430,7 @@ const command: Command = {
       const cfg = loadPipelineConfig();
       const count = (Array.isArray(data.events) ? data.events.filter((e) => e?.kind === "followed-up").length : 0) + 1;
       const last = has(a, "last") || (!next && count >= cfg.follow_up_limit);
-      const followUp = last ? undefined : next && DATE.test(next) ? next : addDays(today(), next ? Number(next) : cfg.follow_up_days);
+      const followUp = last ? undefined : next && calendarDate(next) ? next : addDays(today(), next ? Number(next) : cfg.follow_up_days);
       const what = sent ? `follow-up ${count} sent — ${sent}` : `follow-up ${count} drafted for the person to send`;
       note(app, what, { follow_up: followUp, step_claim: undefined, ...(drafted && !data.pending ? { pending: "send the drafted follow-up", pending_kind: "person-step", pending_since: today() } : {}) }, { kind: "followed-up" });
       log("note", `${label(app)}: ${what}`);
@@ -444,7 +442,7 @@ const command: Command = {
       // The pending step of a sent application (an assessment, an account at the employer) is done.
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app resolve needs <dir>");
-      const app = findApplicationWithExactPath(person, dirArg);
+      const app = findApplication(person, dirArg);
       const { data } = loadRecord(app);
       if (!wasSent(data) || !data.pending) throw new Error(`${rel(app.dir)} has no pending step to resolve (a held application is finished with app reopen or app submit)`);
       const done = String(data.pending);
@@ -458,7 +456,7 @@ const command: Command = {
     if (sub === "details") {
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app details needs <dir>");
-      const app = findApplicationWithExactPath(person, dirArg);
+      const app = findApplication(person, dirArg);
       const { data } = loadRecord(app);
       const patch = detailsFromArgs(a, data);
       if (!Object.keys(patch).length) throw new Error("app details needs at least one employer, location, or contact flag");
@@ -472,7 +470,7 @@ const command: Command = {
       if (!dirArg || !kind) throw new Error(`app event needs <dir> <kind> (for example contacted or interview-attended; known: ${APPLICATION_EVENT_KINDS.join(", ")})`);
       // Lifecycle state changes have their own commands so status, reminders, and queue stay in sync.
       if (["created", "details-updated", "submitted", "held", "skipped", "reopened", "followed-up", "pending-resolved", "interview-scheduled", "interview-rescheduled", "interview-cancelled", "start-scheduled", ...OUTCOME_STATUS].includes(kind)) throw new Error("use app new/details/submit/hold/skip/reopen/resolve or outcome for this lifecycle event");
-      const app = findApplicationWithExactPath(person, dirArg);
+      const app = findApplication(person, dirArg);
       const { data } = loadRecord(app);
       const on = onFromArgs(a);
       const atArg = flag(a, "at");
@@ -498,7 +496,7 @@ const command: Command = {
     if (sub === "history") {
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app history needs <dir>");
-      const { data } = loadRecord(findApplicationWithExactPath(person, dirArg));
+      const { data } = loadRecord(findApplication(person, dirArg));
       const format = flag(a, "format") ?? "text";
       if (!["text", "json"].includes(format)) throw new Error("--format must be text or json");
       const events = data.events ?? [];
@@ -513,7 +511,7 @@ const command: Command = {
       const [dirArg, ...words] = a._;
       const text = words.join(" ").trim();
       if (!dirArg || !text) throw new Error('app note needs <dir> "<text>"');
-      const app = findApplicationWithExactPath(person, dirArg);
+      const app = findApplication(person, dirArg);
       note(app, text.replace(/\s*\n\s*/g, " "), {}, { on: onFromArgs(a) });
       console.log(`noted in ${rel(app.recordPath!)}`);
       return 0;
@@ -523,4 +521,4 @@ const command: Command = {
     return 2;
   },
 };
-export default command;
+export default locked(command, ([sub]) => ["submitting", "submit", "hold", "resolve", "skip", "follow-up", "reopen", "note", "details", "event"].includes(sub));

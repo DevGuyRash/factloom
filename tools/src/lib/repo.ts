@@ -28,7 +28,7 @@ export function listPeople(root = repoRoot()): string[] {
 const SKIP_DIRS = new Set(["node_modules", ".git", "archive"]);
 
 /** Every Markdown file under `dir` (skipping dependencies and archives). */
-export function walkMarkdown(dir: string, opts: { includeArchive?: boolean } = {}): string[] {
+export function walkMarkdown(dir: string, opts: { includeArchive?: boolean; skip?: string[] } = {}): string[] {
   const out: string[] = [];
   if (!existsSync(dir)) return out;
   const walk = (d: string) => {
@@ -36,7 +36,7 @@ export function walkMarkdown(dir: string, opts: { includeArchive?: boolean } = {
       const p = join(d, e.name);
       if (e.isDirectory()) {
         if (e.name === "node_modules" || e.name === ".git") continue;
-        if (!opts.includeArchive && SKIP_DIRS.has(e.name)) continue;
+        if ((!opts.includeArchive && SKIP_DIRS.has(e.name)) || opts.skip?.includes(p)) continue;
         walk(p);
       } else if (e.name.endsWith(".md")) out.push(p);
     }
@@ -50,11 +50,14 @@ export function findByType(dir: string, type: DocType): string[] {
   return walkMarkdown(dir).filter((p) => typeOf(p) === type);
 }
 
-/** The single document of `type` in a person's directory, or null. */
-export function findOne(person: string, type: DocType, root = repoRoot()): string | null {
-  const hits = findByType(personDir(person, root), type);
-  return hits.length ? hits[0] : null;
+/** A person's own documents of `type`: applications and runs, which grow into thousands of files, hold only their own kinds. */
+export function personDocs(person: string, type: DocType, root = repoRoot()): string[] {
+  const dir = personDir(person, root);
+  return walkMarkdown(dir, { skip: [join(dir, "applications"), join(dir, "runs")] }).filter((p) => typeOf(p) === type);
 }
+
+/** The single document of `type` in a person's directory, or null. */
+export const findOne = (person: string, type: DocType, root = repoRoot()): string | null => personDocs(person, type, root)[0] ?? null;
 
 /** The person whose directory contains `path` (the segment after the nearest `people`). */
 export function personOf(path: string): { person: string; dir: string } {
@@ -80,7 +83,7 @@ export function resolvePerson(explicit: string | undefined, root = repoRoot()): 
     if (!existsSync(personDir(explicit, root))) throw new Error(`no person directory people/${explicit}`);
     return explicit;
   }
-  const enabled = listPeople(root).filter((p) => findByType(personDir(p, root), "profile").some((f) => peek(f)?.apply === "enabled"));
+  const enabled = listPeople(root).filter((p) => personDocs(p, "profile", root).some((f) => peek(f)?.apply === "enabled"));
   if (enabled.length === 1) return enabled[0];
   throw new Error(enabled.length ? `several people have apply: enabled (${enabled.join(", ")}); pass --person` : "no profile has apply: enabled; pass --person");
 }
