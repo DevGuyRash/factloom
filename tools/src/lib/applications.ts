@@ -236,6 +236,15 @@ export function createApplication(person: string, job: NewApplication, root = re
   return readApplication(dir);
 }
 
+/**
+ * Why a posting snapshot is too short to work from, or null. Hardly any posting is under this many words, so one is
+ * nearly always a summary: a resume, a letter, and the scam screening then rest on what someone remembered of the page.
+ */
+export function thinPosting(body: string): string | null {
+  const words = body.replace(/<!--[\s\S]*?-->/g, "").replace(/^#.*$/gm, "").split(/\s+/).filter(Boolean).length;
+  return words < 150 ? `the saved posting is ${words} words long` : null;
+}
+
 export function loadRecord(app: Application) {
   if (!app.recordPath) throw new Error(`${app.dir}: no application record`);
   if (app.recordError) throw new Error(`${app.recordPath}: invalid application frontmatter (${app.recordError}); fix the YAML before retrying`);
