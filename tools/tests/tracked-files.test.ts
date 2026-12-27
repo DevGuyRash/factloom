@@ -130,3 +130,15 @@ test("check inspects the real higher Git index past an empty parent .git directo
     assert.match(result.stdout, /^error: canary\.local\.md: should not be tracked$/m);
   });
 });
+
+test("a repository with a very long list of files is still checked", () => {
+  withRepository(({ git, check, root }) => {
+    // Past a megabyte of names, which is where reading a command's output stops by default.
+    const blob = git("rev-parse", ":notes.md").trim();
+    const names = Array.from({ length: 6000 }, (_, i) => `100644 ${blob}\t${"directory-with-a-long-name/".repeat(7)}${i}.md`);
+    names.push(`100644 ${blob}\tzz-last/canary.local.md`);
+    const added = spawnSync("git", ["update-index", "--index-info"], { cwd: root, input: `${names.join("\n")}\n`, encoding: "utf8" });
+    assert.equal(added.status, 0, added.stderr);
+    assert.deepEqual(check(), { errors: ["zz-last/canary.local.md: should not be tracked"], warnings: [] });
+  });
+});

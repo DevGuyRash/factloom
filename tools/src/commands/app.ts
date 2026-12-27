@@ -1,29 +1,29 @@
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { createApplication, describeApplication, findApplication, findApplicationWithExactPath, findDuplicate, loadRecord, requireUnambiguousApplication, type Application } from "../lib/applications.ts";
+import { createApplication, describeApplication, findApplication, findDuplicate, listApplications, loadRecord, requireUnambiguousApplication, wasSent, type Application } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
 import { readDoc, writeDoc } from "../lib/frontmatter.ts";
 import { letterProblems } from "../checks/cover-letter-lint.ts";
 import { normalizePayPeriod, PAY_PERIOD_USAGE } from "../lib/pay-period.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
-import { claimFor, updateFor } from "../lib/queue.ts";
+import { afterQueueLock, claimFor, locked, updateFor, withQueueLock } from "../lib/queue.ts";
 import { findByType, rel, repoRoot, resolvePerson, stamp, today } from "../lib/repo.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { applicationNotePlacement, appendEvent, DETAILS_USAGE, detailsFromArgs, eventDate, onFromArgs, writeApplicationNote } from "../lib/application-history.ts";
-import { loadAnswers, openCoreQuestions, sessionAnswersPath } from "../lib/catalog.ts";
+import { openCoreQuestions, sessionAnswersPath } from "../lib/catalog.ts";
+import { finder, partOf, sessionAnswers } from "../lib/workers.ts";
 import { agentDirected, quotedForRecord } from "../lib/page-content.ts";
 import { requireScamClear } from "../lib/scam.ts";
 import { writeSessionAnswers } from "./onboarding.ts";
 import { clearFromMemory } from "../lib/verified-employers.ts";
-import { wasSent } from "../lib/stats.ts";
 import { addDays, answerLookup, grantsLeave, HOLD_KINDS, holdDates, settles, waitsOn } from "../lib/holds.ts";
-import { closeHeld, reopenApplication } from "../lib/worklist.ts";
-import { normalizeAt } from "../lib/when.ts";
-import { DATE, APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } from "../lib/schema.ts";
-import { parseWhen } from "../lib/when.ts";
+import { closeHeld, reopenApplication, ruledOutForAnother, takeOver } from "../lib/worklist.ts";
+import { APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } from "../lib/schema.ts";
+import { calendarDate, normalizeAt, parseWhen } from "../lib/when.ts";
 import { associateSubmissionArtifact, freezeSubmissionArtifact, tailoredDocuments, validateApplication, withArtifactLock } from "../lib/tailored-artifact.ts";
+import { dayFull } from "../lib/usage.ts";
 
 /** Appends a dated line to Notes, applying a frontmatter patch (a key set to undefined is removed). */
 function note(app: Application, line: string, patch: Record<string, unknown> = {}, event: Partial<ApplicationEvent> = {}, answersFile?: string) {
@@ -99,7 +99,7 @@ const command: Command = {
     // Settle whose run log the outcome goes to before any record changes, so a refusal never leaves a half-recorded step.
     if (!has(a, "no-log") && ["new", "submitting", "submit", "hold", "skip", "follow-up"].includes(sub ?? "")) logWorker(person, worker);
     const log = (kind: "applied" | "held" | "skipped" | "note", message: string) => {
-      if (!has(a, "no-log")) logEvent(person, kind, message, undefined, worker);
+      if (!has(a, "no-log")) afterQueueLock(() => logEvent(person, kind, message, undefined, worker));
     };
     const number = (name: string) => {
       if (!has(a, name)) return undefined;
@@ -124,10 +124,10 @@ const command: Command = {
       const postingFile = flag(a, "posting-file");
       const description = postingFile === undefined ? undefined : readFileSync(postingFile === "-" ? 0 : postingFile, "utf8").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
       const job = { company, role, url: flag(a, "url"), source: flag(a, "source"), requisition: flag(a, "requisition") };
-      const dup = findDuplicate(person, { ...job, description });
+      const known = listApplications(person), dup = findDuplicate(person, { ...job, description }, undefined, known);
       const distinctFrom = flag(a, "distinct-from"), because = flag(a, "because");
       if (dup && (dup.by === "link" || dup.by === "requisition")) {
-        console.error(`already applied for: ${rel(dup.app.dir)} has the same ${dup.by} (${describeApplication(dup.app)})`);
+        console.error(`already applied for: ${rel(dup.app.dir)} has the same ${dup.by} (${describeApplication(dup.app)})${ruledOutForAnother(dup.app.record, finder(person, worker)) ? `; ${takeOver(rel(dup.app.dir))}` : ""}`);
         return 1;
       }
       if (dup) {
@@ -142,28 +142,41 @@ const command: Command = {
         }
       }
       const posted = flag(a, "posted");
-      if (posted && !DATE.test(posted)) throw new Error("--posted takes YYYY-MM-DD");
+      if (posted && !calendarDate(posted)) throw new Error("--posted takes a real YYYY-MM-DD date");
       const closes = flag(a, "closes");
-      if (closes && !DATE.test(closes)) throw new Error("--closes takes YYYY-MM-DD, the last day the posting accepts applications");
+      if (closes && !calendarDate(closes)) throw new Error("--closes takes a real YYYY-MM-DD date, the last day the posting accepts applications");
       const details = detailsFromArgs(a);
       // Both records will receive a dated note. Reject an unsafe Markdown placement before creating the new one.
       if (dup) {
         const prior = requireUnambiguousApplication(dup.app);
         applicationNotePlacement(prior.recordPath!, loadRecord(prior).body);
       }
-      // Claim the posting for this worker first: another worker's live claim means it is already being worked.
-      const claim = claimFor(person, { url: job.url, source: job.source }, worker, closes ? { closes } : {});
+      // One without a record yet was being created at that moment, and is looked at again.
+      const names = new Set(known.filter((x) => x.record).map((x) => x.name));
+      const made = withQueueLock(person, repoRoot(), () => {
+        // Another worker may have captured the same job since the look above.
+        const twin = findDuplicate(person, { ...job, description }, undefined, listApplications(person, undefined, (name) => !names.has(name)));
+        if (twin) return { twin: twin.app };
+        // Claim the posting for this worker first: another worker's live claim means it is already being worked.
+        const claim = claimFor(person, { url: job.url, source: job.source }, worker, closes ? { closes } : {});
+        if (claim) return { claim };
+        return { app: createApplication(person, {
+          ...job, ...details, site: flag(a, "site"), posted, description, location: flag(a, "location"), arrangement: flag(a, "arrangement"),
+          pay_min: number("pay-min"), pay_max: number("pay-max"), pay_period: payPeriod, for: finder(person, worker),
+        }, undefined, { distinct: true, requireWritableNotes: !!dup }) };
+      });
+      if (made.twin) {
+        console.error(`another worker captured ${rel(made.twin.dir)} a moment ago (${describeApplication(made.twin)}): nothing was recorded here. Run app new again to compare the two.`);
+        return 1;
+      }
+      const { claim, app } = made;
       if (claim) {
         console.error(`${company} — ${role} is being worked by ${claim.worker ? `worker ${claim.worker}` : "the unnamed worker"} (claimed ${claim.claimed}); take another posting. Its claim lapses after the pipeline's queue_lease_minutes.`);
         return 1;
       }
-      const app = createApplication(person, {
-        ...job, ...details, site: flag(a, "site"), posted, description, location: flag(a, "location"), arrangement: flag(a, "arrangement"),
-        pay_min: number("pay-min"), pay_max: number("pay-max"), pay_period: payPeriod,
-      }, undefined, { distinct: true, requireWritableNotes: !!dup });
       if (dup) {
         note(app, `a different job from ${dup.app.name}: ${because}`);
-        note(dup.app, `${app.name} is a different job: ${because}`);
+        withQueueLock(person, repoRoot(), () => note(dup.app, `${app.name} is a different job: ${because}`));
       }
       if (closes) {
         const { data, body } = loadRecord(app);
@@ -192,7 +205,7 @@ const command: Command = {
         const started = writeSessionAnswers(person);
         console.error(`no session answers yet: started ${rel(sessionAnswersPath(person))} from the saved answers (${started.count})`);
       }
-      const session = loadAnswers(sessionAnswersPath(person));
+      const session = sessionAnswers(person, undefined, worker);
       const shown = SCREENING_ANSWERS.flatMap((id) => (session.get(id)?.answer ? [`  ${id}: ${clip(session.get(id)!.answer)}`] : [`  ${id}: (no answer: settle it before applying)`]));
       console.error(`the person's answers for screening this posting (all of them: ${rel(sessionAnswersPath(person))}; onboarding find "<question>" for any form question):\n${shown.join("\n")}`);
       console.log(rel(app.dir));
@@ -204,13 +217,22 @@ const command: Command = {
       // context compaction), `status` says to check the site for a confirmation instead of sending it again.
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app submitting needs <dir>");
-      const app = requireUnambiguousApplication(findApplication(person, dirArg));
+      const app = findApplication(person, dirArg);
       const { data, body } = loadRecord(app);
       validateApplication(app.dir, person, repoRoot());
       if (data.person !== person) throw new Error("application record owner does not match this person");
       requireScamClear(data, "Marking a submit click");
       if (wasSent(data)) throw new Error("this application already has sent history; never record another submit click");
       if (data.status !== "drafted" && data.status !== "blocked") throw new Error(`${rel(app.dir)} is ${data.status}: app reopen it before sending`);
+      if (data.resume && !partOf(person, worker)({ resume: data.resume })) throw new Error(`the resume ${data.resume} is not ${worker ? `worker ${worker}` : "this worker"}'s to send (resumes worker lists who applies with what): leave the application to its worker, or change the assignment on the person's word (worker set)`);
+      // What the person said since this application was started holds for it too.
+      const avoid = findEmployer(person, data.company);
+      if (avoid?.blocked) throw new Error(`${data.company} is on the person's block list now${avoid.reason ? ` (${avoid.reason})` : ""}: app skip it`);
+      const limit = dayFull(person, undefined, app.name);
+      if (limit !== null) {
+        console.error(`their limit of ${limit} applications a day is reached (prefs.usage-limit): do not send this one. Leave it as it is, since queue next hands it out again tomorrow, and end the batch (run end).`);
+        return 1;
+      }
       // A second click can send it twice: the first one is looked up before anything is clicked again.
       const notSent = flag(a, "not-sent")?.trim();
       if (data.submit_clicked && !notSent) {
@@ -228,7 +250,7 @@ const command: Command = {
       const essentials = openEssentials.filter((id) => !notAsked.has(id)), waived = openEssentials.filter((id) => notAsked.has(id));
       if (essentials.length) missing.push(`the person's essential onboarding answers are open (${essentials.join(", ")}): settle them (onboarding answer); for the ones this form does not ask, pass --not-asked <id,...>; when it asks one, hold it with --kind answer --waits <id>`);
       // An approval that keeps a say in each application is asked for each one.
-      const approval = answerLookup(person)("consent.standing-approval"), approved = flag(a, "approved")?.trim();
+      const approval = answerLookup(person, undefined, worker)("consent.standing-approval"), approved = flag(a, "approved")?.trim();
       if (approval && !settles("consent.standing-approval", approval) && !approved) {
         missing.push(grantsLeave(approval) === false
           ? `the person approves each application themselves (consent.standing-approval): pass --approved "<their words for this one>", or hold it with --kind confirmation until they give them`
@@ -268,13 +290,13 @@ const command: Command = {
     if (sub === "submit") {
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app submit needs <dir>");
-      const app = requireUnambiguousApplication(findApplication(person, dirArg));
+      const app = findApplication(person, dirArg);
       const { data, body } = loadRecord(app);
       validateApplication(app.dir, person, repoRoot());
       if (data.person !== person) throw new Error("application record owner does not match this person");
       requireScamClear(data, "Recording a submission");
       const applied = onFromArgs(a);
-      if (!DATE.test(applied)) throw new Error("app submit --on takes YYYY-MM-DD");
+      if (!calendarDate(applied)) throw new Error("app submit --on takes a real YYYY-MM-DD date");
       if (data.applied) throw new Error(`already submitted on ${data.applied}; use app note or outcome, never submit twice`);
       // Read all caller-supplied inputs before copying proof or changing the durable record. A missing
       // answers file must leave this unsent record retriable, including its queue and run-log state.
@@ -285,7 +307,7 @@ const command: Command = {
       const cfg = loadPipelineConfig();
       // The pipeline's follow_up_days is the default; a posting that states its own timeline can set another.
       const followUp = flag(a, "follow-up");
-      if (followUp && !DATE.test(followUp) && !/^\d+$/.test(followUp)) throw new Error("--follow-up takes a number of days or a YYYY-MM-DD date");
+      if (followUp && !calendarDate(followUp) && !/^\d+$/.test(followUp)) throw new Error("--follow-up takes a number of days or a YYYY-MM-DD date");
       const confirmation = flag(a, "confirmation");
       const proof = flag(a, "proof");
       if (proof && !existsSync(proof)) throw new Error(`${proof} does not exist`);
@@ -295,7 +317,7 @@ const command: Command = {
         data.submission_artifact = submission_artifact;
         data.applied = applied;
         if (!data.date_contacted || applied < data.date_contacted) data.date_contacted = applied;
-        data.follow_up = followUp && DATE.test(followUp) ? followUp : addDays(applied, followUp ? Number(followUp) : cfg.follow_up_days);
+        data.follow_up = followUp && calendarDate(followUp) ? followUp : addDays(applied, followUp ? Number(followUp) : cfg.follow_up_days);
         data.updated = today();
         delete data.submit_clicked;
         delete data.due;
@@ -327,7 +349,7 @@ const command: Command = {
       const dueArg = flag(a, "due");
       const due = dueArg === undefined ? undefined : parseWhen(dueArg)?.text;
       if (dueArg !== undefined && !due) throw new Error("--due takes YYYY-MM-DD, or a date and time with its UTC offset such as 2026-10-12T14:00-07:00");
-      const app = findApplicationWithExactPath(person, dirArg);
+      const app = findApplication(person, dirArg);
       if (has(a, "answers") && flag(a, "answers") === undefined) throw new Error("--answers needs a file or -");
       const answersFile = flag(a, "answers");
       const record = loadRecord(app).data;
@@ -337,7 +359,7 @@ const command: Command = {
       if (has(a, "retry") && !retry) throw new Error("--retry needs the condition that reopens the application");
       // A hold that waits on an answer names it, so the answer brings the application back by itself.
       if (kind === "answer" && !waits) throw new Error('a hold for an answer needs --waits <catalog-id>: the question as one for any employer (onboarding find "<question as asked>"), so that answering it once frees every application that waits on it');
-      const answers = answerLookup(person);
+      const answers = answerLookup(person, undefined, worker);
       const id = waitsOn({ ...record, hold_kind: kind, waits_on: waits });
       const refused = flag(a, "refused")?.trim(), unsettled = flag(a, "unsettled")?.trim();
       // A sign-in, sign-up, or emailed code the person handed to the agent is attempted, and held only on a refusal.
@@ -357,7 +379,7 @@ const command: Command = {
       }
       // A hold costs the person an application, so it records what was attempted on this posting itself: a blocker
       // seen on another posting, or earlier, is a reason to try this one, not a reason to hold it.
-      if (!tried) throw new Error('app hold needs --tried "<what you attempted on this posting: the route, the method, the retry>". A blocker recorded on another posting or an earlier activation is not an attempt on this one: try this posting first.');
+      if (!tried) throw new Error('app hold needs --tried "<what you attempted on this posting: the route, the method, the retry>". A blocker recorded on another posting or an earlier activation is not an attempt on this one: try this posting first. Only a capability this host lacks, settled earlier in this batch, needs no new try: say which method failed, where, and why.');
       const tries = `tried: ${tried}${refused ? `; refused: ${refused}` : ""}${unsettled ? `; not settled by ${id}: ${unsettled}` : ""}`;
       note(app, `held — ${reason}${due ? ` (due ${due})` : ""}; ${tries}${retry ? `; retry when: ${retry}` : ""}`, { status: "blocked", hold_kind: kind, waits_on: waits, due, hold_tried: tried, retry_when: retry, hold_refused: refused, hold_unsettled: unsettled }, { kind: "held", status: "blocked" }, answersFile);
       // Every hold ends: after `hold_limit` tries on different days, the application closes instead of waiting on.
@@ -382,7 +404,7 @@ const command: Command = {
       const dirArg = a._[0];
       const reason = flag(a, "reason");
       if (!dirArg || !reason) throw new Error("app skip needs <dir> --reason TEXT");
-      const app = findApplicationWithExactPath(person, dirArg);
+      const app = findApplication(person, dirArg);
       const rule = flag(a, "rule");
       note(app, `skipped — ${reason}`, { status: "skipped", skip_rule: rule }, { kind: "skipped", status: "skipped" });
       updateFor(person, loadRecord(app).data, { status: "done", outcome: "skipped", note: reason, application: app.name, ...(rule ? { rule } : {}) });
@@ -397,8 +419,8 @@ const command: Command = {
       const dirArg = a._[0];
       const reason = flag(a, "reason");
       if (!dirArg || !reason) throw new Error("app reopen needs <dir> --reason TEXT");
-      const app = findApplicationWithExactPath(person, dirArg);
-      reopenApplication(app, reason);
+      const app = findApplication(person, dirArg);
+      reopenApplication(app, reason, { person, worker });
       console.log(`reopened ${rel(app.dir)}: ${reason}`);
       return 0;
     }
@@ -409,8 +431,8 @@ const command: Command = {
       const sent = flag(a, "sent")?.trim(), none = flag(a, "none")?.trim(), drafted = has(a, "drafted");
       if (!dirArg || [sent, none, drafted].filter(Boolean).length !== 1) throw new Error('app follow-up needs <dir> and one of --sent "<to whom, how>", --drafted, or --none "<why>"');
       const next = flag(a, "next");
-      if (has(a, "next") && !(next && (DATE.test(next) || /^\d+$/.test(next)))) throw new Error("--next takes a number of days or a YYYY-MM-DD date");
-      const app = findApplicationWithExactPath(person, dirArg);
+      if (has(a, "next") && !(next && (calendarDate(next) || /^\d+$/.test(next)))) throw new Error("--next takes a number of days or a YYYY-MM-DD date");
+      const app = findApplication(person, dirArg);
       const { data } = loadRecord(app);
       if (data.status !== "submitted") throw new Error(`${rel(app.dir)} is ${data.status}; only a sent application without an answer is followed up`);
       if (!none) requireScamClear(data, "Following up");
@@ -430,7 +452,7 @@ const command: Command = {
       const cfg = loadPipelineConfig();
       const count = (Array.isArray(data.events) ? data.events.filter((e) => e?.kind === "followed-up").length : 0) + 1;
       const last = has(a, "last") || (!next && count >= cfg.follow_up_limit);
-      const followUp = last ? undefined : next && DATE.test(next) ? next : addDays(today(), next ? Number(next) : cfg.follow_up_days);
+      const followUp = last ? undefined : next && calendarDate(next) ? next : addDays(today(), next ? Number(next) : cfg.follow_up_days);
       const what = sent ? `follow-up ${count} sent — ${sent}` : `follow-up ${count} drafted for the person to send`;
       note(app, what, { follow_up: followUp, step_claim: undefined, ...(drafted && !data.pending ? { pending: "send the drafted follow-up", pending_kind: "person-step", pending_since: today() } : {}) }, { kind: "followed-up" });
       log("note", `${label(app)}: ${what}`);
@@ -442,7 +464,7 @@ const command: Command = {
       // The pending step of a sent application (an assessment, an account at the employer) is done.
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app resolve needs <dir>");
-      const app = findApplicationWithExactPath(person, dirArg);
+      const app = findApplication(person, dirArg);
       const { data } = loadRecord(app);
       if (!wasSent(data) || !data.pending) throw new Error(`${rel(app.dir)} has no pending step to resolve (a held application is finished with app reopen or app submit)`);
       const done = String(data.pending);
@@ -456,7 +478,7 @@ const command: Command = {
     if (sub === "details") {
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app details needs <dir>");
-      const app = findApplicationWithExactPath(person, dirArg);
+      const app = findApplication(person, dirArg);
       const { data } = loadRecord(app);
       const patch = detailsFromArgs(a, data);
       if (!Object.keys(patch).length) throw new Error("app details needs at least one employer, location, or contact flag");
@@ -470,7 +492,7 @@ const command: Command = {
       if (!dirArg || !kind) throw new Error(`app event needs <dir> <kind> (for example contacted or interview-attended; known: ${APPLICATION_EVENT_KINDS.join(", ")})`);
       // Lifecycle state changes have their own commands so status, reminders, and queue stay in sync.
       if (["created", "details-updated", "submitted", "held", "skipped", "reopened", "followed-up", "pending-resolved", "interview-scheduled", "interview-rescheduled", "interview-cancelled", "start-scheduled", ...OUTCOME_STATUS].includes(kind)) throw new Error("use app new/details/submit/hold/skip/reopen/resolve or outcome for this lifecycle event");
-      const app = findApplicationWithExactPath(person, dirArg);
+      const app = findApplication(person, dirArg);
       const { data } = loadRecord(app);
       const on = onFromArgs(a);
       const atArg = flag(a, "at");
@@ -496,7 +518,7 @@ const command: Command = {
     if (sub === "history") {
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app history needs <dir>");
-      const { data } = loadRecord(findApplicationWithExactPath(person, dirArg));
+      const { data } = loadRecord(findApplication(person, dirArg));
       const format = flag(a, "format") ?? "text";
       if (!["text", "json"].includes(format)) throw new Error("--format must be text or json");
       const events = data.events ?? [];
@@ -511,7 +533,7 @@ const command: Command = {
       const [dirArg, ...words] = a._;
       const text = words.join(" ").trim();
       if (!dirArg || !text) throw new Error('app note needs <dir> "<text>"');
-      const app = findApplicationWithExactPath(person, dirArg);
+      const app = findApplication(person, dirArg);
       note(app, text.replace(/\s*\n\s*/g, " "), {}, { on: onFromArgs(a) });
       console.log(`noted in ${rel(app.recordPath!)}`);
       return 0;
@@ -521,4 +543,4 @@ const command: Command = {
     return 2;
   },
 };
-export default command;
+export default locked(command, ([sub]) => ["submitting", "submit", "hold", "resolve", "skip", "follow-up", "reopen", "note", "details", "event"].includes(sub));

@@ -1,13 +1,15 @@
 import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { resolvePerson, today } from "../lib/repo.ts";
-import { DATE } from "../lib/schema.ts";
+import { calendarDate } from "../lib/when.ts";
 import {
   addSearch, closeSite, closures, dueSearches, loadSearches, loadSearchesDoc, markSearch, passStatus, pauseSearch, removeSearch, rotation,
-  stamp, timeOf, type SearchItem, type SearchesDoc,
+  searchScope, stamp, timeOf, type SearchItem, type SearchesDoc, type SearchScope,
 } from "../lib/searches.ts";
+import { batchOver } from "../lib/batch.ts";
 import { workerOf } from "../lib/runlog.ts";
 import { worklist } from "../lib/worklist.ts";
+import { locked } from "../lib/queue.ts";
 
 function fmt(s: SearchItem): string {
   const yieldNote = s.last_found !== undefined || s.last_new !== undefined
@@ -17,11 +19,11 @@ function fmt(s: SearchItem): string {
 }
 
 /** The pass, closed sites, and paused searches, in a few lines. */
-function state(doc: SearchesDoc): string[] {
-  const p = passStatus(doc);
+function state(doc: SearchesDoc, scope?: SearchScope): string[] {
+  const p = passStatus(doc, undefined, scope), last = (scope?.pass(doc) ?? doc).last_pass;
   const { closed, paused } = closures(doc);
   const lines = [p.started ? `pass since ${p.started}: ${p.ran} of ${p.open} open searches run, ${p.new} new posting(s) so far` : "no pass going: the next `searches mark` starts one"];
-  if (doc.last_pass) lines.push(`last pass: ${doc.last_pass.started} to ${doc.last_pass.ended}, ${doc.last_pass.searches} searches, ${doc.last_pass.new} new posting(s)`);
+  if (last) lines.push(`last pass: ${last.started} to ${last.ended}, ${last.searches} searches, ${last.new} new posting(s)`);
   for (const c of closed) lines.push(`closed: ${c.site} until ${c.until}${c.reason ? ` (${c.reason})` : ""}`);
   for (const s of paused) lines.push(`paused: ${s.id} until ${s.paused_until}${s.paused_reason ? ` (${s.paused_reason})` : ""}`);
   return lines;
@@ -30,7 +32,7 @@ function state(doc: SearchesDoc): string[] {
 /** A date or date-time for --until; a bare date means the start of that day. */
 function until(value: string | undefined, fallback: string): string {
   const v = value ?? fallback;
-  if (!DATE.test(v) && !Number.isFinite(timeOf(v))) throw new Error(`--until takes YYYY-MM-DD or a date and time, not ${v}`);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v) ? !calendarDate(v) : !Number.isFinite(timeOf(v))) throw new Error(`--until takes YYYY-MM-DD or a date and time, not ${v}`);
   return v;
 }
 
@@ -52,7 +54,7 @@ const command: Command = {
     "resumes searches list|due [--person p]",
     'resumes searches next [--count N] [--anyway "<why>"] [--worker w] [--person p]',
     "resumes searches add <id> --url <url> [--variant v] [--site s] [--query q] [--filters f] [--every-days N] [--person p]",
-    "resumes searches mark <search-id> [--found N] [--new N] [--person p]",
+    "resumes searches mark <search-id> [--found N] [--new N] [--worker w] [--person p]",
     "resumes searches pause <search-id> [--until YYYY-MM-DD] [--reason TEXT] [--clear] [--person p]",
     "resumes searches close-site <site> [--until <date or date and time>] [--reason TEXT] [--clear] [--person p]",
     "resumes searches remove <search-id> [--person p]",
@@ -61,6 +63,7 @@ const command: Command = {
     const [sub, ...rest] = argv;
     const a = parseArgs(rest, ["clear"]);
     const person = resolvePerson(flag(a, "person"));
+    const worker = workerOf(flag(a, "worker")), scope = searchScope(person, worker);
     const count = (name: string) => {
       const v = flag(a, name);
       if (v === undefined) return undefined;
@@ -83,21 +86,26 @@ const command: Command = {
       return 0;
     }
     if (sub === "next") {
+      const over = batchOver(person, worker);
+      if (over) {
+        console.log(over);
+        return 0;
+      }
       const doc = loadSearchesDoc(person).data;
       if (!doc.items.length) {
         console.log("no saved searches: add one for each target title on each job site (resumes searches add)");
         return 0;
       }
-      for (const line of state(doc)) console.log(line);
+      for (const line of state(doc, scope)) console.log(line);
       // A new search only adds work, so what is already found or unfinished comes first.
       const anyway = flag(a, "anyway")?.trim();
       if (has(a, "anyway") && !anyway) throw new Error("--anyway needs the reason");
-      const { items: work } = worklist(person, { worker: workerOf(flag(a, "worker")) });
+      const { items: work } = worklist(person, { worker });
       if (work.length && !anyway) {
         console.error(`${work.length} thing(s) to work before searching for more: take them with queue next (submit, hold, or skip each). To search first all the same, pass --anyway "<why>".`);
         return 1;
       }
-      const order = rotation(person).slice(0, count("count") ?? 1);
+      const order = rotation(person, undefined, undefined, scope).slice(0, count("count") ?? 1);
       if (!order.length) {
         console.log("every saved search is paused or on a closed site");
         return 0;
@@ -123,7 +131,7 @@ const command: Command = {
     if (sub === "mark") {
       const id = a._[0];
       if (!id) throw new Error("searches mark needs <search-id>");
-      const marked = markSearch(person, id, undefined, { found: count("found"), new: count("new") });
+      const marked = markSearch(person, id, undefined, { found: count("found"), new: count("new") }, scope);
       if (!marked) {
         console.error(`no search ${id}`);
         return 1;
@@ -131,8 +139,8 @@ const command: Command = {
       console.log(`marked ${id} run at ${marked.item.last_run}`);
       if (marked.completed) {
         const p = marked.completed;
-        console.log(`pass complete: ${p.searches} open searches run since ${p.started}, ${p.new} new posting(s)${p.new === 0 ? " (nothing new: see the skill's \"When leads run out\")" : ""}`);
-      } else for (const line of state(marked.doc).slice(0, 1)) console.log(line);
+        console.log(`pass complete: ${p.searches} open searches run since ${p.started}, ${p.new} new posting(s)${p.new === 0 ? " (nothing new: see \"When leads run out\" in the skill's references/sources.md)" : ""}`);
+      } else for (const line of state(marked.doc, scope).slice(0, 1)) console.log(line);
       return 0;
     }
     if (sub === "pause") {
@@ -169,4 +177,4 @@ const command: Command = {
     return 2;
   },
 };
-export default command;
+export default locked(command, ([sub]) => !["list", "due", "next"].includes(sub));

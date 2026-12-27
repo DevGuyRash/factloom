@@ -1,14 +1,17 @@
-import { existsSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { createHash, randomUUID } from "node:crypto";
-import { basename, dirname, join } from "node:path";
-import { peek, readDoc, stringify } from "./frontmatter.ts";
+import { existsSync, readdirSync, statSync, utimesSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { basename, join } from "node:path";
+import { peek, readDoc, stringify, writeText } from "./frontmatter.ts";
 import { withFileLock } from "./lock.ts";
-import { personDir, repoRoot } from "./repo.ts";
+import { flag, parseArgs } from "./args.ts";
+import { personDir, rel, repoRoot, resolvePerson, today } from "./repo.ts";
 import { renderTemplate } from "./templates.ts";
 
 export type RunCounts = { submitted: number; held: number; skipped: number; errors: number };
 type BreakerAlert = { id: string; status: "pending" | "accepted" };
-export type RunLogDoc = { type: "run-log"; person: string; worker?: string; started: string; ended?: string; status: "running" | "finished"; counts: RunCounts; breaker_alert?: BreakerAlert };
+export type RunLogDoc = { type: "run-log"; person: string; worker?: string; started: string; ended?: string; status: "running" | "finished"; counts: RunCounts; breaker_alert?: BreakerAlert;
+  /** When the open batch started (`run start`); a log opened by a single logged outcome has none. */
+  batch_started?: string };
 
 export const runsDir = (person: string, root = repoRoot()) => join(personDir(person, root), "runs");
 
@@ -19,19 +22,7 @@ function withRunLock<T>(person: string, root: string, work: () => T): T {
     "If a command stopped unexpectedly, inspect the lock's host and pid and verify that no writer remains before removing it; --takeover does not bypass this lock.", work);
 }
 
-// Readers outside the lock see either complete version, never a truncated document.
-function writeRunText(path: string, text: string, preserveTimes = false): void {
-  const temporary = join(dirname(path), `.${basename(path)}.${randomUUID()}.local.tmp`);
-  try {
-    const existing = existsSync(path) ? statSync(path) : null;
-    const mode = existing ? existing.mode & 0o777 : 0o600;
-    writeFileSync(temporary, text, { flag: "wx", mode });
-    if (preserveTimes && existing) utimesSync(temporary, existing.atimeMs / 1000, existing.mtimeMs / 1000);
-    renameSync(temporary, path);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
+const writeRunText = (path: string, text: string, keepTimes = false): void => writeText(path, text, { mode: 0o600, keepTimes });
 
 function writeRunDoc(path: string, data: RunLogDoc, body: string, preserveTimes = false): void {
   writeRunText(path, stringify(data, body), preserveTimes);
@@ -77,6 +68,12 @@ export function currentRun(person: string, root = repoRoot(), worker: string | u
   return [...workerRuns(person, worker, root)].reverse().find((p) => peek(p)?.status === "running") ?? null;
 }
 
+/** The worker's latest run log when it is a batch that has ended, and no other is open. */
+export function endedBatch(person: string, worker: string | undefined, root = repoRoot()): string | null {
+  const latest = workerRuns(person, worker, root).at(-1), log = latest ? peek(latest) : null;
+  return latest && log?.batch_started && log.status !== "running" && !currentRun(person, root, worker) ? latest : null;
+}
+
 /** The workers that have a run log still `running`. */
 function runningWorkers(person: string, root: string): (string | undefined)[] {
   return [...new Set(listRuns(person, root).filter((p) => peek(p)?.status === "running").map(runWorker))];
@@ -97,6 +94,19 @@ export function logWorker(person: string, worker: string | undefined = workerOf(
 export function activeRun(person: string, minutes: number, root = repoRoot(), now = Date.now(), worker: string | undefined = workerOf()): { path: string; lastWrite: Date } | null {
   const path = currentRun(person, root, worker);
   return path ? recent(path, minutes, now) : null;
+}
+
+const OF_A_BATCH = new Set(["app", "queue", "searches", "score"]);
+
+/**
+ * Marks the worker's open run as at work after a command a batch lives by, so another agent started for the same
+ * browser meanwhile is turned away without anyone logging a line for each posting.
+ */
+export function stillAtWork(command: string, argv: string[]): void {
+  if (!OF_A_BATCH.has(command)) return;
+  const a = parseArgs(argv);
+  const path = currentRun(resolvePerson(flag(a, "person")), repoRoot(), workerOf(flag(a, "worker")));
+  if (path) utimesSync(path, new Date(), new Date());
 }
 
 /** Any worker's run log written to within `minutes`. */
@@ -132,6 +142,10 @@ export type Backoff = Streak & { until: Date };
 export type BreakerConfig = { capability_failure_limit: number; capability_backoff_minutes: number; capability_backoff_max_minutes: number };
 
 const LOG_LINE = /^- (\d{4}-\d{2}-\d{2}T[\d:.]+Z) \[([a-z]+)(?::([a-z][a-z0-9-]*))?\] (.*)$/;
+
+/** The events of a run log's body, oldest first. */
+export const logLines = (body: string): { at: string; kind: string; text: string }[] =>
+  body.split("\n").flatMap((line) => { const m = line.match(LOG_LINE); return m ? [{ at: m[1], kind: m[2], text: m[4] }] : []; });
 
 /**
  * The failures of one capability that end the worker's log, newest first, across its logs: error lines logged with
@@ -218,7 +232,10 @@ export function tryStartRun(person: string, minutes: number, takeover: boolean |
     const denied = refusal();
     if (denied) return denied;
     if (preparationFailure) throw preparationFailure.error;
-    return { started: true, path: startRunUnlocked(person, root, worker) };
+    // A takeover is the conversation that opened the batch going on in it; any other start opens a new one.
+    const open = opts.takeover ? currentRun(person, root, worker) : null;
+    const batch = (open && (peek(open)?.batch_started as string | undefined)) ?? new Date().toISOString();
+    return { started: true, path: startRunUnlocked(person, root, worker, batch) };
   });
 }
 
@@ -253,16 +270,36 @@ export function recordBreakerAlertAcceptance(person: string, worker: string | un
   });
 }
 
-function startRunUnlocked(person: string, root: string, worker: string | undefined): string {
+/**
+ * Notes on the worker's latest log that the person's usage limit pauses the run; false when that same pause is
+ * noted there already, so a schedule that keeps waking a paused run tells them once.
+ */
+export function notePause(person: string, reason: string, root = repoRoot(), worker: string | undefined = workerOf()): boolean {
+  if (!existsSync(runsDir(person, root))) return true;
+  return withRunLock(person, root, () => {
+    const path = workerRuns(person, worker, root).at(-1);
+    if (!path) return true;
+    const { data, body } = readDoc<RunLogDoc>(path);
+    // The share used creeps up while other work goes on; the limit and the time it ends name the pause.
+    const same = (text: string) => text.replace(/^[\d.]+/, "");
+    const last = body.trimEnd().split("\n").at(-1)?.match(/ \[note\] paused: (.*)$/)?.[1];
+    if (last !== undefined && same(last) === same(reason)) return false;
+    // A pause is no work in the browser, so it must not extend the active-run window.
+    writeRunDoc(path, data, `${body}- ${new Date().toISOString()} [note] paused: ${reason}\n`, true);
+    return true;
+  });
+}
+
+function startRunUnlocked(person: string, root: string, worker: string | undefined, batch?: string): string {
   const runs = workerRuns(person, worker, root);
   const latest = runs[runs.length - 1];
   const continued = latest && basename(latest).startsWith(stamp().slice(0, 10)) ? latest : undefined;
   let path: string;
   if (continued) {
     const { data, body } = readDoc<RunLogDoc>(continued);
-    const { ended: _ended, ...rest } = data;
+    const { ended: _ended, batch_started: _batch, ...rest } = data;
     const why = data.status === "running" ? "an earlier activation stopped without run end; continued here" : "continued by a later activation";
-    writeRunDoc(continued, { ...rest, status: "running" }, `${body}- ${new Date().toISOString()} [note] ${why}\n`);
+    writeRunDoc(continued, { ...rest, status: "running", ...(batch ? { batch_started: batch } : {}) }, `${body}- ${new Date().toISOString()} [note] ${why}\n`);
     path = continued;
   } else {
     const dir = runsDir(person, root);
@@ -271,6 +308,10 @@ function startRunUnlocked(person: string, root: string, worker: string | undefin
     for (let n = 2; existsSync(path); n++) path = join(dir, `${base}_${n}.md`);
     const started = new Date().toISOString();
     writeRunText(path, renderTemplate("run-log", { person, started, worker }, person, root));
+    if (batch) {
+      const { data, body } = readDoc<RunLogDoc>(path);
+      writeRunDoc(path, { ...data, batch_started: batch }, body);
+    }
   }
   // Publish the current running log before retiring older logs; readers never see a false idle gap.
   for (const old of runs.filter((p) => p !== path && peek(p)?.status === "running")) {
@@ -283,6 +324,19 @@ function startRunUnlocked(person: string, root: string, worker: string | undefin
 
 const KIND_TO_COUNT: Record<string, keyof RunCounts | undefined> = { applied: "submitted", held: "held", skipped: "skipped", error: "errors", note: undefined };
 
+const isSummary = (text: string) => /^daily summary\b/i.test(text);
+
+/** When and in which log the day's summary was noted, by any worker, or null while it is still due. */
+export function summarySent(person: string, root = repoRoot()): string | null {
+  const day = today(), before = new Date(Date.parse(`${day}T12:00:00`) - 86400000).toLocaleDateString("en-CA");
+  // A batch that began before midnight keeps its log.
+  for (const path of listRuns(person, root).filter((p) => basename(p) >= before)) {
+    const line = logLines(readDoc<RunLogDoc>(path).body).find((l) => l.kind === "note" && isSummary(l.text) && new Date(l.at).toLocaleDateString("en-CA") === day);
+    if (line) return `${line.at}, ${rel(path, root)}`;
+  }
+  return null;
+}
+
 /**
  * Appends a timestamped line to the worker's running log and bumps its counts; starts one if none is running. An
  * error can name the capability that failed (`[error:browser]`), which `run start` counts toward a backoff.
@@ -291,10 +345,15 @@ export function logEvent(person: string, kind: "applied" | "held" | "skipped" | 
   if (capability !== undefined && (kind !== "error" || !CAPABILITY.test(capability))) throw new Error("--capability names what failed in an error line, as a short lowercase word such as browser, mail, or upload");
   return withRunLock(person, root, () => {
     const owner = logWorker(person, worker, root);
-    const path = currentRun(person, root, owner) ?? startRunUnlocked(person, root, owner);
+    const summary = kind === "note" && isSummary(message) ? summarySent(person, root) : null;
+    if (summary) throw new Error(`the day's summary went out already (${summary}): send no other`);
+    // What is recorded after a batch was closed opens no new one, on the next day either: that takes `run start`.
+    const ended = endedBatch(person, owner, root);
+    const path = currentRun(person, root, owner) ?? (ended && basename(ended).startsWith(stamp().slice(0, 10)) ? ended : startRunUnlocked(person, root, owner));
     const { data, body } = readDoc<RunLogDoc>(path);
     const field = KIND_TO_COUNT[kind];
     if (field) data.counts[field]++;
+    if (ended) Object.assign(data, { status: "finished", ended: new Date().toISOString(), batch_started: data.batch_started ?? new Date().toISOString() });
     const line = `- ${new Date().toISOString()} [${kind}${capability ? `:${capability}` : ""}] ${message}\n`;
     writeRunDoc(path, data, body + line);
     return path;

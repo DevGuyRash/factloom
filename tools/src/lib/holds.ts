@@ -1,8 +1,10 @@
-import { loadAnswers, loadCatalog, loadKeptAnswers, sessionAnswersPath, type Answer } from "./catalog.ts";
+import { loadCatalog, loadKeptAnswers, type Answer } from "./catalog.ts";
 import type { Record_ } from "./applications.ts";
 import type { PipelineConfig } from "./pipeline-config.ts";
 import { repoRoot, today } from "./repo.ts";
 import { LEAVE_QUESTIONS } from "./schema.ts";
+import { workerOf } from "./runlog.ts";
+import { sessionAnswers } from "./workers.ts";
 export { LEAVE_QUESTIONS };
 
 /** Kinds of hold, so the waiting list groups what the person must do and each kind comes back at its own pace. */
@@ -19,8 +21,8 @@ export type Given = Pick<Answer, "answer" | "grants">;
 /** The answer in effect for a catalog id (this session's, a kept one, or the catalog's default), or undefined. */
 export type AnswerLookup = (id: string) => Given | undefined;
 
-export function answerLookup(person: string, root = repoRoot()): AnswerLookup {
-  const session = loadAnswers(sessionAnswersPath(person, root)), kept = loadKeptAnswers(person, root);
+export function answerLookup(person: string, root = repoRoot(), worker: string | undefined = workerOf()): AnswerLookup {
+  const session = sessionAnswers(person, root, worker), kept = loadKeptAnswers(person, root);
   const defaults = new Map(loadCatalog(root).map((e) => [e.id, e.default]));
   return (id) => {
     const given = [session.get(id), kept.get(id)].find((a) => a?.answer);

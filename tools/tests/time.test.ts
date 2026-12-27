@@ -156,7 +156,7 @@ test("a hold's due time is shown soonest first and as overdue once passed; resol
     assert.equal(held.code, 0, held.text);
   }
   await printed(appCommand.run, ["hold", open, "--reason", "needs an answer", "--tried", "worked this posting's own form", "--kind", "person-step", ...p]);
-  const seen = (await printed(statusCommand.run, p)).text;
+  const seen = (await printed(statusCommand.run, ["--all", ...p])).text;
   const order = ["Lapsed", "Soonco", "Latecorp", "Plainco"].map((c) => seen.indexOf(`(${c} —`));
   assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), `due soonest first, undated last: ${order}`);
   assert.match(seen, new RegExp(`Lapsed[^\\n]*\\[due ${gone}, overdue\\]`));
@@ -190,7 +190,7 @@ test("a posting about to close is suggested first, and one whose close date pass
   await add("noclose", ["--score", "95"]);
   await add("closesoon", ["--score", "50", "--closes", onDay(2)]);
   await add("expired", ["--score", "99", "--closes", onDay(-1)]);
-  assert.throws(() => queueCommand.run(["add", "--url", "https://x.example/1", "--closes", "soon", ...p]), /--closes takes YYYY-MM-DD/);
+  assert.throws(() => queueCommand.run(["add", "--url", "https://x.example/1", "--closes", "soon", ...p]), /--closes takes a real YYYY-MM-DD date/);
 
   const list = await printed(queueCommand.run, ["next", "--count", "5", ...p]);
   assert.match(list.text, /closed 1 queue item\(s\): their application had moved on, or their close date had passed/);

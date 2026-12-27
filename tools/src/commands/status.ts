@@ -8,7 +8,9 @@ import { relative, whenMs } from "../lib/when.ts";
 import { approvalAdvice, approvalOpen } from "../lib/standing.ts";
 
 /** How many lines a group shows before `--all`: a long run's backlog would otherwise fill the reader's context. */
-const SHOWN = 5;
+const SHOWN = 3;
+/** How much of a reason a line shows before `--all`; the record has it whole. */
+const REASON = 90;
 
 /**
  * One-screen "what's pending": submits clicked but not recorded (first, since resending is the worst mistake), held
@@ -33,6 +35,7 @@ const command: Command = {
     const root = repoRoot();
     const s = pendingSnapshot(person, root);
     console.log(`status for ${person}`);
+    const clip = (text: string) => (has(a, "all") || text.length <= REASON ? text : `${text.slice(0, REASON - 1).trimEnd()}…`);
     // A group's first lines, and how many more it holds.
     const show = <T>(items: T[], line: (item: T) => string) => {
       const shown = has(a, "all") ? items : items.slice(0, SHOWN);
@@ -75,12 +78,12 @@ const command: Command = {
       if (kinds.length > 1 || kind !== "unsorted") console.log(`  ${kind} (${group.length})${kind === "captcha" ? ": the skill's CAPTCHA rule" : ""}:`);
       show(group, (h) => {
         const when = h.ready ? " [ready]" : h.until ? ` [again ${h.until}]` : "";
-        const retry = h.retryWhen ? ` [retry when: ${h.retryWhen}]` : "";
-        return `  - ${rel(h.dir, root)} (${h.company} — ${h.role}): ${h.reason || "no reason recorded"}${h.waitsOn ? ` [waits on ${h.waitsOn}]` : ""}${h.clicked ? " [submit was clicked: check for a confirmation before anything else]" : ""}${when}${retry}${clock(h.due, "due")}${clock(h.closes, "posting closes")}`;
+        const retry = h.retryWhen ? ` [retry when: ${clip(h.retryWhen)}]` : "";
+        return `  - ${rel(h.dir, root)} (${h.company} — ${h.role}): ${clip(h.reason || "no reason recorded")}${h.waitsOn ? ` [waits on ${h.waitsOn}]` : ""}${h.clicked ? " [submit was clicked: check for a confirmation before anything else]" : ""}${when}${retry}${clock(h.due, "due")}${clock(h.closes, "posting closes")}`;
       });
     }
     if (s.pendingSteps.length) console.log(`sent, with a step pending: ${s.pendingSteps.length}`);
-    show(soonest(s.pendingSteps), (p) => `  - ${rel(p.dir, root)} (${p.company} — ${p.role}): ${p.pending}${clock(p.due, "due")}`);
+    show(soonest(s.pendingSteps), (p) => `  - ${rel(p.dir, root)} (${p.company} — ${p.role}): ${clip(p.pending)}${clock(p.due, "due")}`);
     console.log(`queue: ${s.queueOpen} open, ${s.queueStale} stale`);
     console.log(`follow-ups due: ${s.followupsDue.length}`);
     show(s.followupsDue, (f) => `  - ${rel(f.dir, root)} (${f.company} — ${f.role}) due ${f.followUp}`);

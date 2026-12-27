@@ -1,17 +1,18 @@
 import { statSync } from "node:fs";
-import { listApplications, loadRecord, type Application, type Record_ } from "./applications.ts";
+import { listApplications, loadRecord, wasSent, type Application, type Record_ } from "./applications.ts";
 import { appendEvent, writeApplicationNote } from "./application-history.ts";
 import { writeDoc } from "./frontmatter.ts";
-import { addDays, answerLookup, deadlineOf, followUpState, holdPlan, pendingPlan } from "./holds.ts";
+import { addDays, answerLookup, deadlineOf, followUpState, holdPlan, pendingPlan, waitsOn } from "./holds.ts";
 import { loadPipelineConfig } from "./pipeline-config.ts";
 import { trimInbox } from "./inbox.ts";
-import { claimApplication, CLEARED, CLOSED_OUT, EXPIRED, heldClaim, loadQueue, rankQueue, saveQueue, updateFor, withQueueLock, type Claim, type QueueItem, type Ranked } from "./queue.ts";
+import { claimApplication, CLEARED, CLOSED_OUT, EXPIRED, heldClaim, inHand, loadQueue, rankQueue, saveQueue, updateFor, withQueueLock, type Claim, type QueueItem, type Ranked } from "./queue.ts";
 import { rel, repoRoot, today } from "./repo.ts";
 import { DATE, TERMINAL_APPLICATION_STATUS } from "./schema.ts";
 import { requireScamClear, scamBlocked } from "./scam.ts";
 import { approvalOpen } from "./standing.ts";
-import { heldReason, wasSent } from "./stats.ts";
+import { heldReason } from "./stats.ts";
 import { postingLinkKeys } from "./text.ts";
+import { finder, partOf } from "./workers.ts";
 
 /**
  * One thing to work next: a queued posting, or an application that is not finished. `share` marks the ones that
@@ -44,17 +45,21 @@ function stepClaim(r: Record_, worker: string | undefined, leaseMinutes: number)
  * person's picks, whatever has a deadline near, applications an answer freed, unfinished ones, fresh postings,
  * follow-ups due, holds whose retry time has come, then stale postings. Unfinished applications are handed out up to
  * `revisits_per_day` (those with a deadline near always), so a large backlog never crowds out new postings; `all`
- * lifts that once the leads run out.
+ * lifts that once the leads run out. Each worker is handed its own part of the search (`resumes worker`).
  */
 export function worklist(person: string, opts: { worker?: string; all?: boolean } = {}, root = repoRoot()): { items: Work[]; deferred: number } {
   const cfg = loadPipelineConfig(root);
   const todayStr = today();
   const apps = listApplications(person, root);
-  const answers = answerLookup(person, root);
+  const answers = answerLookup(person, root, opts.worker);
+  const mine = partOf(person, opts.worker, root);
   const near = addDays(todayStr, cfg.closing_soon_days);
   const open = loadQueue(person, root).items.filter((i) => i.status !== "done");
   const queued = new Map(open.flatMap((i) => [...postingLinkKeys(i), ...(i.application ? [`name ${i.application}`] : [])].map((k) => [k, i])));
-  const items: Work[] = rankQueue(person, root, opts.worker, apps).map((posting, n) => ({
+  // Once an application has its resume, that says whose it is, whoever found the posting.
+  const chosen = new Map(apps.flatMap((app) => (app.record?.resume ? [`name ${app.name}`, ...postingLinkKeys(app.record)].map((key) => [key, app.record!.resume!] as const) : [])));
+  const resumeOf = (item: QueueItem) => [`name ${item.application}`, ...postingLinkKeys(item)].map((key) => chosen.get(key)).find(Boolean);
+  const items: Work[] = rankQueue(person, root, opts.worker, apps).filter(({ item }) => mine({ resume: resumeOf(item), for: item.for }) || inHand(item, opts.worker)).map((posting, n) => ({
     kind: "posting", posting, share: false, order: String(n).padStart(6, "0"), line: "", why: posting.why, act: "",
     rank: posting.tier === 0 ? RANK.inProgress : posting.tier === 1 ? RANK.pick : posting.closing ? RANK.deadline : posting.stale ? RANK.stale : RANK.fresh,
   }));
@@ -63,6 +68,7 @@ export function worklist(person: string, opts: { worker?: string; all?: boolean 
   for (const app of apps) {
     const r = app.record;
     if (!r || app.recordError) continue;
+    if (!mine({ resume: r.resume, for: r.for as string | undefined })) continue;
     const dir = rel(app.dir, root);
     const start = `queue start ${dir}`;
     const unverified = scamBlocked(r);
@@ -118,16 +124,22 @@ export function worklist(person: string, opts: { worker?: string; all?: boolean 
   return { items: kept, deferred };
 }
 
+/** Whether an application never sent was ruled out for another worker's part than the one named (undefined: the workers without a part). */
+export const ruledOutForAnother = (r: Record_ | null, part: string | undefined): boolean => r?.status === "skipped" && r.for !== part && !wasSent(r) && !r.submit_clicked;
+export const takeOver = (dir: string) => `it was ruled out for another worker's part and never sent, so if it fits this one's, app reopen ${dir} --reason "<why it fits>"`;
+
 /**
  * Puts a skipped or held application back to drafted, with the reason; one that was sent goes back to submitted. With
  * `keepHold`, what it was held for and its deadline stay until its next outcome, so nothing is lost if the work stops.
  */
-export function reopenApplication(app: Application, reason: string, keepHold = false): void {
+export function reopenApplication(app: Application, reason: string, by?: { person: string; worker: string | undefined }): void {
   const { data, body } = loadRecord(app);
   requireScamClear(data, "Reopening an application");
   if (data.status !== "skipped" && data.status !== "blocked") throw new Error(`${rel(app.dir)} is ${data.status}; only skipped or held applications reopen`);
   const status = wasSent(data) ? "submitted" : "drafted";
-  for (const key of ["skip_rule", "hold_unsettled", "hold_refused", ...(keepHold ? [] : ["hold_kind", "waits_on", "due", "retry_when"])]) delete data[key];
+  for (const key of ["skip_rule", "hold_unsettled", "hold_refused", ...(by ? ["hold_kind", "waits_on", "due", "retry_when"] : [])]) delete data[key];
+  // What another worker's part ruled out is judged afresh for this one's, with a resume of its own.
+  if (by?.worker && ruledOutForAnother(data, finder(by.person, by.worker))) Object.assign(data, { for: finder(by.person, by.worker), resume: undefined });
   data.status = status;
   data.updated = today();
   appendEvent(data, { kind: "reopened", on: today(), note: `reopened — ${reason}`, status });
@@ -154,16 +166,21 @@ export function startApplication(person: string, app: Application, worker: strin
     if (wasSent(data) || (data.status !== "drafted" && data.status !== "blocked")) throw new Error(`${rel(app.dir, root)} is ${data.status}; only held and unfinished applications, pending steps, and due follow-ups are taken up`);
     const by = claimApplication(person, { ...app, record: data }, worker, root);
     if (by) return by;
-    if (data.status === "blocked") reopenApplication(app, `taken up again${data.waits_on ? ` (waited on ${data.waits_on})` : ""}`, true);
+    if (data.status === "blocked") reopenApplication(app, `taken up again${data.waits_on ? ` (waited on ${data.waits_on})` : ""}`);
     return null;
   });
 }
 
 /** Clears what a hold said its answer left open, once that answer has changed, so the application is tried with it. */
-export function freeHold(app: Application): void {
-  const { data, body } = loadRecord(app);
-  for (const key of ["hold_unsettled", "hold_refused", "pending_unsettled", "pending_refused"]) delete data[key];
-  writeDoc(app.recordPath!, data, body);
+export function freeHold(person: string, app: Application, id: string, root = repoRoot()): void {
+  withQueueLock(person, root, () => {
+    // Another worker may have sent it, or held it for something else, since it was read.
+    const { data, body } = loadRecord(app);
+    const keys = data.status === "blocked" && waitsOn(data) === id ? ["hold_unsettled", "hold_refused"] : data.pending_waits_on === id ? ["pending_unsettled", "pending_refused"] : [];
+    if (!keys.some((key) => data[key])) return;
+    for (const key of keys) delete data[key];
+    writeDoc(app.recordPath!, data, body);
+  });
 }
 
 /** What closing out open work did, by kind; `inHand` is what a worker has claimed right now, which is left alone. */

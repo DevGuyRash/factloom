@@ -1,4 +1,6 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import YAML from "yaml";
 
 export type Doc<T = Record<string, unknown>> = { data: T; body: string };
@@ -53,6 +55,29 @@ function known(path: string): Record<string, unknown> | null {
   }
 }
 
+/** Replaces a file whole: a reader, or a command stopped halfway, meets the old text or the new, never a part of it. */
+export function writeText(path: string, text: string, opts: { mode?: number; keepTimes?: boolean } = {}): void {
+  const existing = statSync(path, { throwIfNoEntry: false });
+  const target = existing ? realpathSync(path) : path;
+  const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.local.tmp`);
+  try {
+    writeFileSync(temporary, text, { flag: "wx", mode: existing ? existing.mode & 0o777 : opts.mode });
+    if (opts.keepTimes && existing) utimesSync(temporary, existing.atimeMs / 1000, existing.mtimeMs / 1000);
+    for (let tries = 1; ; tries++) {
+      try {
+        renameSync(temporary, target);
+        break;
+      } catch (e) {
+        // Windows refuses to replace a file that another program, such as a virus scanner, has open for a moment.
+        if (process.platform !== "win32" || tries === 20) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      }
+    }
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
 export function writeDoc(path: string, data: Record<string, unknown>, body = ""): void {
-  writeFileSync(path, stringify(data, body));
+  writeText(path, stringify(data, body));
 }

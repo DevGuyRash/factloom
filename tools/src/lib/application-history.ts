@@ -1,9 +1,8 @@
 // The existing application record is the only store. History is additive: legacy prose is never
 // parsed into guessed events, and existing fields remain available to older readers/templates.
-import { writeFileSync } from "node:fs";
 import { flag, has, type Args } from "./args.ts";
 import type { Record_ } from "./applications.ts";
-import { stringify } from "./frontmatter.ts";
+import { stringify, writeText } from "./frontmatter.ts";
 import { stamp, today } from "./repo.ts";
 import { APPLICATION_CONTACT_FIELDS, APPLICATION_LABEL, APPLICATION_LOCATION_FIELDS, OUTCOME_FEEDBACK_RECONCILIATION, type ApplicationDetails, type ApplicationEvent } from "./schema.ts";
 import { scamReviewErrors } from "./scam.ts";
@@ -94,7 +93,7 @@ export function writeApplicationNote(path: string, data: Record<string, unknown>
   const heading = start === undefined ? `## Notes${eol}${eol}` : "";
   // Continuation lines stay in the dated list item, even when a note quotes Markdown headings.
   const note = entry.replace(/\r?\n/g, eol + "    ");
-  writeFileSync(path, stringify(data) + before + gap + heading + note + eol + (after ? eol : "") + after);
+  writeText(path, stringify(data) + before + gap + heading + note + eol + (after ? eol : "") + after);
 }
 
 /** Merge only explicitly supplied flags, including partial nested contacts/addresses. */

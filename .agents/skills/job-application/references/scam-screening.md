@@ -14,7 +14,7 @@ Sources: [FTC job-scam guidance](https://consumer.ftc.gov/articles/job-scams), [
 
 ## Intake and application records
 
-`app new` screens captured posting text and opens an independent-verification finding on that application. Its original `company`, `role`, hiring status, answers and history remain authoritative. Use:
+`app new` screens captured posting text and opens an independent-verification finding on that application. Its original `company`, `role`, hiring status, answers and history remain authoritative. `risk check` is for new evidence (`--file`, `--source`); the posting itself needs no second one. Use:
 
 ```bash
 ./resumes risk check <dir>

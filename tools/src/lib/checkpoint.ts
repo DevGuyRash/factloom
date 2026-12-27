@@ -1,8 +1,7 @@
 // Records save themselves: after a command changes them, every uncommitted record file is committed together, whichever
 // worker wrote it, so a failed commit is made good by the next one instead of piling up.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
+import { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { has, parseArgs } from "./args.ts";
 import { ENGINE_OWNED_DATA, git, pushGuardReadiness, ROLE_KEY } from "./git.ts";
@@ -87,43 +86,23 @@ function explain(err: string, timedOut: boolean): { cause: Cause; why: string } 
   const lines = err.split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("hint:") && !l.startsWith("not in this commit:"));
   const telling = lines.filter((l) => /^(?:error|fatal)\b/i.test(l));
   const said = (telling.length ? telling : lines).slice(0, 3).join("; ").slice(0, 400) || "git gave no reason";
-  if (timedOut) return { cause: "signing", why: "the commit got no answer within a minute, usually from a locked signing key: the person unlocks it (1Password, or the SSH agent), and the next save takes everything" };
+  if (timedOut) return { cause: "signing", why: "the commit did not finish within a minute: a signing key that waits to be unlocked (the person unlocks it: 1Password, or the SSH agent), or a slow check (./resumes check shows how long it takes); the next save takes everything" };
   if (/failed to write commit object|gpg failed to sign/i.test(err)) return { cause: "signing", why: `the commit could not be signed (${said}): the person unlocks their signing key (1Password, or the SSH agent), and the next save takes everything` };
   return { cause: "git", why: said };
 }
 
 /**
- * Clears what a save of ours that was killed left behind: its lock, when the process that took it is gone, and Git's
- * index lock, when that save made it and has long been over. Locks of anyone else are never touched.
+ * Clears Git's index lock when a save of ours that was killed made it and has long been over, and says whether that
+ * save's own lock may go too. Locks of anyone else are never touched.
  */
-function clearAbandoned(lock: string, root: string): void {
-  let owner: { host?: string; pid?: number; started?: string };
-  try {
-    owner = JSON.parse(readFileSync(lock, "utf8"));
-  } catch {
-    return;
-  }
-  if (owner.host !== hostname() || !owner.pid || !owner.started) return;
-  try {
-    process.kill(owner.pid, 0);
-    return; // still running
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ESRCH") return;
-  }
-  const started = Date.parse(owner.started);
+function clearIndexLock(started: number, root: string): boolean {
   const index = gitPath("index.lock", root);
-  if (existsSync(index)) {
-    const made = statSync(index).mtimeMs;
-    // Git may outlive the command that started it, waiting for a signature: leave both locks until it cannot be.
-    if (made < started - 1000 || made > started + COMMIT_TIMEOUT_MS || Date.now() - made < ABANDONED_MS) return;
-    rmSync(index, { force: true });
-  }
-  // Moved aside first, so of two commands clearing it only one can.
-  const aside = `${lock}.${process.pid}`;
-  try {
-    renameSync(lock, aside);
-    rmSync(aside, { force: true });
-  } catch { /* another command cleared it */ }
+  if (!existsSync(index)) return true;
+  const made = statSync(index).mtimeMs;
+  // Git may outlive the command that started it, waiting for a signature: leave both locks until it cannot be.
+  if (made < started - 1000 || made > started + COMMIT_TIMEOUT_MS || Date.now() - made < ABANDONED_MS) return false;
+  rmSync(index, { force: true });
+  return true;
 }
 
 /**
@@ -143,7 +122,6 @@ export async function checkpoint(opts: { resumes?: "all" | "settled" } = {}, roo
     else if (existsSync(join(root, path)) && (await scanFile(join(root, path), path, allow)).length) kept.set(path, "the privacy scan flags it: ./resumes pii <file> says what to do");
   }
   const lock = gitPath("factloom-checkpoint.lock", root);
-  if (existsSync(lock)) clearAbandoned(lock, root);
   return withFileLock(lock, (l) => `another worker is saving records (${l})`, () => {
     const before = checkpointMemory(root);
     // What another worker saved meanwhile is done, and what changed since the scan waits for the next save.
@@ -188,7 +166,7 @@ export async function checkpoint(opts: { resumes?: "all" | "settled" } = {}, roo
       remember(root, { failing: { since: same ? before!.failing!.since : new Date().toISOString(), cause, why, head: headOf(root) }, kept: keptNow() });
       return { state: "failed", why, files: going.length, kept: keptNow(), first: !same };
     }
-  });
+  }, (started) => clearIndexLock(started, root));
 }
 
 /** Commits on this branch that its copy on `origin` does not have, or null when there is no such copy. */
@@ -216,7 +194,7 @@ export function pushRecords(root = repoRoot()): { ok: boolean; message: string }
 }
 
 /** Commands that change records, and the moments that save at once instead of at the next interval. */
-const CHANGES = new Set(["app", "outcome", "queue", "run", "onboarding", "searches", "email", "risk", "inbox", "sitenote", "company", "employers", "person", "score", "proof", "dashboard"]);
+const CHANGES = new Set(["app", "outcome", "queue", "run", "onboarding", "searches", "email", "risk", "inbox", "sitenote", "company", "employers", "person", "score", "proof", "dashboard", "worker"]);
 const AT_ONCE = new Set(["app submit", "run start", "run end", "queue clear"]);
 
 /**
@@ -241,7 +219,10 @@ export async function autoCheckpoint(name: string, argv: string[], root = repoRo
     const memory = checkpointMemory(root);
     if (!atOnce && memory && Date.now() - Date.parse(memory.attempted) < minutes * 60_000) return;
     const boundary = name === "run";
-    for (const line of reportCheckpoint(await checkpoint(boundary ? { resumes: "settled" } : {}, root))) say(line);
+    const saved = await checkpoint(boundary ? { resumes: "settled" } : {}, root);
+    // Files left out are named when that list changes, not again at every save: `status` keeps showing them.
+    const known = saved.state !== "none" && JSON.stringify(saved.kept) === JSON.stringify(memory?.kept ?? []);
+    for (const line of reportCheckpoint(known ? { ...saved, kept: [] } : saved)) say(line);
     if (boundary && autoPush(root) && unpushed(root) !== 0) {
       const pushed = pushRecords(root);
       say(pushed.ok ? pushed.message : `not pushed, and nothing is lost: ${pushed.message}`);

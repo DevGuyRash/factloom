@@ -5,6 +5,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { autoCheckpoint } from "./lib/checkpoint.ts";
 import { loadCommands } from "./lib/commands.ts";
+import { stillAtWork } from "./lib/runlog.ts";
 
 async function main(argv: string[]): Promise<number> {
   const commands = await loadCommands();
@@ -20,7 +21,10 @@ async function main(argv: string[]): Promise<number> {
   // `resumes <command> --help` is the same as `resumes help <command>`.
   if (!cmd.hidden && rest.some((a) => a === "--help" || a === "-h")) { console.log(`${cmd.name}: ${cmd.summary}\n\nusage: ${cmd.usage}`); return 0; }
   const code = await cmd.run(rest);
-  if (code === 0) await autoCheckpoint(cmd.name, rest);
+  if (code === 0) {
+    stillAtWork(cmd.name, rest);
+    await autoCheckpoint(cmd.name, rest);
+  }
   return code;
 }
 

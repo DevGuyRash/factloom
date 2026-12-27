@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { parse, peek, readDoc, stringify } from "./frontmatter.ts";
 import { assessScam } from "./scam.ts";
 import { applicationNotePlacement, appendEvent } from "./application-history.ts";
@@ -18,43 +18,62 @@ export type Record_ = ApplicationDetails & {
 /** One application directory. `recordError` describes an unreadable record.md; conflicting paths are all typed records when there is more than one. */
 export type Application = { dir: string; name: string; recordPath: string | null; record: Record_ | null; postingPath: string | null; posting: Record<string, unknown> | null; recordError?: string; conflictingRecordPaths?: string[] };
 
+/** Statuses of an application that went to the employer. */
+const SENT = new Set(["submitted", "rejected", "interviewing", "offer", "closed", "hired", "started", "not-hired"]);
+
+/** Keep known employer interaction through later outcomes, even when its original applied date is unknown.
+ * Reading history is evidence for counts only: it never invents an applied/contact date on the record.
+ * Work-not-available alone can describe a posting closed before applying, so it needs earlier sent evidence.
+ */
+export const wasSent = (r: Pick<Record_, "status" | "applied" | "events">) => SENT.has(r.status) || !!r.applied ||
+  (Array.isArray(r.events) && r.events.some((e) => e && (e.kind === "submitted" || e.kind === "interview-attended" || SENT.has(e.status ?? ""))));
+
 export const applicationsDir = (person: string, root = repoRoot()) => join(personDir(person, root), "applications");
 
 /** Every application directory of a person, with its record and posting snapshot when present. */
-export function listApplications(person: string, root = repoRoot()): Application[] {
+export function listApplications(person: string, root = repoRoot(), which: (name: string) => boolean = () => true): Application[] {
   const base = applicationsDir(person, root);
   if (!existsSync(base)) return [];
-  return readdirSync(base).filter((d) => statSync(join(base, d)).isDirectory()).sort().map((name) => {
-    const dir = join(base, name);
-    let recordPath: string | null = null, postingPath: string | null = null;
-    let record: Record_ | null = null, posting: Record<string, unknown> | null = null;
-    let conflictingRecordPaths: string[] | undefined;
-    for (const p of walkMarkdown(dir)) {
-      const fm = peek(p);
-      if (fm?.type === "application") {
-        if (recordPath === null) { recordPath = p; record = fm as Record_; }
-        else (conflictingRecordPaths ??= [recordPath]).push(p);
-      }
-      if (fm?.type === "posting" && !postingPath) { postingPath = p; posting = fm; }
+  return readdirSync(base).filter((d) => which(d) && statSync(join(base, d)).isDirectory()).sort().map((name) => readApplication(join(base, name)));
+}
+
+/** Applications sent today, by every worker, and those whose submit was clicked today and never recorded, since they may have been. */
+export function sentToday(person: string, root = repoRoot()): Application[] {
+  const base = applicationsDir(person, root), day = today(), midnight = Date.parse(`${day}T00:00:00`);
+  // Saving a record touches its directory, so the ones left alone since midnight need no reading.
+  return listApplications(person, root, (name) => statSync(join(base, name)).mtimeMs >= midnight)
+    .filter(({ record: r }) => r && (wasSent(r) ? r.applied === day : String(r.submit_clicked ?? "").startsWith(day)));
+}
+
+function readApplication(dir: string): Application {
+  let recordPath: string | null = null, postingPath: string | null = null;
+  let record: Record_ | null = null, posting: Record<string, unknown> | null = null;
+  let conflictingRecordPaths: string[] | undefined;
+  for (const p of walkMarkdown(dir)) {
+    const fm = peek(p);
+    if (fm?.type === "application") {
+      if (recordPath === null) { recordPath = p; record = fm as Record_; }
+      else (conflictingRecordPaths ??= [recordPath]).push(p);
     }
-    // Diagnose an invalid conventional record when none was found by type.
-    let recordError: string | undefined;
-    const conventional = join(dir, FILE_NAMES.record);
-    if (!recordPath && existsSync(conventional)) {
-      try {
-        const { data } = readDoc(conventional);
-        if (data.type !== "application") {
-          recordPath = conventional;
-          recordError = "expected frontmatter type: application";
-        }
-      } catch (e) {
+    if (fm?.type === "posting" && !postingPath) { postingPath = p; posting = fm; }
+  }
+  // Diagnose an invalid conventional record when none was found by type.
+  let recordError: string | undefined;
+  const conventional = join(dir, FILE_NAMES.record);
+  if (!recordPath && existsSync(conventional)) {
+    try {
+      const { data } = readDoc(conventional);
+      if (data.type !== "application") {
         recordPath = conventional;
-        recordError = e instanceof Error ? e.message.split("\n")[0] : String(e);
+        recordError = "expected frontmatter type: application";
       }
+    } catch (e) {
+      recordPath = conventional;
+      recordError = e instanceof Error ? e.message.split("\n")[0] : String(e);
     }
-    return { dir, name, recordPath, record, postingPath, posting, ...(recordError ? { recordError } : {}),
-      ...(conflictingRecordPaths ? { conflictingRecordPaths } : {}) };
-  });
+  }
+  return { dir, name: basename(dir), recordPath, record, postingPath, posting, ...(recordError ? { recordError } : {}),
+    ...(conflictingRecordPaths ? { conflictingRecordPaths } : {}) };
 }
 
 /** A directory selector does not identify a record when more than one typed record lives there. */
@@ -66,28 +85,20 @@ export function requireUnambiguousApplication(app: Application): Application {
 }
 
 /**
- * The application a reference names: its directory, its name, or its path from the repository root, else the one
- * application whose name contains the reference. A miss lists the nearest names.
+ * The application a reference names: a path must be that of one of this person's application directories; a name is
+ * the whole name, else a part only one application's name has. A miss lists the nearest names.
  */
 export function findApplication(person: string, ref: string, root = repoRoot()): Application {
+  const base = applicationsDir(person, root), isPath = ref.includes("/") || ref.includes(sep) || ref === "." || ref === "..";
+  const dir = resolve(isPath ? root : base, ref);
+  // Named exactly, one application is read rather than all of them.
+  if (ref && dirname(dir) === resolve(base) && statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return requireUnambiguousApplication(readApplication(dir));
+  if (isPath) throw new Error(`no applications match ${ref}`);
   const apps = listApplications(person, root);
-  const base = ref.replace(/\/+$/, "").split("/").pop() ?? ref;
-  const exact = apps.find((a) => a.dir === ref || a.name === base);
-  if (exact) return exact;
-  const partial = apps.filter((a) => a.name.includes(base));
-  if (partial.length === 1) return partial[0];
-  const near = (partial.length ? partial : [...apps].sort((x, y) => similarity(y.name.replace(/[_-]/g, " "), base.replace(/[_-]/g, " ")) - similarity(x.name.replace(/[_-]/g, " "), base.replace(/[_-]/g, " ")))).slice(0, 5);
+  const partial = apps.filter((a) => a.name.includes(ref));
+  if (partial.length === 1) return requireUnambiguousApplication(partial[0]);
+  const near = (partial.length ? partial : [...apps].sort((x, y) => similarity(y.name.replace(/[_-]/g, " "), ref.replace(/[_-]/g, " ")) - similarity(x.name.replace(/[_-]/g, " "), ref.replace(/[_-]/g, " ")))).slice(0, 5);
   throw new Error(`${partial.length ? "several" : "no"} applications match ${ref}${near.length ? `; nearest: ${near.map((a) => a.name).join(", ")}` : ""}`);
-}
-
-/** Explicit paths must name an exact directory of the selected person; bare selectors may still be fuzzy. */
-export function findApplicationWithExactPath(person: string, ref: string): Application {
-  if (!ref.includes("/") && !ref.includes(sep) && ref !== "." && ref !== "..") return requireUnambiguousApplication(findApplication(person, ref));
-  const root = repoRoot();
-  const dir = resolve(root, ref);
-  const app = listApplications(person, root).find((entry) => entry.dir === dir);
-  if (!app) throw new Error(`no applications match ${ref}`);
-  return requireUnambiguousApplication(app);
 }
 
 /** Slugs are cut to whole words within a length that keeps paths short on every system. */
@@ -110,8 +121,9 @@ function shingles(text: string): Set<string> {
 }
 
 /** How much of two postings' wording is the same (Jaccard over five-word runs), 0..1. */
-export function textSimilarity(a: string, b: string): number {
-  const A = shingles(a), B = shingles(b);
+export const textSimilarity = (a: string, b: string): number => overlap(shingles(a), shingles(b));
+
+function overlap(A: Set<string>, B: Set<string>): number {
   if (!A.size || !B.size) return 0;
   let inter = 0;
   for (const s of A) if (B.has(s)) inter++;
@@ -143,12 +155,13 @@ const hostOf = (u: string) => {
  * something already tells them apart: different requisitions, different employer links on the same site, or a
  * record that was skipped, since screening one posting out says nothing about another.
  */
-export function findDuplicate(person: string, job: { company?: string; role?: string; url?: string; source?: string; requisition?: string; description?: string }, root = repoRoot()): DuplicateMatch | null {
+export function findDuplicate(person: string, job: { company?: string; role?: string; url?: string; source?: string; requisition?: string; description?: string }, root = repoRoot(), apps = listApplications(person, root)): DuplicateMatch | null {
   const links = postingLinkKeys(job);
   const company = job.company ? normalizeCompany(job.company) : null;
   let possible: DuplicateMatch | null = null;
   let reposted: DuplicateMatch | null = null;
-  for (const app of listApplications(person, root)) {
+  const wording = job.description && job.description.length > 200 ? shingles(job.description) : null;
+  for (const app of apps) {
     const r = app.record;
     if (!r) continue;
     const recordLinks = postingLinkKeys(r);
@@ -156,8 +169,8 @@ export function findDuplicate(person: string, job: { company?: string; role?: st
     const sameCompany = company !== null && normalizeCompany(String(r.company)) === company;
     if (job.requisition && r.requisition && String(r.requisition) === job.requisition && (sameCompany || company === null)) return { app, by: "requisition" };
     // The same posting text under another firm's name: one end client's role, reposted by several staffing firms.
-    if (!reposted && job.description && job.description.length > 200) {
-      const s = textSimilarity(job.description, postingText(app));
+    if (!reposted && wording) {
+      const s = overlap(wording, shingles(postingText(app)));
       if (s >= 0.7) reposted = { app, by: "text", similarity: Math.round(s * 100) / 100 };
     }
     if (possible || !sameCompany || !job.role || r.status === "skipped") continue;
@@ -185,6 +198,8 @@ export type NewApplication = ApplicationDetails & {
   company: string; role: string; url?: string; source?: string; site?: string; requisition?: string; date?: string; status?: ApplicationStatus;
   /** The posting as captured: its full text, and the details `pay` and screening read. */
   description?: string; posted?: string; location?: string; arrangement?: string; pay_min?: number; pay_max?: number; pay_period?: string;
+  /** The worker that captured it for its own part of the search (`resumes worker`). */
+  for?: string;
 };
 
 /**
@@ -209,7 +224,7 @@ export function createApplication(person: string, job: NewApplication, root = re
   if (opts.requireWritableNotes) applicationNotePlacement(recordPath, body);
   const data = frontmatter as Record_;
   let changed = false;
-  for (const key of ["address_of_record", "alternate_location", "contact", "contact_method", "date_contacted"] as const) {
+  for (const key of ["address_of_record", "alternate_location", "contact", "contact_method", "date_contacted", "for"] as const) {
     if (job[key] !== undefined && JSON.stringify(data[key]) !== JSON.stringify(job[key])) { Object.assign(data, { [key]: job[key] }); changed = true; }
   }
   if (!data.events) { appendEvent(data, { kind: "created", on: date, status: data.status }); changed = true; }
@@ -218,7 +233,7 @@ export function createApplication(person: string, job: NewApplication, root = re
   mkdirSync(dir, { recursive: true });
   writeFileSync(recordPath, changed ? stringify(data, body) : rendered);
   writeFileSync(join(dir, FILE_NAMES.posting), posting);
-  return listApplications(person, root).find((a) => a.dir === dir)!;
+  return readApplication(dir);
 }
 
 export function loadRecord(app: Application) {

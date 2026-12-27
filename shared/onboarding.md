@@ -16,9 +16,15 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 - Default: No limit
 - Policy: auto
 
+### prefs.usage-limit (core)
+- Ask: Applying uses your AI plan's allowance, which everything else you do with it shares. How much may it take before the run pauses: a share of the allowance (for example "stop at 60%"), a number of applications a day (for example "25 a day"), both, or no limit?
+- Use: `./resumes run start` checks it before every batch and refuses once it is reached, with when work resumes
+- Shape: a percentage of the allowance; a number of applications a day; or none
+- Policy: confirm
+
 ### browser.choice (core)
 - Ask: Which browsers may agents apply in for you (for example Chrome, Brave, or the host's built-in browser), and how many agents in each? Every agent shares your answers and records; each works one of these browsers.
-- Use: the browsers a worker may take. An agent works the browser the person named to it, otherwise one from this list that no running worker has (`run start` lists the workers' run logs), and names its worker for it (`chrome`, or `brave-codex` when several agents share Brave).
+- Use: the browsers a worker may take. An agent works the browser the person named to it, otherwise one from this list that no running worker has (`run start` lists the workers' run logs), and names its worker for it (`chrome`, or `brave-codex` when several agents share Brave). When the person wants one of them to do something else than the others (another signed-in profile, kind of role, or pay floor), `./resumes worker set` records it.
 - Shape: browsers, each with how many agents
 - Policy: confirm
 
@@ -55,7 +61,7 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 - Policy: auto
 
 ### mail.application-replies (core)
-- Ask: May the agent check your mailbox (or a signed-in webmail tab) for mail about your applications, at the start of each activation and after each pass: confirmations, rejections, follow-up questions, interview invitations, recruiter messages? It searches only for the employers and sites you applied to, records what comes back, completes follow-up forms from your answers, and tells you at once about an interview invitation or a recruiter message.
+- Ask: May the agent check your mailbox (or a signed-in webmail tab) for mail about your applications, every couple of hours during a run: confirmations, rejections, follow-up questions, interview invitations, recruiter messages? It searches only for the employers and sites you applied to, records what comes back, completes follow-up forms from your answers, and tells you at once about an interview invitation or a recruiter message.
 - Shape: yes / no
 - Default: Yes
 - Policy: confirm

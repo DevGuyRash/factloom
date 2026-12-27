@@ -11,8 +11,8 @@ import type { TextRun } from "docx";
 import { letterProblems } from "../checks/cover-letter-lint.ts";
 import type { Command } from "../lib/command.ts";
 import { parse } from "../lib/frontmatter.ts";
-import { findOne, personOf, repoRoot } from "../lib/repo.ts";
-import { DATE } from "../lib/schema.ts";
+import { findOne, pathGiven, personOf, repoRoot } from "../lib/repo.ts";
+import { calendarDate } from "../lib/when.ts";
 import type { Contact } from "../render/docx.ts";
 import { findDocInDir, loadVariant, variantPath } from "../render/spec.ts";
 import { DEFAULT_THEME, loadTheme, type Theme } from "../render/theme.ts";
@@ -32,10 +32,10 @@ function contactLine(p: Record<string, unknown>): Contact[] {
   return items;
 }
 
-/** `YYYY-MM-DD` (schema.ts `DATE`) to "Month D, YYYY"; defaults to today when the value is empty. */
+/** `YYYY-MM-DD` to "Month D, YYYY"; defaults to today when the value is empty. */
 function longDate(value: unknown): string {
   const s = value === undefined || value === null || value === "" ? new Date().toLocaleDateString("en-CA") : String(value);
-  if (!DATE.test(s)) throw new Error(`date must be YYYY-MM-DD, got ${JSON.stringify(s)}`);
+  if (!calendarDate(s)) throw new Error(`date must be YYYY-MM-DD, got ${JSON.stringify(s)}`);
   const d = new Date(`${s}T12:00:00`);
   if (Number.isNaN(d.getTime())) throw new Error(`date ${s} is not a calendar date`);
   return d.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
@@ -54,7 +54,7 @@ function letterTheme(letter: Record<string, unknown>, record: Record<string, unk
 
 /** Renders one cover letter; returns the written file paths (docx, and pdf when available). */
 export async function buildLetter(letterPath: string, root = repoRoot()): Promise<string[]> {
-  const abs = resolve(letterPath);
+  const abs = pathGiven(letterPath, root);
   const { data: letter, body } = readFrontmatter(abs);
   const { person, dir } = personOf(abs);
   if (letter.person && letter.person !== person) throw new Error(`${abs}: person ${String(letter.person)} does not match its directory ${person}`);

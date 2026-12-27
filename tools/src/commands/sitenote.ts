@@ -1,7 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
+import { writeText } from "../lib/frontmatter.ts";
+import { withFileLock } from "../lib/lock.ts";
 import { customDir, dataLayers } from "../lib/layers.ts";
 import { rel, repoRoot, today } from "../lib/repo.ts";
 
@@ -39,17 +41,18 @@ const command: Command = {
       return 0;
     }
     const path = join(customDir(root), "site-notes.md");
-    let text = existsSync(path) ? readFileSync(path, "utf8") : HEADER;
-    const line = `- ${today()}: ${words.join(" ").trim()}`;
-    const parts = text.split(/^(?=## )/m);
-    const i = parts.findIndex((s) => s.startsWith("## ") && s.split("\n")[0].toLowerCase().includes(site.trim().toLowerCase()));
-    if (i >= 0) parts[i] = `${parts[i].trimEnd()}\n${line}\n\n`;
-    else parts.push(`${parts[parts.length - 1].endsWith("\n\n") ? "" : "\n"}## ${site}\n${line}\n`);
-    text = parts.join("").replace(/\n{3,}/g, "\n\n");
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, text.endsWith("\n") ? text : `${text}\n`);
-    console.log(`added to ${rel(path, root)} under ${i >= 0 ? parts[i].split("\n")[0] : `## ${site}`}`);
-    return 0;
+    return withFileLock(join(customDir(root), ".site-notes.local.lock"), (lock) => `the site notes are busy: ${lock}; retry`, () => {
+      let text = existsSync(path) ? readFileSync(path, "utf8") : HEADER;
+      const line = `- ${today()}: ${words.join(" ").trim()}`;
+      const parts = text.split(/^(?=## )/m);
+      const i = parts.findIndex((s) => s.startsWith("## ") && s.split("\n")[0].toLowerCase().includes(site.trim().toLowerCase()));
+      if (i >= 0) parts[i] = `${parts[i].trimEnd()}\n${line}\n\n`;
+      else parts.push(`${parts[parts.length - 1].endsWith("\n\n") ? "" : "\n"}## ${site}\n${line}\n`);
+      text = parts.join("").replace(/\n{3,}/g, "\n\n");
+      writeText(path, text.endsWith("\n") ? text : `${text}\n`);
+      console.log(`added to ${rel(path, root)} under ${i >= 0 ? parts[i].split("\n")[0] : `## ${site}`}`);
+      return 0;
+    });
   },
 };
 export default command;

@@ -10,7 +10,7 @@ import type { Command } from "../lib/command.ts";
 import { peek } from "../lib/frontmatter.ts";
 import { dataPathsIn, ENGINE_OWNED_DATA, git, githubDestination, PRIVATE_REMOTE_KEY, privateCopies, pushGuardReadiness, remotes, repoSlug, sameRepo, upstreamUrl, visibility } from "../lib/git.ts";
 import { extractDocumentText } from "../lib/pii.ts";
-import { findByType, listPeople, personDir, repoRoot } from "../lib/repo.ts";
+import { listPeople, personDocs, repoRoot } from "../lib/repo.ts";
 
 const ZERO = /^0+$/;
 
@@ -21,7 +21,7 @@ const ZERO = /^0+$/;
 export function personalTokens(root: string, extraRoots: string[] = []): string[] {
   const out = new Set<string>();
   for (const r of [root, ...extraRoots]) for (const person of listPeople(r)) {
-    for (const path of findByType(personDir(person, r), "profile")) {
+    for (const path of personDocs(person, "profile", r)) {
       const p = peek(path) ?? {};
       if (p.example === true) continue;
       const name = String(p.name ?? "").trim();

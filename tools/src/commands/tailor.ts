@@ -12,7 +12,7 @@ import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { readDoc, writeDoc } from "../lib/frontmatter.ts";
 import { slugify } from "../lib/text.ts";
-import { personOf, repoRoot } from "../lib/repo.ts";
+import { pathGiven, personOf, repoRoot } from "../lib/repo.ts";
 import { FILE_NAMES } from "../lib/schema.ts";
 import { loadLexicon, termsIn, type Lexicon } from "../render/lexicon.ts";
 import {
@@ -26,6 +26,7 @@ import { loadTheme } from "../render/theme.ts";
 import { artifactIdentitySuffix, captureBuildSource, effectiveArtifactIdentity, safeArtifactPath, tailoredDestination, validateApplication, validateOutput, withArtifactLock, writeBuildManifest } from "../lib/tailored-artifact.ts";
 import { factsPath, variantPath } from "../render/spec.ts";
 import { keywordReport } from "./keywords.ts";
+import { withQueueLock } from "../lib/queue.ts";
 
 function scoreText(lexicon: Lexicon, postingTerms: Set<string>, text: string): number {
   let n = 0;
@@ -108,8 +109,10 @@ export async function tailorApplication(dir: string, opts: { variant?: string; a
     // The variant used is the record's resume, so the record says what went out.
     writeBuildManifest(dir, out, person, identity, source, files, confirms.length === 0);
     if (!opts.revision && record && opts.variant && record.data.resume !== opts.variant) {
-      const doc = readDoc(record.path);
-      writeDoc(record.path, { ...doc.data, resume: opts.variant }, doc.body);
+      withQueueLock(person, root, () => {
+        const doc = readDoc(record.path);
+        writeDoc(record.path, { ...doc.data, resume: opts.variant }, doc.body);
+      });
     }
     const report = await keywordReport(dir, root, variantName, { artifact: files.find((f) => f.endsWith(".docx")), spec: specPath, reportDir: out });
     return { specPath, files, pages, reportPath: report.path, limit: tailored.pages, fits, floor: [...belowFloor(content, facts, tailored, loadPipelineConfig(root).resume_floor), ...(await extractionGaps(content, files))] };
@@ -203,7 +206,7 @@ const command: Command = {
     const a = parseArgs(argv, ["allow-unconfirmed", "neutral", "spec"]);
     const dirArg = a._[0];
     if (!dirArg) { console.error("usage: resumes tailor <application-dir> [--variant <name>] [--theme <name>] [--allow-unconfirmed] | --spec"); return 2; }
-    const dir = resolve(dirArg);
+    const dir = pathGiven(dirArg);
     if (!existsSync(dir)) { console.error(`${dir}: not found`); return 1; }
     try {
       const { specPath, files, pages, limit, fits, floor, reportPath } = has(a, "spec")

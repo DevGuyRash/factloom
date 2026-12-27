@@ -12,6 +12,11 @@ export type PipelineConfig = {
   guide_research_days: number;
   /** `run start` treats a run log written to within this many minutes as another activation still at work. */
   run_active_minutes: number;
+  /** A batch is full after this many applications submitted or held, or this many minutes; 0 turns a limit off. */
+  batch_applications: number;
+  batch_minutes: number;
+  /** After a pass over the searches that found nothing new, with nothing left to work, `run start` advises waiting this long. */
+  leads_rest_minutes: number;
   /** `run start` backs a worker off after this many failures in a row of one capability. */
   capability_failure_limit: number;
   /** The first backoff after the limit, doubled with each further failure, up to the maximum. */
@@ -59,7 +64,10 @@ const DEFAULTS: PipelineConfig = {
   stale_queue_days: 10,
   hours_per_year: 2080,
   guide_research_days: 90,
-  run_active_minutes: 15,
+  run_active_minutes: 45,
+  batch_applications: 3,
+  batch_minutes: 45,
+  leads_rest_minutes: 120,
   employer_verification_days: 90,
   queue_lease_minutes: 60,
   capability_failure_limit: 3,

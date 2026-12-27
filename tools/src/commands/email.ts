@@ -10,6 +10,7 @@ import { riskSummary } from "./risk.ts";
 import { classifyEmail, extractCodes } from "../lib/email.ts";
 import { resolvePerson, today } from "../lib/repo.ts";
 import { normalizeCompany } from "../lib/text.ts";
+import { locked } from "../lib/queue.ts";
 
 /**
  * What to search a mailbox for: the employers applied to or held in the last `days`, and the sites their links are on,
@@ -110,4 +111,4 @@ const command: Command = {
     return 2;
   },
 };
-export default command;
+export default locked(command, ([sub]) => sub === "reconcile");

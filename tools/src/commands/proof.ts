@@ -1,10 +1,11 @@
 import { copyFileSync, existsSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { flag, parseArgs } from "../lib/args.ts";
-import { findApplicationWithExactPath, loadRecord } from "../lib/applications.ts";
+import { findApplication, loadRecord } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { writeDoc } from "../lib/frontmatter.ts";
 import { rel, resolvePerson, today } from "../lib/repo.ts";
+import { locked } from "../lib/queue.ts";
 
 /** Copies a submission confirmation file into the application directory as confirmation.<ext> and records it. */
 const command: Command = {
@@ -17,7 +18,7 @@ const command: Command = {
     const [dirArg, file] = a._;
     if (!dirArg || !file) throw new Error("proof needs <dir> <file>");
     if (!existsSync(file)) throw new Error(`${file} does not exist`);
-    const app = findApplicationWithExactPath(person, dirArg);
+    const app = findApplication(person, dirArg);
     // Validate the selected record before creating or replacing any confirmation file.
     const { data, body } = loadRecord(app);
     const ext = extname(file) || ".txt";
@@ -33,4 +34,4 @@ const command: Command = {
     return 0;
   },
 };
-export default command;
+export default locked(command);
