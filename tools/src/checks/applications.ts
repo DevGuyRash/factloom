@@ -11,7 +11,9 @@ const rule: Rule = {
   name: "applications",
   run(ctx: CheckContext) {
     const errors: string[] = [];
+    const records = new Map<string, number>();
     for (const doc of ctx.byType("application")) {
+      records.set(dirname(doc.path), (records.get(dirname(doc.path)) ?? 0) + 1);
       for (const error of applicationRecordErrors(doc.data!)) errors.push(`${doc.rel}: ${error}`);
     }
     const peopleDir = join(ctx.root, "people");
@@ -27,8 +29,8 @@ const rule: Rule = {
           continue;
         }
         if (!isApplicationDirName(name)) errors.push(`${shown}: name applications YYYY-MM-DD_company-slug_role-slug (lowercase, hyphens)`);
-        const records = ctx.docs.filter((d) => dirname(d.path) === adir && d.data?.type === "application");
-        if (records.length !== 1) errors.push(`${shown}: needs exactly one application record, found ${records.length}`);
+        const found = records.get(adir) ?? 0;
+        if (found !== 1) errors.push(`${shown}: needs exactly one application record, found ${found}`);
       }
     }
     return { errors, warnings: [] };

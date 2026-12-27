@@ -31,7 +31,7 @@ const rule: Rule = {
   name: "tracked-files",
   run(ctx: CheckContext) {
     const errors: string[] = [];
-    const listed = spawnSync("git", ["-C", ctx.root, "ls-files", "-z"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const listed = spawnSync("git", ["-C", ctx.root, "ls-files", "-z"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 28 });
     if (listed.status !== 0 || listed.error) {
       // A fixture or exported directory has no index to inspect. A real checkout (including one
       // selected by GIT_DIR) still fails closed when Git is unavailable or its index is unreadable.

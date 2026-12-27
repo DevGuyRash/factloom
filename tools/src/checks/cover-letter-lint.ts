@@ -31,10 +31,12 @@ type LetterInput = {
   record?: Record<string, unknown> | null;
   person?: string;
   root: string;
+  /** The person's unconfirmed phrases, when the caller keeps them between letters. */
+  phrases?: (person: string) => string[] | null;
 };
 
 /** Everything wrong with one letter, each message prefixed with `rel`; empty when the letter may be sent. */
-export function letterProblems({ rel, body, data, record, person, root }: LetterInput): string[] {
+export function letterProblems({ rel, body, data, record, person, root, phrases = (who) => unconfirmedPhrases(root, who) }: LetterInput): string[] {
   const errors: string[] = [];
   const hit = body.match(DRAFT_MARKERS);
   if (hit) errors.push(`${rel}: letter text contains '${hit[0]}'`);
@@ -61,12 +63,12 @@ export function letterProblems({ rel, body, data, record, person, root }: Letter
 
   const who = person ?? (typeof data?.person === "string" ? data.person : undefined);
   if (who) {
-    const phrases = unconfirmedPhrases(root, who);
-    if (phrases === null) {
+    const unconfirmed = phrases(who);
+    if (unconfirmed === null) {
       const source = relative(root, factsPath(who, root));
       errors.push(`${rel}: could not check unconfirmed phrases in ${source}; restore or repair facts.yaml before retrying`);
     } else {
-      for (const phrase of phrases) {
+      for (const phrase of unconfirmed) {
         if (body.toLowerCase().includes(phrase.toLowerCase())) errors.push(`${rel}: letter repeats unconfirmed phrase '${phrase}'`);
       }
     }
@@ -78,10 +80,11 @@ const rule: Rule = {
   name: "cover-letter-lint",
   run(ctx: CheckContext) {
     const errors: string[] = [];
+    const records = new Map(ctx.byType("application").map((d) => [dirname(d.path), d.data]));
+    const read = new Map<string, string[] | null>();
+    const phrases = (who: string) => read.has(who) ? read.get(who)! : read.set(who, unconfirmedPhrases(ctx.root, who)).get(who)!;
     for (const doc of ctx.byType("cover-letter")) {
-      const appDir = dirname(doc.path);
-      const record = ctx.docs.find((d) => dirname(d.path) === appDir && d.data?.type === "application");
-      errors.push(...letterProblems({ rel: doc.rel, body: doc.body, data: doc.data, record: record?.data, root: ctx.root }));
+      errors.push(...letterProblems({ rel: doc.rel, body: doc.body, data: doc.data, record: records.get(dirname(doc.path)), root: ctx.root, phrases }));
     }
     return { errors, warnings: [] };
   },
