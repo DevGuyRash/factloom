@@ -120,7 +120,7 @@ test("unfinished work comes before new searches, in a day's share, and the rest 
   assert.match(cli(["queue", "next"]).out, /nothing left to work[\s\S]*1 more unfinished application\(s\) are due after today's share/);
   assert.match(cli(["searches", "next"]).out, /s1/);
   assert.match(cli(["queue", "next", "--all-due"]).out, /\[held\]/);
-  assert.match(cli(["run", "end"]).err, /left for the next activation: 1 to work/);
+  assert.match(cli(["run", "end"]).err, /left for the next batch: 1 to work/);
 }));
 
 test("an application started and left is picked up again, but not while another worker may be on it", fixture((fx, cli) => {

@@ -92,7 +92,7 @@ const command: Command = {
     const inGit = run("git", ["rev-parse", "--is-inside-work-tree"], root).ok;
     if (inGit) {
       if (run("git", ["config", "--get", ROLE_KEY], root).stdout === "engine") {
-        checks.push({ name: "checkout", ok: true, note: true, detail: "for working on factloom itself (AGENTS.md, \"Working on the engine\")" });
+        checks.push({ name: "checkout", ok: true, note: true, detail: "for working on factloom itself (docs/repository.md, \"Working on the engine\")" });
       }
       checks.push({ name: "push guard", ok: guard.state === "on", note: guard.state === "unverified", detail: guard.detail, fix: guard.fix });
       const up = upstreamRemote(root);

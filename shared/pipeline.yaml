@@ -24,6 +24,18 @@ guide_research_days: 90
 # one browser, named with --worker) has its own run log, so workers in different browsers never refuse each other.
 run_active_minutes: 15
 
+# A batch is what one conversation works before a fresh one takes over: `queue next` and `searches next` stop handing out
+# work once this many applications were submitted or held since `run start`, or this many minutes have passed (0 turns a
+# limit off). An agent is sent its whole conversation again at every step, so a run in one long conversation costs more
+# with each application. A fresh one pays for reading the skill again, which is why a batch is more than one application;
+# between 2 and 5 the cost hardly differs, and past that it rises.
+batch_applications: 3
+batch_minutes: 45
+
+# After a pass over the saved searches that found nothing new, with nothing left to work, `run start` says to come back
+# this many minutes later: a batch that finds nothing still pays for its start.
+leads_rest_minutes: 120
+
 # A worker that logs the same capability failing (`run log --kind error --capability browser`) this many times in a
 # row, with no outcome between, is backed off: `run start` refuses for capability_backoff_minutes after the last
 # failure, doubling with each further failure up to capability_backoff_max_minutes, and the first refusal says to tell

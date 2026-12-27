@@ -59,13 +59,13 @@ test("verifying one route never renews another: each is trusted from its own ver
   assert.equal(state(cli, create("Planner", "https://jobs.lever.co/acme/6")), "needs-review");
 }));
 
-test("run start prints a brief, and says when the person's answers changed since the last activation", fixture((_fx, cli) => {
+test("run start prints a brief, and says when the person's answers changed since the last batch", fixture((_fx, cli) => {
   const first = cli(["run", "start", "--worker", "chrome"]);
   assert.match(first.out.trim(), /^people\/pat-lee\/runs\/\S+_chrome\.md$/, "stdout stays the run log's path");
-  assert.match(first.err, /since the last activation:\n  first: nothing can be sent until consent\.standing-approval is answered; ask for it first\n  queue 0 open; searches due 0; to work again now 0 of 0 held;/);
+  assert.match(first.err, /since the last batch:\n  first: nothing can be sent until consent\.standing-approval is answered; ask for it first\n  this is the day's first batch: the daily steps [^\n]*\n  queue 0 open; searches due 0; to work again now 0 of 0 held;/);
   cli(["run", "end", "--worker", "chrome"]);
   cli(["onboarding", "answer", "comp.minimum", "$70,000"]);
-  assert.match(cli(["run", "start", "--worker", "chrome"]).err, /the person's answers changed since the last activation: read people\/pat-lee\/session\.local\.md/);
+  assert.match(cli(["run", "start", "--worker", "chrome"]).err, /the person's answers changed since the last batch: read people\/pat-lee\/session\.local\.md/);
 }));
 
 const queueFile = "people/pat-lee/queue.md";
@@ -83,7 +83,7 @@ test("an unreadable brief opens no log; repairing the queue permits an ordinary 
   fx.write(queueFile, queue("[]"));
   const retry = cli(start);
   assert.match(readFileSync(join(fx.root, retry.out.trim()), "utf8"), /^status: running$/m);
-  assert.match(retry.err, /since the last activation:\n[\s\S]*  queue 0 open/);
+  assert.match(retry.err, /since the last batch:\n[\s\S]*  queue 0 open/);
 }));
 
 test("active-run refusal takes precedence; a bad brief cannot take over or reopen a log", fixture((fx, cli) => {

@@ -12,6 +12,7 @@ import { requireScamClear, scamBlocked } from "./scam.ts";
 import { approvalOpen } from "./standing.ts";
 import { heldReason, wasSent } from "./stats.ts";
 import { postingLinkKeys } from "./text.ts";
+import { listWorkers, resumesOf } from "./workers.ts";
 
 /**
  * One thing to work next: a queued posting, or an application that is not finished. `share` marks the ones that
@@ -44,17 +45,20 @@ function stepClaim(r: Record_, worker: string | undefined, leaseMinutes: number)
  * person's picks, whatever has a deadline near, applications an answer freed, unfinished ones, fresh postings,
  * follow-ups due, holds whose retry time has come, then stale postings. Unfinished applications are handed out up to
  * `revisits_per_day` (those with a deadline near always), so a large backlog never crowds out new postings; `all`
- * lifts that once the leads run out.
+ * lifts that once the leads run out. A worker with its own part of the search (`resumes worker`) is handed only that,
+ * and nobody is handed what another such worker found.
  */
 export function worklist(person: string, opts: { worker?: string; all?: boolean } = {}, root = repoRoot()): { items: Work[]; deferred: number } {
   const cfg = loadPipelineConfig(root);
   const todayStr = today();
   const apps = listApplications(person, root);
-  const answers = answerLookup(person, root);
+  const answers = answerLookup(person, root, opts.worker);
+  const mine = resumesOf(person, opts.worker, root);
+  const others = new Set(listWorkers(person, root).filter((w) => w.resumes && w.worker !== opts.worker).map((w) => w.worker));
   const near = addDays(todayStr, cfg.closing_soon_days);
   const open = loadQueue(person, root).items.filter((i) => i.status !== "done");
   const queued = new Map(open.flatMap((i) => [...postingLinkKeys(i), ...(i.application ? [`name ${i.application}`] : [])].map((k) => [k, i])));
-  const items: Work[] = rankQueue(person, root, opts.worker, apps).map((posting, n) => ({
+  const items: Work[] = rankQueue(person, root, opts.worker, apps).filter((r) => !others.has(r.item.for ?? "")).map((posting, n) => ({
     kind: "posting", posting, share: false, order: String(n).padStart(6, "0"), line: "", why: posting.why, act: "",
     rank: posting.tier === 0 ? RANK.inProgress : posting.tier === 1 ? RANK.pick : posting.closing ? RANK.deadline : posting.stale ? RANK.stale : RANK.fresh,
   }));
@@ -63,6 +67,7 @@ export function worklist(person: string, opts: { worker?: string; all?: boolean 
   for (const app of apps) {
     const r = app.record;
     if (!r || app.recordError) continue;
+    if (!mine(r.resume)) continue;
     const dir = rel(app.dir, root);
     const start = `queue start ${dir}`;
     const unverified = scamBlocked(r);

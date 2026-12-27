@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { flag, has, parseArgs } from "../lib/args.ts";
 import { describeApplication, findApplication, findDuplicate } from "../lib/applications.ts";
+import { batchOver } from "../lib/batch.ts";
 import { checkpoint, notSaving } from "../lib/checkpoint.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
@@ -11,6 +12,7 @@ import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { DATE } from "../lib/schema.ts";
 import { normalizeUrl } from "../lib/text.ts";
 import { approvalAdvice, approvalOpen } from "../lib/standing.ts";
+import { loadWorker } from "../lib/workers.ts";
 import { closedOutLine, closeOut, expireOpen, startApplication, worklist } from "../lib/worklist.ts";
 
 /** An onboarding-catalog id: lowercase dotted words, such as prefs.travel or experience.years.python. */
@@ -42,7 +44,7 @@ const command: Command = {
   name: "queue",
   summary: "Manage the posting queue: add, list, next, skip, start, done, drop, reopen, clear",
   usage: [
-    "resumes queue add --url U [--company C] [--role R] [--source S] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--score N] [--pick] [--person p]",
+    "resumes queue add --url U [--company C] [--role R] [--source S] [--posted YYYY-MM-DD] [--closes YYYY-MM-DD] [--score N] [--pick] [--worker w] [--person p]",
     "resumes queue list [--rule <catalog-id>] [--person p]",
     "resumes queue next [--count N] [--all-due] [--worker w] [--person p]",
     "resumes queue skip --url U [--company C] [--role R] [--source S] --reason TEXT [--rule <catalog-id>] [--no-log] [--worker w] [--person p]",
@@ -75,7 +77,7 @@ const command: Command = {
       const scoreStr = flag(a, "score");
       const result = enqueue(person, {
         url, company, role: flag(a, "role"), source: flag(a, "source"), score: scoreStr ? Number(scoreStr) : undefined,
-        ...(posted ? { posted } : {}), ...(closes ? { closes } : {}), ...(has(a, "pick") ? { pick: true } : {}),
+        ...(posted ? { posted } : {}), ...(closes ? { closes } : {}), ...(has(a, "pick") ? { pick: true } : {}), ...(loadWorker(person, worker)?.data.resumes ? { for: worker } : {}),
       });
       if (!result.added) {
         console.log(result.reason === "queued"
@@ -127,6 +129,14 @@ const command: Command = {
       if (!url || !reason) throw new Error("queue skip needs --url and --reason, or --from <file|->");
       skipOne({ url, company: flag(a, "company"), role: flag(a, "role"), source: flag(a, "source"), reason, rule: flag(a, "rule") });
       return 0;
+    }
+
+    if (sub === "next") {
+      const over = batchOver(person, worker);
+      if (over) {
+        console.log(over);
+        return 0;
+      }
     }
 
     if (sub === "list" || sub === "next") {

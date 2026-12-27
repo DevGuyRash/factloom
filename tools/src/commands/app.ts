@@ -12,7 +12,8 @@ import { claimFor, updateFor } from "../lib/queue.ts";
 import { findByType, rel, repoRoot, resolvePerson, stamp, today } from "../lib/repo.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { applicationNotePlacement, appendEvent, DETAILS_USAGE, detailsFromArgs, eventDate, onFromArgs, writeApplicationNote } from "../lib/application-history.ts";
-import { loadAnswers, openCoreQuestions, sessionAnswersPath } from "../lib/catalog.ts";
+import { openCoreQuestions, sessionAnswersPath } from "../lib/catalog.ts";
+import { resumesOf, sessionAnswers } from "../lib/workers.ts";
 import { agentDirected, quotedForRecord } from "../lib/page-content.ts";
 import { requireScamClear } from "../lib/scam.ts";
 import { writeSessionAnswers } from "./onboarding.ts";
@@ -192,7 +193,7 @@ const command: Command = {
         const started = writeSessionAnswers(person);
         console.error(`no session answers yet: started ${rel(sessionAnswersPath(person))} from the saved answers (${started.count})`);
       }
-      const session = loadAnswers(sessionAnswersPath(person));
+      const session = sessionAnswers(person, undefined, worker);
       const shown = SCREENING_ANSWERS.flatMap((id) => (session.get(id)?.answer ? [`  ${id}: ${clip(session.get(id)!.answer)}`] : [`  ${id}: (no answer: settle it before applying)`]));
       console.error(`the person's answers for screening this posting (all of them: ${rel(sessionAnswersPath(person))}; onboarding find "<question>" for any form question):\n${shown.join("\n")}`);
       console.log(rel(app.dir));
@@ -211,6 +212,7 @@ const command: Command = {
       requireScamClear(data, "Marking a submit click");
       if (wasSent(data)) throw new Error("this application already has sent history; never record another submit click");
       if (data.status !== "drafted" && data.status !== "blocked") throw new Error(`${rel(app.dir)} is ${data.status}: app reopen it before sending`);
+      if (!resumesOf(person, worker)(data.resume)) throw new Error(`the resume ${data.resume} is not ${worker ? `worker ${worker}` : "this worker"}'s to send (resumes worker lists who applies with what): leave the application to its worker, or change the assignment on the person's word (worker set)`);
       // A second click can send it twice: the first one is looked up before anything is clicked again.
       const notSent = flag(a, "not-sent")?.trim();
       if (data.submit_clicked && !notSent) {
@@ -228,7 +230,7 @@ const command: Command = {
       const essentials = openEssentials.filter((id) => !notAsked.has(id)), waived = openEssentials.filter((id) => notAsked.has(id));
       if (essentials.length) missing.push(`the person's essential onboarding answers are open (${essentials.join(", ")}): settle them (onboarding answer); for the ones this form does not ask, pass --not-asked <id,...>; when it asks one, hold it with --kind answer --waits <id>`);
       // An approval that keeps a say in each application is asked for each one.
-      const approval = answerLookup(person)("consent.standing-approval"), approved = flag(a, "approved")?.trim();
+      const approval = answerLookup(person, undefined, worker)("consent.standing-approval"), approved = flag(a, "approved")?.trim();
       if (approval && !settles("consent.standing-approval", approval) && !approved) {
         missing.push(grantsLeave(approval) === false
           ? `the person approves each application themselves (consent.standing-approval): pass --approved "<their words for this one>", or hold it with --kind confirmation until they give them`
@@ -337,7 +339,7 @@ const command: Command = {
       if (has(a, "retry") && !retry) throw new Error("--retry needs the condition that reopens the application");
       // A hold that waits on an answer names it, so the answer brings the application back by itself.
       if (kind === "answer" && !waits) throw new Error('a hold for an answer needs --waits <catalog-id>: the question as one for any employer (onboarding find "<question as asked>"), so that answering it once frees every application that waits on it');
-      const answers = answerLookup(person);
+      const answers = answerLookup(person, undefined, worker);
       const id = waitsOn({ ...record, hold_kind: kind, waits_on: waits });
       const refused = flag(a, "refused")?.trim(), unsettled = flag(a, "unsettled")?.trim();
       // A sign-in, sign-up, or emailed code the person handed to the agent is attempted, and held only on a refusal.

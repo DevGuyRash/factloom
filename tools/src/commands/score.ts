@@ -4,6 +4,7 @@ import type { Command } from "../lib/command.ts";
 import { writeDoc } from "../lib/frontmatter.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { updateFor } from "../lib/queue.ts";
+import { workerOf } from "../lib/runlog.ts";
 import { rel, resolvePerson, today } from "../lib/repo.ts";
 import { scamBlocked, scamState } from "../lib/scam.ts";
 import { computeScore, describeParts, minimumScore, mustHaveMinimum, parseFitSpec, scoreParts, type Fit, type Minimum } from "../lib/scoring.ts";
@@ -39,13 +40,14 @@ function scoreOne(person: string, app: Application): { score: number; fit: Fit }
 const command: Command = {
   name: "score",
   summary: "Compute a 0-100 fit score from a record's fit: map and check it against the person's minimum",
-  usage: 'resumes score <dir> [--fit "must_haves=3/7 pay_ok=yes seniority=match preferred=1/3"] [--resume <variant>] [--person p]\n       resumes score --all [--person p]\n       resumes score --fit "<fit spec>" [--person p]',
+  usage: 'resumes score <dir> [--fit "must_haves=3/7 pay_ok=yes seniority=match preferred=1/3"] [--resume <variant>] [--worker w] [--person p]\n       resumes score --all [--worker w] [--person p]\n       resumes score --fit "<fit spec>" [--worker w] [--person p]',
   run(argv) {
     const a = parseArgs(argv, ["all"]);
     const person = resolvePerson(flag(a, "person"));
     const apps = listApplications(person);
-    const min = minimumScore(person);
-    const share = mustHaveMinimum(person);
+    const worker = workerOf(flag(a, "worker"));
+    const min = minimumScore(person, undefined, undefined, worker);
+    const share = mustHaveMinimum(person, undefined, undefined, worker);
     const show = (label: string, score: number, fit: Fit) => console.log(`${label}${verdict(score, min, fit, share)}\n  points: ${describeParts(scoreParts(fit))}`);
 
     // Screening from a listing card or posting before it has a record: nothing is written.

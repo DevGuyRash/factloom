@@ -216,7 +216,7 @@ export function pushRecords(root = repoRoot()): { ok: boolean; message: string }
 }
 
 /** Commands that change records, and the moments that save at once instead of at the next interval. */
-const CHANGES = new Set(["app", "outcome", "queue", "run", "onboarding", "searches", "email", "risk", "inbox", "sitenote", "company", "employers", "person", "score", "proof", "dashboard"]);
+const CHANGES = new Set(["app", "outcome", "queue", "run", "onboarding", "searches", "email", "risk", "inbox", "sitenote", "company", "employers", "person", "score", "proof", "dashboard", "worker"]);
 const AT_ONCE = new Set(["app submit", "run start", "run end", "queue clear"]);
 
 /**
@@ -241,7 +241,10 @@ export async function autoCheckpoint(name: string, argv: string[], root = repoRo
     const memory = checkpointMemory(root);
     if (!atOnce && memory && Date.now() - Date.parse(memory.attempted) < minutes * 60_000) return;
     const boundary = name === "run";
-    for (const line of reportCheckpoint(await checkpoint(boundary ? { resumes: "settled" } : {}, root))) say(line);
+    const saved = await checkpoint(boundary ? { resumes: "settled" } : {}, root);
+    // Files left out are named when that list changes, not again at every save: `status` keeps showing them.
+    const known = saved.state !== "none" && JSON.stringify(saved.kept) === JSON.stringify(memory?.kept ?? []);
+    for (const line of reportCheckpoint(known ? { ...saved, kept: [] } : saved)) say(line);
     if (boundary && autoPush(root) && unpushed(root) !== 0) {
       const pushed = pushRecords(root);
       say(pushed.ok ? pushed.message : `not pushed, and nothing is lost: ${pushed.message}`);

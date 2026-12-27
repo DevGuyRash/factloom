@@ -101,6 +101,8 @@ export function assessScam(input: ScamInput, previous?: ScamReview): ScamReview 
   const findings: ScamFinding[] = [];
   const add = (code: string, reason: string) => {
     if (findings.some((f) => f.code === code && f.reason === reason)) return;
+    // The same sign from the same source, seen again in text captured another way, is still one open finding.
+    if (r.findings.some((f) => f.disposition === "open" && f.code === code && f.reason === reason && f.source === source)) return;
     findings.push({ id: `${fingerprint.slice(0, 12)}-${findings.length + 1}`, code, reason, source, observed_at: now, disposition: "open" });
   };
   const trusted = r.verification?.trusted_domains ?? [];

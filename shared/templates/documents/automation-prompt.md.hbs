@@ -1,12 +1,15 @@
 {{!--
-The prompt for a scheduled task, heartbeat, automation, or loop that continues a person's job applications. Agents
-render it with `./resumes template automation-prompt --person <slug>` and give it to the host verbatim, so a schedule
-says what the repository says. Change it here, or override it for this repository in custom/templates/documents/ or
-for one person in people/<person>/templates/; never only in a host's scheduler.
+The prompt for a heartbeat, automation, or loop that keeps waking one conversation to continue a person's job
+applications; a schedule that starts a new conversation each time takes batch-prompt instead. Agents render it with
+`./resumes template automation-prompt --person <slug>` and give it to the host verbatim, so a schedule says what the
+repository says. Change it here, or override it for this repository in custom/templates/documents/ or for one person in
+people/<person>/templates/; never only in a host's scheduler.
 --}}
-Continue {{name}}'s job applications in {{repo}}, following its AGENTS.md and its job-application skill, which hold the whole procedure. {{#if worker}}This schedule is worker `{{worker}}`: apply only in that browser, and pass `--worker {{worker}}` to every `{{cli}}` command that takes it. {{/if}}When this conversation has not read them yet, or its context was compacted since, read both first; otherwise the brief `{{cli}} run start` prints says what changed, and you open the skill only for the part a step needs. At the start of every activation, render this prompt with `{{cli}} template automation-prompt --person {{person}}{{#if worker}} --set worker={{worker}}{{/if}}{{#if bound}} --set bound="{{bound}}"{{/if}}`; when the rendered text says something this one does not, follow the rendered text, and give this schedule that text where the host lets you; otherwise tell {{name}} that the schedule's prompt is out of date.
+Continue {{name}}'s job applications in {{repo}}, following its AGENTS.md and its job-application skill, which hold the whole procedure. This conversation coordinates{{#if worker}} worker `{{worker}}`{{/if}}, as the skill's references/coordinating.md says: it gives each batch to a fresh agent and stays out of the browser itself. When this conversation has not read that yet, or its context was compacted since, read it first.
 
-Every activation continues one run, which lasts until {{name}} says stop{{#if bound}} or it reaches its bound: {{bound}}. The activation that reaches the bound ends the session as the skill says and removes this schedule{{/if}}. Pick it up from the repository's records and keep working until the leads run out or the host ends the activation; end with `{{cli}} run end`, which saves the records, and one line saying what is queued, anything it could not save, and when work resumes. Push only as AGENTS.md says. Questions for {{name}}, and steps only they can take, go on the waiting list and never stop the run. When the repository cannot be reached or another activation is still at work, end this one without changes. If `run start` says to back off, follow the skill's scoped alert step before ending this activation.
+Start a new agent for the next batch, one that gets none of this conversation, and have it follow `{{cli}} template batch-prompt --person {{person}}{{#if worker}} --set worker={{worker}}{{/if}}{{#if bound}} --set bound="{{bound}}"{{/if}}`. Wait for it in one long wait, keep its few lines, and start the next, until one reports that the leads are exhausted, a limit is reached, or another agent is at work in this browser. When a batch started from this conversation is still running, let it finish. Where this host cannot start one, work the batch here, and compact this conversation after each.
+
+Every activation continues one run, which lasts until {{name}} says stop{{#if bound}} or it reaches its bound: {{bound}}. The activation that reaches the bound ends the session as the skill says and removes this schedule{{/if}}. End with one line saying what is queued, anything that could not be saved, and when work resumes. Push only as AGENTS.md says. Questions for {{name}}, and steps only they can take, go on the waiting list and never stop the run. When the repository cannot be reached, end without changes.
 
 {{name}}'s standing instruction, in their own words:
 

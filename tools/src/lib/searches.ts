@@ -5,6 +5,7 @@ import { findOne, personDir, repoRoot, stamp, today } from "./repo.ts";
 
 export { stamp };
 import { FILE_NAMES } from "./schema.ts";
+import { loadWorker, resumesOf } from "./workers.ts";
 
 export type SearchItem = {
   id: string; variant?: string; site?: string; url: string; query?: string; filters?: string;
@@ -20,8 +21,19 @@ export type ClosedSite = { site: string; until: string; reason?: string };
 export type LastPass = { started: string; ended: string; searches: number; new: number };
 export type SearchesDoc = {
   type: "searches"; person: string; items: SearchItem[];
-  pass_started?: string; pass_ran?: string[]; pass_new?: number; last_pass?: LastPass; closed_sites?: ClosedSite[];
-};
+  closed_sites?: ClosedSite[];
+  /** The passes of workers that apply for their own part of the search, by worker; the document's own pass is everyone else's. */
+  worker_passes?: Record<string, Pass>;
+} & Pass;
+type Pass = { pass_started?: string; pass_ran?: string[]; pass_new?: number; last_pass?: LastPass };
+
+/** One worker's view of the saved searches: the ones for the resumes it applies with, and the pass it is on. */
+export type SearchScope = { takes: (s: SearchItem) => boolean; pass: (doc: SearchesDoc) => Pass };
+const EVERYONE: SearchScope = { takes: () => true, pass: (doc) => doc };
+export function searchScope(person: string, worker: string | undefined, root = repoRoot()): SearchScope {
+  const mine = resumesOf(person, worker, root), own = loadWorker(person, worker, root)?.data;
+  return { takes: (s) => mine(s.variant), pass: own?.resumes ? (doc) => ((doc.worker_passes ??= {})[own.worker] ??= {}) : (doc) => doc };
+}
 
 const BODY = "\n# Saved searches\n\nOne for each target title on each job site. `resumes searches next` suggests the next ones, the ones run longest ago first; `searches mark` records each run and counts the pass; `every_days` says when one is due again between sessions. Managed by `resumes searches`.\n";
 
@@ -87,10 +99,10 @@ export function closures(doc: SearchesDoc, now = Date.now()): { closed: ClosedSi
 }
 
 /** The searches the rotation can take now: not paused, and not on a site closed for now. */
-export function openSearches(doc: SearchesDoc, now = Date.now()): SearchItem[] {
+export function openSearches(doc: SearchesDoc, now = Date.now(), scope: SearchScope = EVERYONE): SearchItem[] {
   const { closed, paused } = closures(doc, now);
   const closedSites = new Set(closed.map(siteOf));
-  return doc.items.filter((s) => !paused.includes(s) && !closedSites.has(siteOf(s)));
+  return doc.items.filter((s) => scope.takes(s) && !paused.includes(s) && !closedSites.has(siteOf(s)));
 }
 
 /**
@@ -99,9 +111,9 @@ export function openSearches(doc: SearchesDoc, now = Date.now()): SearchItem[] {
  * before it comes first, so a first pass alternates sites and later passes keep that order. The order is a
  * default: the agent may take another search when it has a reason (yields, a site's posting rhythm).
  */
-export function rotation(person: string, root = repoRoot(), now = Date.now()): SearchItem[] {
+export function rotation(person: string, root = repoRoot(), now = Date.now(), scope: SearchScope = EVERYONE): SearchItem[] {
   const doc = loadSearchesDoc(person, root).data;
-  const open = openSearches(doc, now);
+  const open = openSearches(doc, now, scope);
   const sorted = [...open].sort((a, b) => timeOf(a.last_run) - timeOf(b.last_run));
   const latest = doc.items.reduce<SearchItem | null>((a, b) => (b.last_run && (!a || timeOf(b.last_run) > timeOf(a.last_run)) ? b : a), null);
   const out: SearchItem[] = [];
@@ -125,12 +137,12 @@ export function nextSearch(person: string, root = repoRoot()): SearchItem | null
  * Where the current pass stands: open searches run in it, of all open ones, and new postings so far. The pass
  * counts searches by id, so runs marked within the same second never blur two passes together.
  */
-export function passStatus(doc: SearchesDoc, now = Date.now()): { started?: string; ran: number; open: number; new: number; complete: boolean } {
-  const open = openSearches(doc, now);
-  const started = doc.pass_started;
-  const inPass = (s: SearchItem) => (doc.pass_ran ? doc.pass_ran.includes(s.id) : timeOf(s.last_run) >= timeOf(started));
+export function passStatus(doc: SearchesDoc, now = Date.now(), scope: SearchScope = EVERYONE): { started?: string; ran: number; open: number; new: number; complete: boolean } {
+  const open = openSearches(doc, now, scope), pass = scope.pass(doc);
+  const started = pass.pass_started;
+  const inPass = (s: SearchItem) => (pass.pass_ran ? pass.pass_ran.includes(s.id) : timeOf(s.last_run) >= timeOf(started));
   const ran = started ? open.filter(inPass).length : 0;
-  return { started, ran, open: open.length, new: doc.pass_new ?? 0, complete: !!started && open.length > 0 && ran === open.length };
+  return { started, ran, open: open.length, new: pass.pass_new ?? 0, complete: !!started && open.length > 0 && ran === open.length };
 }
 
 /**
@@ -168,7 +180,7 @@ export function removeSearch(person: string, id: string, root = repoRoot()): Sea
  * when no pass is going starts one. The run that completes a pass closes it: `completed` reports it, and the
  * next run starts a new pass.
  */
-export function markSearch(person: string, id: string, root = repoRoot(), result: { found?: number; new?: number } = {}): { item: SearchItem; completed?: LastPass; doc: SearchesDoc } | null {
+export function markSearch(person: string, id: string, root = repoRoot(), result: { found?: number; new?: number } = {}, scope: SearchScope = EVERYONE): { item: SearchItem; completed?: LastPass; doc: SearchesDoc } | null {
   const { data } = loadSearchesDoc(person, root);
   const i = data.items.findIndex((s) => s.id === id);
   if (i < 0) return null;
@@ -179,14 +191,16 @@ export function markSearch(person: string, id: string, root = repoRoot(), result
     ...(result.found !== undefined ? { last_found: result.found } : {}),
     ...(result.new !== undefined ? { last_new: result.new, runs: (prev.runs ?? 0) + 1, new_total: (prev.new_total ?? 0) + result.new } : {}),
   };
-  if (!data.pass_started) Object.assign(data, { pass_started: now, pass_ran: [], pass_new: 0 });
-  data.pass_ran = [...new Set([...(data.pass_ran ?? []), id])];
-  data.pass_new = (data.pass_new ?? 0) + (result.new ?? 0);
-  const status = passStatus(data);
+  const pass = scope.pass(data);
+  if (!pass.pass_started) Object.assign(pass, { pass_started: now, pass_ran: [], pass_new: 0 });
+  pass.pass_ran = [...new Set([...(pass.pass_ran ?? []), id])];
+  pass.pass_new = (pass.pass_new ?? 0) + (result.new ?? 0);
+  const status = passStatus(data, undefined, scope);
   let completed: LastPass | undefined;
   if (status.complete) {
-    completed = { started: data.pass_started!, ended: now, searches: status.open, new: data.pass_new };
-    Object.assign(data, { last_pass: completed, pass_started: undefined, pass_ran: undefined, pass_new: undefined });
+    completed = { started: pass.pass_started!, ended: now, searches: status.open, new: pass.pass_new };
+    for (const key of ["pass_started", "pass_ran", "pass_new"] as const) delete pass[key];
+    pass.last_pass = completed;
   }
   saveDoc(person, data, root);
   return { item: data.items[i], completed, doc: data };

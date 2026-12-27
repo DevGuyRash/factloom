@@ -14,6 +14,7 @@ export const DOC_TYPES = {
   stories: ["person"],
   queue: ["person"],
   searches: ["person"],
+  worker: ["person", "worker"],
   employers: ["person"],
   "run-log": ["person", "started"],
   dashboard: ["person"],

@@ -22,6 +22,8 @@ export type QueueItem = {
   /** The worker working the posting (absent for the unnamed worker), and when it claimed it (an ISO time). */
   worker?: string;
   claimed?: string;
+  /** The worker that found it while applying for its own part of the search (`resumes worker`); others leave it alone. */
+  for?: string;
 };
 type QueueDoc = { type: "queue"; person: string; items: QueueItem[] };
 

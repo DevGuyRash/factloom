@@ -1,4 +1,5 @@
-import { loadAnswers, savedAnswersPath, sessionAnswersPath } from "./catalog.ts";
+import { loadAnswers, savedAnswersPath, type Answer } from "./catalog.ts";
+import { sessionAnswers } from "./workers.ts";
 import { loadPipelineConfig, type PipelineConfig } from "./pipeline-config.ts";
 import { repoRoot } from "./repo.ts";
 
@@ -74,13 +75,17 @@ export function parseFitSpec(spec: string): Fit {
 /** The bar a posting's score must reach: what the setting is, and where it came from. */
 export type Minimum = { value: number; source: string };
 
+/** Where a person's bar is looked for, first to last: this session's answers as they hold for the worker, then the saved ones. */
+const answerSources = (person: string, root: string, worker?: string): [string, Map<string, Answer>][] =>
+  [["session answer", sessionAnswers(person, root, worker)], ["saved answer", loadAnswers(savedAnswersPath(person, root))]];
+
 /**
  * The share of a posting's must-haves the person must meet: a share stated in their `prefs.min-fit` answer
  * ("65, must-haves 40%"), else `score.must_haves_minimum` from the pipeline config, which is only a default.
  */
-export function mustHaveMinimum(person: string, root = repoRoot(), config: PipelineConfig = loadPipelineConfig(root)): Minimum {
-  for (const [source, path] of [["session answer", sessionAnswersPath(person, root)], ["saved answer", savedAnswersPath(person, root)]] as const) {
-    const answer = loadAnswers(path).get("prefs.min-fit")?.answer;
+export function mustHaveMinimum(person: string, root = repoRoot(), config: PipelineConfig = loadPipelineConfig(root), worker?: string): Minimum {
+  for (const [source, answers] of answerSources(person, root, worker)) {
+    const answer = answers.get("prefs.min-fit")?.answer;
     const m = answer?.match(/must[- ]?haves?\D{0,20}?(\d+(?:\.\d+)?)\s*(%?)/i);
     if (m) {
       const n = Number(m[1]);
@@ -105,10 +110,9 @@ export function parseMinimum(answer: string): number | null {
  * else `score.minimum` from the pipeline config. The first answer given decides: one without a number
  * ("strong matches") falls back to the pipeline default, and the source says so.
  */
-export function minimumScore(person: string, root = repoRoot(), config: PipelineConfig = loadPipelineConfig(root)): Minimum {
-  const sources = [["session answer", sessionAnswersPath(person, root)], ["saved answer", savedAnswersPath(person, root)]] as const;
-  for (const [source, path] of sources) {
-    const answer = loadAnswers(path).get("prefs.min-fit")?.answer.trim();
+export function minimumScore(person: string, root = repoRoot(), config: PipelineConfig = loadPipelineConfig(root), worker?: string): Minimum {
+  for (const [source, answers] of answerSources(person, root, worker)) {
+    const answer = answers.get("prefs.min-fit")?.answer.trim();
     if (!answer) continue;
     const value = parseMinimum(answer);
     return value === null

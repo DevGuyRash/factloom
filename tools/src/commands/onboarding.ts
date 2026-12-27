@@ -12,9 +12,10 @@ import { skipsByRule } from "../lib/queue.ts";
 import { personDir, rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
 import { answerLookup, grantsLeave, LEAVE_QUESTIONS, settles, waitsOn } from "../lib/holds.ts";
 import { addInboxEntry } from "../lib/inbox.ts";
-import { anyActiveRun } from "../lib/runlog.ts";
+import { anyActiveRun, workerOf } from "../lib/runlog.ts";
 import { approvalPassages } from "../lib/standing.ts";
 import { similarity } from "../lib/text.ts";
+import { sessionAnswers } from "../lib/workers.ts";
 import { freeHold } from "../lib/worklist.ts";
 import { POLICIES } from "../lib/schema.ts";
 
@@ -108,7 +109,7 @@ export function writeSessionAnswers(person: string, fresh = false): { count: num
 const command: Command = {
   name: "onboarding",
   summary: "Show open core questions, start the session-answers file, record answers",
-  usage: 'resumes onboarding [--person p] | onboarding start [--fresh] [--person p] | onboarding find "<question as asked>" [--person p] | onboarding answer <catalog-id> <answer> [--seen "<question as asked>"] [--ask "<question for any employer>"] [--notes <text>] [--policy auto|confirm|ask|person] [--grants yes|no] [--free-text] [--save] [--person p]',
+  usage: 'resumes onboarding [--person p] | onboarding start [--fresh] [--person p] | onboarding find "<question as asked>" ["<another>" ...] [--worker w] [--person p] | onboarding answer <catalog-id> <answer> [--seen "<question as asked>"] [--ask "<question for any employer>"] [--notes <text>] [--policy auto|confirm|ask|person] [--grants yes|no] [--free-text] [--save] [--person p]',
   run(argv) {
     const a = parseArgs(argv, ["save", "fresh", "free-text"]);
     const person = resolvePerson(flag(a, "person"));
@@ -132,9 +133,10 @@ const command: Command = {
     }
     if (sub === "find") {
       // The catalog entries a form's question most likely is, with this session's answer: no reading 400 lines.
-      const asked = a._.slice(1).join(" ");
-      if (!asked) throw new Error('onboarding find needs "<question as asked>"');
-      const session = loadAnswers(sessionPath), saved = loadAnswers(savedPath), { answers: kept, privateIds } = privateState;
+      // Several quoted questions are looked up together; words without quotes are one question.
+      const given = a._.slice(1), questions = given.length > 1 && given.every((q) => /\s/.test(q.trim())) ? given : [given.join(" ")];
+      if (!questions[0]) throw new Error('onboarding find needs "<question as asked>"');
+      const session = sessionAnswers(person, undefined, workerOf(flag(a, "worker"))), saved = loadAnswers(savedPath), { answers: kept, privateIds } = privateState;
       const words = (s: string) => s.replace(/[._<>-]/g, " ");
       // Every wording a form used that an answer already settled counts, so the next form's wording finds the same answer.
       const phrasings = (id: string) => [session.get(id), saved.get(id), kept.get(id)?.record].flatMap((record) => record?.phrasings ?? []);
@@ -146,24 +148,30 @@ const command: Command = {
       // A full label match keeps word order; only rank the remaining candidates by their sets of words.
       const orderedLabel = (s: string) => s.normalize("NFC").toLowerCase().trim()
         .replace(/^["“]|["”]$/g, "").replace(/[?!.]+$/, "").trim().replace(/\s+/g, " ");
-      const question = orderedLabel(asked);
-      const ranked = [...catalog.values(), ...answeredOnly]
+      const rank = (asked: string) => [...catalog.values(), ...answeredOnly]
         .map((e) => {
+          const question = orderedLabel(asked);
           const labels = [words(e.id), e.ask, ...(e.seenAs ?? "").split(/",\s*"/), ...phrasings(e.id)];
           const exact = question !== "" && labels.some((p) => orderedLabel(p) === question);
           return { e, exact, s: exact ? 1 : Math.max(...labels.map((p) => similarity(asked, p))) };
         })
         .sort((x, y) => y.s - x.s || Number(y.exact) - Number(x.exact))
         .slice(0, 5);
-      for (const { e, s } of ranked) {
-        const current = session.get(e.id), ordinary = saved.get(e.id), local = kept.get(e.id);
-        const usePrivate = privateAnswerApplies(local, ordinary);
-        const record = current ?? (usePrivate ? local.record : ordinary), answer = record?.answer;
-        // A carried private answer remains private even if the catalog or its original file changes.
-        const shown = answer && (e.local || record?.local || privateIds.has(e.id))
-          ? `answered (private; read it from ${rel(current ? sessionPath : usePrivate ? local.path : savedPath)})`
-          : answer ? `answer: ${answer}` : e.default ? `no answer yet; the default applies: ${e.default}` : "no answer yet";
-        console.log(`${e.id} (${e.policy}, match ${s.toFixed(2)}): ${shown}\n  ask: ${e.ask}`);
+      for (const asked of questions) {
+        const ranked = rank(asked), [first, second] = ranked;
+        // A clear match stands alone; the runners-up are shown while the choice is open.
+        const clear = first?.exact || (first?.s >= 0.6 && first.s - (second?.s ?? 0) >= 0.2);
+        if (questions.length > 1) console.log(`"${asked}"`);
+        for (const { e, s } of clear ? [first] : ranked) {
+          const current = session.get(e.id), ordinary = saved.get(e.id), local = kept.get(e.id);
+          const usePrivate = privateAnswerApplies(local, ordinary);
+          const record = current ?? (usePrivate ? local.record : ordinary), answer = record?.answer;
+          // A carried private answer remains private even if the catalog or its original file changes.
+          const shown = answer && (e.local || record?.local || privateIds.has(e.id))
+            ? `answered (private; read it from ${rel(current ? sessionPath : usePrivate ? local.path : savedPath)})`
+            : answer ? `answer: ${answer}` : e.default ? `no answer yet; the default applies: ${e.default}` : "no answer yet";
+          console.log(`${e.id} (${e.policy}, match ${s.toFixed(2)}): ${shown}\n  ask: ${e.ask}`);
+        }
       }
       return 0;
     }

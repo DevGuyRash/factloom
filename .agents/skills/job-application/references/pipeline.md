@@ -14,7 +14,7 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
 1. `resumes searches due --person <p>` — saved searches (`people/<p>/searches.md`, one for each
    target title of an active resume on each job site) that have never run or are due again by their
    own `every_days`; tell the person at the start. `every_days` only spaces searches out between
-   sessions and never limits a run. During the run (SKILL.md, "Searching"):
+   sessions and never limits a run. During the run ([sources](sources.md), "Saved searches"):
    - `resumes searches next [--count N]` suggests the searches run longest ago, alternating sites,
      with each one's yield, the current pass, closed sites, and paused searches.
    - `resumes searches mark <id> --found N --new N` records a run and its yield; it starts a pass
@@ -31,19 +31,34 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
    pending, unreadable records, queue and stale counts, follow-ups due, inbox size, guides awaiting
    review or research, and the searches (due, the current pass, closed sites, paused searches). For the
    holds it says how many can be worked again now and which of the person's answers would free the most;
-   long groups show their first few (`--all` shows every one).
-4. `resumes run start --worker <w> --person <p>` — opens the worker's run log at
-   `people/<p>/runs/<timestamp>_<w>.md` for this session's counts. A worker is one agent in one browser;
-   `--worker` (or `RESUMES_WORKER`) names it on every `run`, `queue`, and `app` command, and workers
-   applying for one person keep separate logs while sharing the queue and records. It refuses while the
-   worker's open run log was written within `run_active_minutes`: another activation of that worker may
-   be at work. When that log is your own, from an earlier turn of the same conversation, `--takeover`
-   starts anyway. It closes the worker's logs left running by an activation that stopped without `run end`.
+   long groups show their first few (`--all` shows every one). A batch starts from the shorter brief
+   `run start` prints, and needs this only for the daily steps.
+4. `resumes worker [list]` / `resumes worker set <name> [--browser "..."] [--resumes <variant,...>]
+   [--answer <catalog-id>=<answer> ...] [--words "..."]` — what one worker applies for, when the person's
+   browsers differ. A worker is one agent in one browser; `--worker` (or `RESUMES_WORKER`) names it on
+   every `run`, `queue`, `searches`, `app`, and `score` command. Workers applying for one person keep
+   separate run logs while sharing the queue, records, and answers. One with its own part is handed only
+   the searches and unfinished applications for its resumes, keeps its own search passes, uses its own
+   answers ahead of the shared ones, and the postings it finds are left to it. Workers without one take
+   whatever no other was given, and nobody can mark a resume as sent that is another worker's.
+   `worker remove <name>` takes the part away again.
+5. `resumes run start --worker <w> [--used <percent>] --person <p>` — opens a batch in the worker's run
+   log for the day, `people/<p>/runs/<timestamp>_<w>.md`, and prints what stands since the last one.
+   `queue next` and `searches next` hand out nothing more once `batch_applications` were submitted or
+   held in it, or `batch_minutes` have passed (0 turns a limit off); skipped postings do not count. It
+   refuses, and changes nothing, in three cases:
+   - The person's `prefs.usage-limit` is reached: it says when work resumes. The share of the plan used
+     comes from the host where it shows it to commands, otherwise from `--used`.
+   - The worker's open run log was written within `run_active_minutes`: another agent of that worker may
+     be at work, since every command of a batch marks its log. When that log is your own, from an earlier
+     turn of the same conversation, `--takeover` goes on in the same batch. One left open longer than that
+     by an agent that stopped is continued or closed.
+   - A capability failed `capability_failure_limit` times in a row (error lines logged with
+     `run log --kind error --capability <name>`, with no outcome between): it backs off, doubling with
+     each further failure, and its first refusal says to tell the person once; `--retry-now` starts
+     anyway once the person says it is fixed.
+
    With several workers' runs open, an outcome command without `--worker` refuses before changing anything.
-   After `capability_failure_limit` failures in a row of one capability (error lines logged with
-   `run log --kind error --capability <name>`, with no outcome between), it refuses for a backoff that
-   doubles with each further failure, and its first refusal says to tell the person once;
-   `--retry-now` starts anyway once the person says it is fixed.
    Run-log writes and this activity check share a per-person lock. A busy writer is retried for up to five seconds, then the command fails clearly. If an interrupted command leaves `runs/.write.local.lock`, inspect its host and pid and verify that no writer remains before removing it; `--takeover` never bypasses that lock. An application record may already be saved when logging fails: reconcile it and retry only logging, never the external action.
 
 ## Per posting
@@ -143,8 +158,8 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
      `resumes queue drop <url|#> --person <p>` close one by hand: a posting skipped before it was
      captured, or one whose record has neither link.
 7. Notes: `resumes run log --kind note|error "message" [--capability <name>] --person <p>` — a line in
-   the open run log (when you start a posting, before a wait, when something fails, naming the capability
-   that failed: `browser`, `mail`, `upload`); outcomes are logged by the commands above.
+   the open run log (before a wait, or when something fails, naming the capability that failed:
+   `browser`, `mail`, `upload`); outcomes are logged by the commands above.
 
 ## Later updates
 
@@ -158,7 +173,8 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
 
 ## End of session
 
-1. `resumes run end --person <p>` — closes the run log and commits every record, pushing when
+1. `resumes run end [--used <percent>] --person <p>` — closes the batch, prints what it came to and what
+   is left, notes both in the run log, and commits every record, pushing when
    the repository's owner turned that on (`checkpoint --auto-push on`, only on their words). `resumes checkpoint [--push]` does the same at any time.
 2. `resumes dashboard --person <p>` — writes `people/<p>/dashboard.md` (status counts, applications
    per week, held reasons, follow-ups due, queue/stale counts, searches due, guides needing review,

@@ -3,12 +3,15 @@ import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 import { peek, readDoc, stringify } from "./frontmatter.ts";
 import { withFileLock } from "./lock.ts";
-import { personDir, repoRoot } from "./repo.ts";
+import { flag, parseArgs } from "./args.ts";
+import { personDir, repoRoot, resolvePerson } from "./repo.ts";
 import { renderTemplate } from "./templates.ts";
 
 export type RunCounts = { submitted: number; held: number; skipped: number; errors: number };
 type BreakerAlert = { id: string; status: "pending" | "accepted" };
-export type RunLogDoc = { type: "run-log"; person: string; worker?: string; started: string; ended?: string; status: "running" | "finished"; counts: RunCounts; breaker_alert?: BreakerAlert };
+export type RunLogDoc = { type: "run-log"; person: string; worker?: string; started: string; ended?: string; status: "running" | "finished"; counts: RunCounts; breaker_alert?: BreakerAlert;
+  /** When the open batch started (`run start`); a log opened by a single logged outcome has none. */
+  batch_started?: string };
 
 export const runsDir = (person: string, root = repoRoot()) => join(personDir(person, root), "runs");
 
@@ -99,6 +102,19 @@ export function activeRun(person: string, minutes: number, root = repoRoot(), no
   return path ? recent(path, minutes, now) : null;
 }
 
+const OF_A_BATCH = new Set(["app", "queue", "searches", "score"]);
+
+/**
+ * Marks the worker's open run as at work after a command a batch lives by, so another agent started for the same
+ * browser meanwhile is turned away without anyone logging a line for each posting.
+ */
+export function stillAtWork(command: string, argv: string[]): void {
+  if (!OF_A_BATCH.has(command)) return;
+  const a = parseArgs(argv);
+  const path = currentRun(resolvePerson(flag(a, "person")), repoRoot(), workerOf(flag(a, "worker")));
+  if (path) utimesSync(path, new Date(), new Date());
+}
+
 /** Any worker's run log written to within `minutes`. */
 export function anyActiveRun(person: string, minutes: number, root = repoRoot(), now = Date.now()): { path: string; lastWrite: Date } | null {
   for (const worker of runningWorkers(person, root)) {
@@ -132,6 +148,10 @@ export type Backoff = Streak & { until: Date };
 export type BreakerConfig = { capability_failure_limit: number; capability_backoff_minutes: number; capability_backoff_max_minutes: number };
 
 const LOG_LINE = /^- (\d{4}-\d{2}-\d{2}T[\d:.]+Z) \[([a-z]+)(?::([a-z][a-z0-9-]*))?\] (.*)$/;
+
+/** The events of a run log's body, oldest first. */
+export const logLines = (body: string): { at: string; kind: string; text: string }[] =>
+  body.split("\n").flatMap((line) => { const m = line.match(LOG_LINE); return m ? [{ at: m[1], kind: m[2], text: m[4] }] : []; });
 
 /**
  * The failures of one capability that end the worker's log, newest first, across its logs: error lines logged with
@@ -218,7 +238,10 @@ export function tryStartRun(person: string, minutes: number, takeover: boolean |
     const denied = refusal();
     if (denied) return denied;
     if (preparationFailure) throw preparationFailure.error;
-    return { started: true, path: startRunUnlocked(person, root, worker) };
+    // A takeover is the conversation that opened the batch going on in it; any other start opens a new one.
+    const open = opts.takeover ? currentRun(person, root, worker) : null;
+    const batch = (open && (peek(open)?.batch_started as string | undefined)) ?? new Date().toISOString();
+    return { started: true, path: startRunUnlocked(person, root, worker, batch) };
   });
 }
 
@@ -253,16 +276,36 @@ export function recordBreakerAlertAcceptance(person: string, worker: string | un
   });
 }
 
-function startRunUnlocked(person: string, root: string, worker: string | undefined): string {
+/**
+ * Notes on the worker's latest log that the person's usage limit pauses the run; false when that same pause is
+ * noted there already, so a schedule that keeps waking a paused run tells them once.
+ */
+export function notePause(person: string, reason: string, root = repoRoot(), worker: string | undefined = workerOf()): boolean {
+  if (!existsSync(runsDir(person, root))) return true;
+  return withRunLock(person, root, () => {
+    const path = workerRuns(person, worker, root).at(-1);
+    if (!path) return true;
+    const { data, body } = readDoc<RunLogDoc>(path);
+    // The share used creeps up while other work goes on; the limit and the time it ends name the pause.
+    const same = (text: string) => text.replace(/^[\d.]+/, "");
+    const last = body.trimEnd().split("\n").at(-1)?.match(/ \[note\] paused: (.*)$/)?.[1];
+    if (last !== undefined && same(last) === same(reason)) return false;
+    // A pause is no work in the browser, so it must not extend the active-run window.
+    writeRunDoc(path, data, `${body}- ${new Date().toISOString()} [note] paused: ${reason}\n`, true);
+    return true;
+  });
+}
+
+function startRunUnlocked(person: string, root: string, worker: string | undefined, batch?: string): string {
   const runs = workerRuns(person, worker, root);
   const latest = runs[runs.length - 1];
   const continued = latest && basename(latest).startsWith(stamp().slice(0, 10)) ? latest : undefined;
   let path: string;
   if (continued) {
     const { data, body } = readDoc<RunLogDoc>(continued);
-    const { ended: _ended, ...rest } = data;
+    const { ended: _ended, batch_started: _batch, ...rest } = data;
     const why = data.status === "running" ? "an earlier activation stopped without run end; continued here" : "continued by a later activation";
-    writeRunDoc(continued, { ...rest, status: "running" }, `${body}- ${new Date().toISOString()} [note] ${why}\n`);
+    writeRunDoc(continued, { ...rest, status: "running", ...(batch ? { batch_started: batch } : {}) }, `${body}- ${new Date().toISOString()} [note] ${why}\n`);
     path = continued;
   } else {
     const dir = runsDir(person, root);
@@ -271,6 +314,10 @@ function startRunUnlocked(person: string, root: string, worker: string | undefin
     for (let n = 2; existsSync(path); n++) path = join(dir, `${base}_${n}.md`);
     const started = new Date().toISOString();
     writeRunText(path, renderTemplate("run-log", { person, started, worker }, person, root));
+    if (batch) {
+      const { data, body } = readDoc<RunLogDoc>(path);
+      writeRunDoc(path, { ...data, batch_started: batch }, body);
+    }
   }
   // Publish the current running log before retiring older logs; readers never see a false idle gap.
   for (const old of runs.filter((p) => p !== path && peek(p)?.status === "running")) {
