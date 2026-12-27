@@ -51,16 +51,16 @@ export function hostAllowances(env: NodeJS.ProcessEnv = process.env, now = Date.
 
 /**
  * The limits in a `prefs.usage-limit` answer: the share of the allowance after which the run pauses, applications a
- * day, or both. `unclear` is an answer that sets a limit in words nothing here can hold the run to.
+ * day, or both. `unclear` is an answer, or a part of one, that nothing here can hold the run to.
  */
 export function parseUsageLimit(answer: string | undefined): { percent?: number; perDay?: number; unclear?: boolean } {
   const said = answer?.trim() ?? "";
-  if (!said || /^(?:no$|(?:none|no limit|unlimited)\b)/i.test(said)) return {};
+  if (!said || /^(?:no|none|no limit|unlimited)[.!]?$/i.test(said)) return {};
   // "Keep 30% free" names the share to leave, not the one to take.
   const kept = /\b(?:free|left|leave|keep|remain\w*|reserve\w*|spare)\b/i.test(said);
   const percent = kept ? undefined : said.match(/(\d{1,3}(?:\.\d+)?)\s*(?:%|percent)/i)?.[1];
   const perDay = said.match(/(\d+)\s*(?:(?:job\s+)?(?:applications?|apps?|submissions?|jobs?)\s*)?(?:(?:a|per|each|every)\s+day\b|daily\b|\/\s*day\b)/i)?.[1];
-  return { ...(percent ? { percent: Number(percent) } : {}), ...(perDay ? { perDay: Number(perDay) } : {}), ...(!percent && !perDay ? { unclear: true } : {}) };
+  return { ...(percent ? { percent: Number(percent) } : {}), ...(perDay ? { perDay: Number(perDay) } : {}), ...((!percent && !perDay) || (!percent && /%|percent/i.test(said)) ? { unclear: true } : {}) };
 }
 
 /** What to do about a limit the commands cannot read, or null. */

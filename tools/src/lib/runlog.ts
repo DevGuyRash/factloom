@@ -4,7 +4,7 @@ import { basename, join } from "node:path";
 import { peek, readDoc, stringify, writeText } from "./frontmatter.ts";
 import { withFileLock } from "./lock.ts";
 import { flag, parseArgs } from "./args.ts";
-import { personDir, repoRoot, resolvePerson } from "./repo.ts";
+import { personDir, rel, repoRoot, resolvePerson, today } from "./repo.ts";
 import { renderTemplate } from "./templates.ts";
 
 export type RunCounts = { submitted: number; held: number; skipped: number; errors: number };
@@ -324,6 +324,19 @@ function startRunUnlocked(person: string, root: string, worker: string | undefin
 
 const KIND_TO_COUNT: Record<string, keyof RunCounts | undefined> = { applied: "submitted", held: "held", skipped: "skipped", error: "errors", note: undefined };
 
+const isSummary = (text: string) => /^daily summary\b/i.test(text);
+
+/** When and in which log the day's summary was noted, by any worker, or null while it is still due. */
+export function summarySent(person: string, root = repoRoot()): string | null {
+  const day = today(), before = new Date(Date.parse(`${day}T12:00:00`) - 86400000).toLocaleDateString("en-CA");
+  // A batch that began before midnight keeps its log.
+  for (const path of listRuns(person, root).filter((p) => basename(p) >= before)) {
+    const line = logLines(readDoc<RunLogDoc>(path).body).find((l) => l.kind === "note" && isSummary(l.text) && new Date(l.at).toLocaleDateString("en-CA") === day);
+    if (line) return `${line.at}, ${rel(path, root)}`;
+  }
+  return null;
+}
+
 /**
  * Appends a timestamped line to the worker's running log and bumps its counts; starts one if none is running. An
  * error can name the capability that failed (`[error:browser]`), which `run start` counts toward a backoff.
@@ -332,12 +345,15 @@ export function logEvent(person: string, kind: "applied" | "held" | "skipped" | 
   if (capability !== undefined && (kind !== "error" || !CAPABILITY.test(capability))) throw new Error("--capability names what failed in an error line, as a short lowercase word such as browser, mail, or upload");
   return withRunLock(person, root, () => {
     const owner = logWorker(person, worker, root);
-    // What is recorded after a batch was closed belongs to it, and opens nothing: the next one starts with `run start`.
+    const summary = kind === "note" && isSummary(message) ? summarySent(person, root) : null;
+    if (summary) throw new Error(`the day's summary went out already (${summary}): send no other`);
+    // What is recorded after a batch was closed opens no new one, on the next day either: that takes `run start`.
     const ended = endedBatch(person, owner, root);
     const path = currentRun(person, root, owner) ?? (ended && basename(ended).startsWith(stamp().slice(0, 10)) ? ended : startRunUnlocked(person, root, owner));
     const { data, body } = readDoc<RunLogDoc>(path);
     const field = KIND_TO_COUNT[kind];
     if (field) data.counts[field]++;
+    if (ended) Object.assign(data, { status: "finished", ended: new Date().toISOString(), batch_started: data.batch_started ?? new Date().toISOString() });
     const line = `- ${new Date().toISOString()} [${kind}${capability ? `:${capability}` : ""}] ${message}\n`;
     writeRunDoc(path, data, body + line);
     return path;

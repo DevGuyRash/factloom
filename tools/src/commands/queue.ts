@@ -13,7 +13,7 @@ import { normalizeUrl } from "../lib/text.ts";
 import { approvalAdvice, approvalOpen } from "../lib/standing.ts";
 import { finder } from "../lib/workers.ts";
 import { calendarDate } from "../lib/when.ts";
-import { closedOutLine, closeOut, expireOpen, startApplication, worklist } from "../lib/worklist.ts";
+import { closedOutLine, closeOut, expireOpen, ruledOutForAnother, startApplication, takeOver, worklist } from "../lib/worklist.ts";
 
 /** An onboarding-catalog id: lowercase dotted words, such as prefs.travel or experience.years.python. */
 const CATALOG_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9<>-]+)+$/;
@@ -83,6 +83,8 @@ const command: Command = {
         console.log(result.reason === "queued"
           ? `not added: already queued (${result.item!.status}${result.item!.outcome ? `, ${result.item!.outcome}` : ""}) ${result.item!.url}`
           : `not added: already applied for, same ${result.match!.by}: ${rel(result.match!.app.dir)} (${describeApplication(result.match!.app)})`);
+        const before = result.match?.app ?? (result.item!.application ? findApplication(person, result.item!.application) : null);
+        if (before && ruledOutForAnother(before.record, finder(person, worker))) console.log(`  ${takeOver(rel(before.dir))}`);
         return 0;
       }
       console.log(`queued ${result.item!.url}`);

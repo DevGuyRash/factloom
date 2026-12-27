@@ -154,6 +154,9 @@ export function heldClaim(item: QueueItem, worker: string | undefined, leaseMinu
   return Number.isFinite(since) && now - since < leaseMinutes * 60000 ? { worker: item.worker, claimed: item.claimed } : null;
 }
 
+/** Whether the worker took the item up itself, also when its claim has lapsed since. */
+export const inHand = (item: QueueItem, worker: string | undefined): boolean => item.status === "in-progress" && item.worker === worker;
+
 /** What a claim by `worker` writes on an item. */
 const claimPatch = (worker: string | undefined): Partial<QueueItem> => ({ status: "in-progress", worker, claimed: new Date().toISOString() });
 
@@ -221,8 +224,8 @@ export type AddResult = { added: boolean; reason?: "queued" | "applied"; item?: 
 
 /**
  * Adds a posting unless it is already queued or already applied for (the same link, or the same requisition).
- * A posting whose company and title only resemble an earlier application is added, with `match` naming it. One that a
- * worker with its own part ruled out was judged for that part only, so another worker may still add it.
+ * A posting whose company and title only resemble an earlier application is added, with `match` naming it. One that was
+ * ruled out was judged for one worker's part of the search, so a worker with another part may still add it.
  */
 export function enqueue(person: string, item: Omit<QueueItem, "found" | "status"> & Partial<Pick<QueueItem, "found" | "status">>, root = repoRoot(), apps = listApplications(person, root)): AddResult {
   return withQueueLock(person, root, () => enqueueUnlocked(person, item, root, apps));
@@ -233,7 +236,7 @@ function enqueueUnlocked(person: string, item: Omit<QueueItem, "found" | "status
   const keys = postingLinkKeys(item);
   const same = (i: QueueItem) => postingLinkKeys(i).some((key) => keys.includes(key));
   const existing = items.find(same) ?? loadFinished(person, root).find(same);
-  const judged = existing?.outcome === "skipped" && !existing.application && existing.for !== undefined && existing.for !== item.for;
+  const judged = existing?.outcome === "skipped" && !existing.application && existing.for !== item.for && !CLOSED_OUT.test(existing.note ?? "");
   if (existing && !judged) return { added: false, reason: "queued", item: existing };
   const match = findDuplicate(person, { company: item.company, role: item.role, url: item.url, source: item.source }, root, apps);
   if (match && match.by !== "title") return { added: false, reason: "applied", match };
@@ -260,7 +263,7 @@ export function skipPostings(person: string, skips: Skip[], worker: string | und
       if (item?.status === "done") return `already ${item.outcome ?? "done"}`;
       const claim = item && heldClaim(item, worker, lease);
       if (claim) return `${claim.worker ? `worker ${claim.worker}` : "the unnamed worker"} is working it`;
-      if (item?.status === "queued" && !mine(item)) return item.for ? `it is worker ${item.for}'s to judge` : "it is for the workers without a part of their own";
+      if (item && !mine(item) && !inHand(item, worker)) return item.for ? `it is worker ${item.for}'s to judge` : "it is for the workers without a part of their own";
       const match = item ? null : findDuplicate(person, { company: s.company, role: s.role, url: s.url, source: s.source }, root, apps);
       if (match && match.by !== "title") return `already applied for, same ${match.by}: ${match.app.name}`;
       const next = withoutUndefined({ found: today(), url: s.url, company: s.company, role: s.role, source: s.source, for: found, ...item, status: "done", outcome: "skipped", note: s.reason, rule: s.rule ?? item?.rule });

@@ -19,7 +19,7 @@ import { requireScamClear } from "../lib/scam.ts";
 import { writeSessionAnswers } from "./onboarding.ts";
 import { clearFromMemory } from "../lib/verified-employers.ts";
 import { addDays, answerLookup, grantsLeave, HOLD_KINDS, holdDates, settles, waitsOn } from "../lib/holds.ts";
-import { closeHeld, reopenApplication } from "../lib/worklist.ts";
+import { closeHeld, reopenApplication, ruledOutForAnother, takeOver } from "../lib/worklist.ts";
 import { APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } from "../lib/schema.ts";
 import { calendarDate, normalizeAt, parseWhen } from "../lib/when.ts";
 import { associateSubmissionArtifact, freezeSubmissionArtifact, tailoredDocuments, validateApplication, withArtifactLock } from "../lib/tailored-artifact.ts";
@@ -127,7 +127,7 @@ const command: Command = {
       const known = listApplications(person), dup = findDuplicate(person, { ...job, description }, undefined, known);
       const distinctFrom = flag(a, "distinct-from"), because = flag(a, "because");
       if (dup && (dup.by === "link" || dup.by === "requisition")) {
-        console.error(`already applied for: ${rel(dup.app.dir)} has the same ${dup.by} (${describeApplication(dup.app)})`);
+        console.error(`already applied for: ${rel(dup.app.dir)} has the same ${dup.by} (${describeApplication(dup.app)})${ruledOutForAnother(dup.app.record, finder(person, worker)) ? `; ${takeOver(rel(dup.app.dir))}` : ""}`);
         return 1;
       }
       if (dup) {
@@ -151,7 +151,8 @@ const command: Command = {
         const prior = requireUnambiguousApplication(dup.app);
         applicationNotePlacement(prior.recordPath!, loadRecord(prior).body);
       }
-      const names = new Set(known.map((x) => x.name));
+      // One without a record yet was being created at that moment, and is looked at again.
+      const names = new Set(known.filter((x) => x.record).map((x) => x.name));
       const made = withQueueLock(person, repoRoot(), () => {
         // Another worker may have captured the same job since the look above.
         const twin = findDuplicate(person, { ...job, description }, undefined, listApplications(person, undefined, (name) => !names.has(name)));
@@ -419,7 +420,7 @@ const command: Command = {
       const reason = flag(a, "reason");
       if (!dirArg || !reason) throw new Error("app reopen needs <dir> --reason TEXT");
       const app = findApplication(person, dirArg);
-      reopenApplication(app, reason);
+      reopenApplication(app, reason, { person, worker });
       console.log(`reopened ${rel(app.dir)}: ${reason}`);
       return 0;
     }

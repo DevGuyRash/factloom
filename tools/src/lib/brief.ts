@@ -4,7 +4,7 @@ import { sessionAnswersPath } from "./catalog.ts";
 import { peek, readDoc } from "./frontmatter.ts";
 import { loadPipelineConfig } from "./pipeline-config.ts";
 import { rel, repoRoot, today } from "./repo.ts";
-import { listRuns, logLines, workerRuns } from "./runlog.ts";
+import { listRuns, logLines, summarySent, workerRuns } from "./runlog.ts";
 import { pendingSnapshot } from "./stats.ts";
 import { addDays, answerLookup, unclearLeave } from "./holds.ts";
 import { approvalAdvice, approvalOpen } from "./standing.ts";
@@ -49,8 +49,7 @@ export function activationBrief(person: string, since: number | null, root = rep
   for (const c of s.submitClicked.slice(0, 3)) lines.push(`first: ${c.company} — ${c.role} was clicked but never recorded; check the site, never resend`);
   for (const i of s.interviews.filter((i) => i.ms > Date.now()).slice(0, 3)) lines.push(`${i.ms - Date.now() < 86400000 ? "first: " : ""}interview ${i.when}: ${i.company} — ${i.role}`);
   const runs = listRuns(person, root), first = !runs.some((p) => basename(p).startsWith(today())), mail = mailChecked(runs), rest = restUntil(person, worker, root);
-  const summed = runs.slice(-6).flatMap((p) => logLines(readDoc(p).body)).some((l) => l.kind === "note" && /^daily summary\b/i.test(l.text) && new Date(l.at).toLocaleDateString("en-CA") === today());
-  if (!summed) lines.push('the day\'s summary has not gone out: once its hour has come, the daily steps (the skill\'s references/coordinating.md, "Once a day")');
+  if (!summarySent(person, root)) lines.push('the day\'s summary has not gone out: once its hour has come, the daily steps (the skill\'s references/coordinating.md, "Once a day")');
   const sharing = [...new Set(runs.slice(-6).map((p) => peek(p)?.worker as string | undefined))].filter((w) => w && w !== worker);
   if (first && sharing.length && !own && !others.length) lines.push(`${sharing.join(", ")} works the same search: when the person wants this browser for something else, record it in their words before going on (worker set)`);
   if (rest) lines.push(`first: nothing is left to work, and the last batch found the leads exhausted: unless the person added something, run end now; the leads are worth another look after ${clock(rest)}`);

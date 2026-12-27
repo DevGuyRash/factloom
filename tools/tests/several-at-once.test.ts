@@ -2,7 +2,7 @@
 // killed blocks nobody, and what is finished stays known without slowing every step.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync, utimesSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -93,6 +93,17 @@ test("a submission recorded while the records are busy changes nothing, so it ca
 }));
 
 test("two workers that capture the same opening at the same moment make one application", withFixture(async (fx) => {
+  // One is seen half made: its directory is there, its record is not yet.
+  const made = cli(fx, ["app", "new", "--company", "Beta", "--role", "Analyst", "--requisition", "REQ-1", "--url", "https://one.example/1"]).out.trim(), record = read(fx, `${made}/record.md`);
+  rmSync(join(fx.root, made, "record.md"));
+  const held = fx.write(`${PERSON}/.queue.local.lock`, JSON.stringify({ host: hostname(), pid: process.pid, started: new Date().toISOString() }));
+  const second = together(fx, [["app", "new", "--company", "Beta", "--role", "Analyst", "--requisition", "REQ-1", "--url", "https://two.example/1", "--person", "pat-lee"]]);
+  await new Promise((done) => setTimeout(done, 2500));
+  fx.write(`${made}/record.md`, record);
+  rmSync(held);
+  assert.match((await second)[0].err, /another worker captured .* a moment ago/);
+  rmSync(join(fx.root, made), { recursive: true });
+
   const lock = fx.write(`${PERSON}/.queue.local.lock`, JSON.stringify({ host: hostname(), pid: process.pid, started: new Date().toISOString() }));
   const running = together(fx, [["chrome", "Data Analyst"], ["brave", "Reporting Specialist"]].map(([worker, role]) =>
     ["app", "new", "--company", "Acme", "--role", role, "--requisition", "REQ-7", "--url", `https://${worker}.example/7`, "--worker", worker, "--person", "pat-lee"]));
@@ -135,17 +146,15 @@ test("the lock of a command that was killed is cleared, and one that may still b
   held({ pid: gone });
   cli(fx, ["employers", "block", "First"]);
   assert.equal(existsSync(join(fx.root, lock)), false);
-  // Killed before it could write who it was, while taking the lock or while clearing another's.
-  const old = new Date(Date.now() - 120000);
-  for (const [path, owner] of [[lock, ""], [`${lock}.clearing`, JSON.stringify({ host: hostname(), started: new Date().toISOString(), pid: gone })]]) {
-    fx.write(lock, owner);
-    utimesSync(fx.write(path, ""), old, old);
-    if (owner) fx.write(lock, owner);
-    cli(fx, ["employers", "block", `After ${path}`]);
-    assert.equal(existsSync(join(fx.root, path)), false);
-  }
+  // One that was itself killed while clearing is named, so that a person can remove it.
+  held({ pid: gone });
+  const clearing = fx.write(`${lock}.clearing`, "");
+  assert.match(cli(fx, ["employers", "block", "Second"], 1).err, /queue is busy[\s\S]*remove \S+\.clearing as well/);
+  rmSync(clearing);
+  cli(fx, ["employers", "block", "Second"]);
+  assert.deepEqual(readdirSync(join(fx.root, PERSON)).filter((f) => f.startsWith(".queue")), [], "nothing is left behind");
   held({ pid: process.pid });
-  assert.match(cli(fx, ["employers", "block", "Second"], 1).err, /queue is busy/);
+  assert.match(cli(fx, ["employers", "block", "Third"], 1).err, /queue is busy/);
   if (process.platform === "linux") {
     // A sandbox counts its processes on its own: a number unknown here says nothing about one inside.
     held({ pid: gone, pids: readlinkSync("/proc/self/ns/pid").replace(/\d+/, "1") });

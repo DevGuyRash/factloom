@@ -2,7 +2,7 @@
 // a batch is complete, and the person's usage limit pauses it between batches.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { answerEssentials, makeFixture, REAL_ROOT, verifyFixtureApplication } from "./helpers/fixture.ts";
@@ -138,11 +138,13 @@ test("a limit of applications a day stops the batch it is reached in, and every 
 }));
 
 test("a usage limit nothing can check is said, not passed over", fixture((_fx, cli) => {
-  for (const [said, limits] of [["60", 0], ["Keep 30% free for me", 0], ["half of my allowance", 0], ["2 hours a day", 0], ["none", null], ["25 applications daily", null], ["25/day", null]] as const) {
+  for (const [said, limits] of [["60", 0], ["Keep 30% free for me", 0], ["half of my allowance", 0], ["2 hours a day", 0], ["keep 30% free and 2 per day", 0], ["none", null], ["60% and 25 a day", null], ["25 applications daily", null], ["25/day", null]] as const) {
     const recorded = answer(cli, "prefs.usage-limit", said).out;
     if (limits === null) assert.doesNotMatch(recorded, /cannot read/, said);
     else assert.match(recorded, /sets a limit the commands cannot read/, said);
   }
+  answer(cli, "prefs.usage-limit", "No limit on tokens, but 0 applications per day");
+  assert.match(cli(["run", "start", "--worker", "chrome"], 1).err, /limit of 0 applications a day is reached/);
   answer(cli, "prefs.usage-limit", "sixty percent");
   assert.match(cli(["run", "start", "--worker", "chrome"]).err, /sets a limit the commands cannot read/);
 }));
@@ -166,6 +168,7 @@ test("the day's summary stays due until a batch has sent it", fixture((_fx, cli)
   assert.match(brief(), /the day's summary has not gone out/);
   assert.match(brief(), /the day's summary has not gone out/, "a batch that ended without sending it leaves it to the next");
   for (const note of ["mail checked", "daily summary: 3 submitted"]) cli(["run", "log", "--kind", "note", note, "--worker", "chrome"]);
+  assert.match(cli(["run", "log", "--kind", "note", "daily summary: 3 submitted", "--worker", "brave"], 1).err, /the day's summary went out already \(.*_chrome\.md\): send no other/);
   const after = brief();
   assert.doesNotMatch(after, /summary has not gone out/);
   assert.match(after, /mail: last checked /);
@@ -181,6 +184,12 @@ test("a batch that was closed hands out nothing more, and what is recorded after
   cli(["app", "hold", inHand, "--reason", "the page fails", "--tried", "reloaded it", "--kind", "site", "--worker", "chrome"]);
   const log = readFileSync(runLog(fx), "utf8");
   assert.match(log, /status: finished[\s\S]*\[held\] acme/);
+  assert.match(cli(["queue", "next", "--worker", "chrome"]).out, /this batch has ended/);
+  // The same past midnight, where the day's log is a new one.
+  const today = runLog(fx), yesterday = today.replace(/\d{4}-\d{2}-\d{2}/, new Date(Date.now() - 86400000).toLocaleDateString("en-CA"));
+  renameSync(today, yesterday);
+  cli(["run", "log", "--kind", "note", "read the mail", "--worker", "chrome"]);
+  assert.equal(readdirSync(join(fx.root, PERSON, "runs")).filter((f) => f.endsWith(".md")).length, 2);
   assert.match(cli(["queue", "next", "--worker", "chrome"]).out, /this batch has ended/);
   cli(["run", "start", "--worker", "chrome"]);
   assert.match(cli(["queue", "next", "--worker", "chrome"]).out, /beta/);
@@ -246,6 +255,28 @@ test("a worker with its own part of the search gets only that, answers with its 
   cli(["score", dir, "--resume", "accounts"]);
   cli(["app", "submitting", dir, "--no-tailor", "no resume field", "--no-letter", "no field for it", "--worker", "brave"]);
   cli(["app", "submit", dir, "--confirmation", "Thank you", "--worker", "brave"]);
+
+  // It works both ways, for postings and for applications ruled out before they were sent.
+  assert.match(skip("ledger", "chrome"), /^skipped /);
+  assert.match(cli(["queue", "add", "--url", "https://jobs.example/ledger", "--company", "ledger", "--role", "Clerk", "--worker", "brave"]).out, /^queued /);
+  const ruledOut = cli(["app", "new", "--company", "Delta", "--role", "Engineer", "--url", "https://jobs.example/delta", "--worker", "brave"]).out.trim();
+  cli(["app", "skip", ruledOut, "--reason", "not this kind of role", "--worker", "brave"]);
+  assert.match(cli(["queue", "add", "--url", "https://jobs.example/delta", "--worker", "chrome"]).out, /never sent, so if it fits this one's, app reopen \S+delta/);
+  assert.match(cli(["app", "new", "--company", "Delta", "--role", "Engineer", "--url", "https://jobs.example/delta", "--worker", "chrome"], 1).err, /never sent, so if it fits this one's, app reopen/);
+  verifyFixtureApplication(fx.root, ruledOut);
+  cli(["app", "reopen", ruledOut, "--reason", "an engineering role", "--worker", "chrome"]);
+  const handed = (worker: string) => cli(["queue", "start", ruledOut, "--worker", worker]) && cli(["queue", "next", "--count", "9", "--worker", worker]).out;
+  assert.match(handed("chrome"), /jobs\.example\/delta/);
+  // Once an application has its resume, that says whose it is, whoever found the posting.
+  cli(["score", ruledOut, "--fit", "must_haves=3/4", "--resume", "accounts"]);
+  const claims = readFileSync(join(fx.root, PERSON, "queue.md"), "utf8");
+  fx.write(`${PERSON}/queue.md`, claims.replace(/claimed: .*/g, 'claimed: "2026-01-01T00:00:00.000Z"'));
+  assert.match(cli(["queue", "next", "--count", "9", "--worker", "brave"]).out, /jobs\.example\/delta/);
+  // A claim that has lapsed is still its finder's to judge.
+  cli(["queue", "add", "--url", "https://jobs.example/lapsed", "--company", "Echo", "--role", "Clerk", "--worker", "brave"]);
+  cli(["queue", "start", "https://jobs.example/lapsed", "--worker", "brave"]);
+  fx.write(`${PERSON}/queue.md`, readFileSync(join(fx.root, PERSON, "queue.md"), "utf8").replace(/claimed: .*/g, 'claimed: "2026-01-01T00:00:00.000Z"'));
+  assert.match(skip("lapsed", "chrome"), /not skipped: it is worker brave's to judge/);
 
   // Once every resume has a worker of its own, what names none is anyone's.
   cli(["worker", "set", "chrome", "--resumes", "engineer"]);
