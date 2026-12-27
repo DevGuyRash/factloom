@@ -15,7 +15,8 @@ import { addInboxEntry } from "../lib/inbox.ts";
 import { anyActiveRun, workerOf } from "../lib/runlog.ts";
 import { approvalPassages } from "../lib/standing.ts";
 import { similarity } from "../lib/text.ts";
-import { sessionAnswers } from "../lib/workers.ts";
+import { unclearLimit } from "../lib/usage.ts";
+import { loadWorker, sessionAnswers } from "../lib/workers.ts";
 import { freeHold } from "../lib/worklist.ts";
 import { POLICIES } from "../lib/schema.ts";
 
@@ -101,15 +102,30 @@ export function writeSessionAnswers(person: string, fresh = false): { count: num
   });
 }
 
+/** Keeps how a form worded a question with the answer already there, so the next form's wording finds it; the answer stays as it is. */
+function keepWording(person: string, id: string, seen: string): number {
+  return withAnswersLock(person, () => {
+    const path = sessionAnswersPath(person), current = loadAnswers(path).get(id) ?? loadKeptAnswers(person).get(id);
+    if (!current?.answer) {
+      console.error(`${id} has no answer to keep this wording with: onboarding answer ${id} "<answer>" --seen "${seen}"`);
+      return 1;
+    }
+    upsert(path, sessionHeader(person), formatAnswer({ ...current, phrasings: unionPhrasings(current.phrasings, [seen]) }), id);
+    console.log(`${id}: wording kept`);
+    return 0;
+  });
+}
+
 /**
  * Session onboarding helper. `onboarding` lists saved answers and the core questions still open, essential ones first;
  * `onboarding start` writes the session-answers file from the saved answers;
- * `onboarding answer <id> <text>` records an answer for this session (and `--save` keeps it).
+ * `onboarding answer <id> <text>` records an answer for this session (and `--save` keeps it); with `--seen` and no
+ * text it keeps a form's wording with the answer that is there.
  */
 const command: Command = {
   name: "onboarding",
   summary: "Show open core questions, start the session-answers file, record answers",
-  usage: 'resumes onboarding [--person p] | onboarding start [--fresh] [--person p] | onboarding find "<question as asked>" ["<another>" ...] [--worker w] [--person p] | onboarding answer <catalog-id> <answer> [--seen "<question as asked>"] [--ask "<question for any employer>"] [--notes <text>] [--policy auto|confirm|ask|person] [--grants yes|no] [--free-text] [--save] [--person p]',
+  usage: 'resumes onboarding [--person p] | onboarding start [--fresh] [--person p] | onboarding find "<question as asked>" ["<another>" ...] [--worker w] [--person p] | onboarding answer <catalog-id> --seen "<question as asked>" [--person p] | onboarding answer <catalog-id> <answer> [--seen "<question as asked>"] [--ask "<question for any employer>"] [--notes <text>] [--policy auto|confirm|ask|person] [--grants yes|no] [--free-text] [--save] [--person p]',
   run(argv) {
     const a = parseArgs(argv, ["save", "fresh", "free-text"]);
     const person = resolvePerson(flag(a, "person"));
@@ -133,8 +149,8 @@ const command: Command = {
     }
     if (sub === "find") {
       // The catalog entries a form's question most likely is, with this session's answer: no reading 400 lines.
-      // Several quoted questions are looked up together; words without quotes are one question.
-      const given = a._.slice(1), questions = given.length > 1 && given.every((q) => /\s/.test(q.trim())) ? given : [given.join(" ")];
+      // Several quoted questions are looked up together, one-word labels among them; words without quotes are one question.
+      const given = a._.slice(1), questions = given.length > 1 && (given.some((q) => /\s/.test(q.trim())) || given.every((q) => /^\p{Lu}/u.test(q))) ? given : [given.join(" ")];
       if (!questions[0]) throw new Error('onboarding find needs "<question as asked>"');
       const session = sessionAnswers(person, undefined, workerOf(flag(a, "worker"))), saved = loadAnswers(savedPath), { answers: kept, privateIds } = privateState;
       const words = (s: string) => s.replace(/[._<>-]/g, " ");
@@ -158,11 +174,11 @@ const command: Command = {
         .sort((x, y) => y.s - x.s || Number(y.exact) - Number(x.exact))
         .slice(0, 5);
       for (const asked of questions) {
-        const ranked = rank(asked), [first, second] = ranked;
+        const ranked = rank(asked), [first, second] = ranked, exact = ranked.filter((r) => r.exact);
         // A clear match stands alone; the runners-up are shown while the choice is open.
-        const clear = first?.exact || (first?.s >= 0.6 && first.s - (second?.s ?? 0) >= 0.2);
+        const clear = first?.s >= 0.6 && first.s - (second?.s ?? 0) >= 0.2 ? [first] : null;
         if (questions.length > 1) console.log(`"${asked}"`);
-        for (const { e, s } of clear ? [first] : ranked) {
+        for (const { e, s } of exact.length ? exact : clear ?? ranked) {
           const current = session.get(e.id), ordinary = saved.get(e.id), local = kept.get(e.id);
           const usePrivate = privateAnswerApplies(local, ordinary);
           const record = current ?? (usePrivate ? local.record : ordinary), answer = record?.answer;
@@ -177,12 +193,18 @@ const command: Command = {
     }
     if (sub === "answer") {
       const [, id, ...words] = a._;
+      if (id && !words.length && flag(a, "seen")?.trim()) return keepWording(person, id, flag(a, "seen")!.trim());
       if (!id || !words.length) { console.error(command.usage); return 2; }
       // One skill's years (experience.years.python) follow the catalog's experience.years.<skill> entry.
       const entry = catalogEntry(catalog, id);
       const policy = (flag(a, "policy") ?? entry?.policy ?? "confirm") as Policy;
       if (!POLICIES.includes(policy)) { console.error(`policy must be one of ${POLICIES.join(", ")}`); return 2; }
       const seen = flag(a, "seen")?.trim();
+      const worker = workerOf(flag(a, "worker"));
+      if (loadWorker(person, worker)?.data.answers?.[id] !== undefined) {
+        console.error(`worker ${worker} has its own answer to ${id}, and this would change every other worker's: change its own with worker set ${worker} --answer ${id}="...", or keep a form's wording with onboarding answer ${id} --seen "..."`);
+        return 2;
+      }
       const answer = words.join(" ");
       // Leave to act is recorded as a yes or no beside the person's words, never read out of them later.
       const said = flag(a, "grants")?.toLowerCase();
@@ -259,6 +281,8 @@ const command: Command = {
       });
       if (keepPrivate) console.log(`${id}: answered privately (read it from ${rel(has(a, "save") ? privatePath : sessionPath)})`);
       else console.log(`${id}: ${answer}${has(a, "save") ? " (saved)" : ""}${notes ? `\n  notes: ${notes}` : ""}`);
+      const unread = id === "prefs.usage-limit" ? unclearLimit(answer) : null;
+      if (unread) console.log(`note: ${unread}`);
       // An account needs a password from somewhere, and a run nobody attends cannot ask for it later.
       if (id === "accounts.handling" && grants) {
         if (!/password manager|session password/i.test(answer)) console.log("note: this names no source for passwords: ask whether they come from the person's password manager or a session password, and record the answer with it");
@@ -269,11 +293,11 @@ const command: Command = {
       // (`app hold --unsettled`, `--refused`) is freed only when the answer changed.
       const apps = listApplications(person);
       const waiting = apps.filter((x) => x.record?.status === "blocked" && waitsOn(x.record) === id);
-      if (changed && settles(id, given)) for (const x of waiting) if (x.record!.hold_unsettled || x.record!.hold_refused) freeHold(x);
+      if (changed && settles(id, given)) for (const x of waiting) if (x.record!.hold_unsettled || x.record!.hold_refused) freeHold(person, x, id);
       const freed = settles(id, given) ? waiting.filter((x) => changed || !(x.record!.hold_unsettled || x.record!.hold_refused)) : [];
       if (freed.length) console.log(`frees ${freed.length} held application(s) waiting on ${id}; queue next hands them out: ${freed.slice(0, 5).map((x) => x.name).join(", ")}${freed.length > 5 ? `, and ${freed.length - 5} more` : ""}`);
       const pendingOn = settles(id, given) ? apps.filter((x) => x.record?.status === "submitted" && x.record.pending && x.record.pending_waits_on === id && (changed || !(x.record.pending_unsettled || x.record.pending_refused))) : [];
-      for (const x of pendingOn) if (x.record!.pending_unsettled || x.record!.pending_refused) freeHold(x);
+      for (const x of pendingOn) if (x.record!.pending_unsettled || x.record!.pending_refused) freeHold(person, x, id);
       if (pendingOn.length) console.log(`sent applications with a step waiting on ${id}: ${pendingOn.map((x) => x.name).join(", ")} (queue next hands them out too)`);
       // What the earlier answer ruled out, to screen again when the new one widens it.
       const ruledOut = skipsByRule(person).get(id);

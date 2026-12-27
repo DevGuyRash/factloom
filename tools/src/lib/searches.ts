@@ -5,7 +5,7 @@ import { findOne, personDir, repoRoot, stamp, today } from "./repo.ts";
 
 export { stamp };
 import { FILE_NAMES } from "./schema.ts";
-import { loadWorker, resumesOf } from "./workers.ts";
+import { finder, partOf } from "./workers.ts";
 
 export type SearchItem = {
   id: string; variant?: string; site?: string; url: string; query?: string; filters?: string;
@@ -31,8 +31,8 @@ type Pass = { pass_started?: string; pass_ran?: string[]; pass_new?: number; las
 export type SearchScope = { takes: (s: SearchItem) => boolean; pass: (doc: SearchesDoc) => Pass };
 const EVERYONE: SearchScope = { takes: () => true, pass: (doc) => doc };
 export function searchScope(person: string, worker: string | undefined, root = repoRoot()): SearchScope {
-  const mine = resumesOf(person, worker, root), own = loadWorker(person, worker, root)?.data;
-  return { takes: (s) => mine(s.variant), pass: own?.resumes ? (doc) => ((doc.worker_passes ??= {})[own.worker] ??= {}) : (doc) => doc };
+  const mine = partOf(person, worker, root), own = finder(person, worker, root);
+  return { takes: (s) => mine({ resume: s.variant }), pass: own ? (doc) => ((doc.worker_passes ??= {})[own] ??= {}) : (doc) => doc };
 }
 
 const BODY = "\n# Saved searches\n\nOne for each target title on each job site. `resumes searches next` suggests the next ones, the ones run longest ago first; `searches mark` records each run and counts the pass; `every_days` says when one is due again between sessions. Managed by `resumes searches`.\n";

@@ -1,8 +1,8 @@
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { flag, parseArgs } from "./args.ts";
 import type { Command } from "./command.ts";
-import { peek, readDoc, writeDoc } from "./frontmatter.ts";
+import { peek, readDoc, writeDoc, writeText } from "./frontmatter.ts";
 import { withFileLock } from "./lock.ts";
 import { findDuplicate, listApplications, wasSent, type Application, type DuplicateMatch, type Record_ } from "./applications.ts";
 import { findEmployer, loadEmployers } from "./employers.ts";
@@ -12,6 +12,7 @@ import { findOne, personDir, repoRoot, resolvePerson, today } from "./repo.ts";
 import { FILE_NAMES, QUEUE_STATUS } from "./schema.ts";
 import { scamBlocked } from "./scam.ts";
 import { normalizeUrl, postingLinkKeys } from "./text.ts";
+import { finder, partOf } from "./workers.ts";
 
 export type QueueStatus = (typeof QUEUE_STATUS)[number];
 export type QueueItem = {
@@ -118,7 +119,10 @@ export function moveFinished(person: string, root = repoRoot()): number {
       months.set(month, `${months.get(month) ?? ""}${JSON.stringify(item)}\n`);
     }
     mkdirSync(finishedDir(person, root), { recursive: true });
-    for (const [month, lines] of months) appendFileSync(join(finishedDir(person, root), `${month}.jsonl`), lines);
+    for (const [month, lines] of months) {
+      const path = join(finishedDir(person, root), `${month}.jsonl`);
+      writeText(path, (existsSync(path) ? readFileSync(path, "utf8") : "") + lines);
+    }
     saveQueue(person, items.filter((i) => i.status !== "done"), root);
     return done.length;
   });
@@ -217,7 +221,8 @@ export type AddResult = { added: boolean; reason?: "queued" | "applied"; item?: 
 
 /**
  * Adds a posting unless it is already queued or already applied for (the same link, or the same requisition).
- * A posting whose company and title only resemble an earlier application is added, with `match` naming it.
+ * A posting whose company and title only resemble an earlier application is added, with `match` naming it. One that a
+ * worker with its own part ruled out was judged for that part only, so another worker may still add it.
  */
 export function enqueue(person: string, item: Omit<QueueItem, "found" | "status"> & Partial<Pick<QueueItem, "found" | "status">>, root = repoRoot(), apps = listApplications(person, root)): AddResult {
   return withQueueLock(person, root, () => enqueueUnlocked(person, item, root, apps));
@@ -228,12 +233,45 @@ function enqueueUnlocked(person: string, item: Omit<QueueItem, "found" | "status
   const keys = postingLinkKeys(item);
   const same = (i: QueueItem) => postingLinkKeys(i).some((key) => keys.includes(key));
   const existing = items.find(same) ?? loadFinished(person, root).find(same);
-  if (existing) return { added: false, reason: "queued", item: existing };
+  const judged = existing?.outcome === "skipped" && !existing.application && existing.for !== undefined && existing.for !== item.for;
+  if (existing && !judged) return { added: false, reason: "queued", item: existing };
   const match = findDuplicate(person, { company: item.company, role: item.role, url: item.url, source: item.source }, root, apps);
   if (match && match.by !== "title") return { added: false, reason: "applied", match };
   const next: QueueItem = { found: today(), status: "queued", ...item, url: item.url };
-  saveQueue(person, [...items, next], root);
+  saveQueue(person, [...items.filter((i) => i !== existing), next], root);
   return { added: true, item: next, ...(match ? { match } : {}) };
+}
+
+export type Skip = { url: string; company?: string; role?: string; source?: string; reason: string; rule?: string };
+
+/**
+ * Rules postings out, all in one pass over the queue; returns for each why it was left alone, or null when it is
+ * skipped now. What another worker has in hand or was given is theirs to judge.
+ */
+export function skipPostings(person: string, skips: Skip[], worker: string | undefined, root = repoRoot()): (string | null)[] {
+  const apps = listApplications(person, root);
+  return withQueueLock(person, root, () => {
+    const { items } = loadQueue(person, root), byLink = new Map<string, QueueItem>();
+    const known = (item: QueueItem) => postingLinkKeys(item).forEach((key) => byLink.set(key, item));
+    [...loadFinished(person, root), ...items].forEach(known);
+    const lease = loadPipelineConfig(root).queue_lease_minutes, mine = partOf(person, worker, root), found = finder(person, worker, root);
+    const left = skips.map((s) => {
+      const item = postingLinkKeys(s).map((key) => byLink.get(key)).find(Boolean);
+      if (item?.status === "done") return `already ${item.outcome ?? "done"}`;
+      const claim = item && heldClaim(item, worker, lease);
+      if (claim) return `${claim.worker ? `worker ${claim.worker}` : "the unnamed worker"} is working it`;
+      if (item?.status === "queued" && !mine(item)) return item.for ? `it is worker ${item.for}'s to judge` : "it is for the workers without a part of their own";
+      const match = item ? null : findDuplicate(person, { company: s.company, role: s.role, url: s.url, source: s.source }, root, apps);
+      if (match && match.by !== "title") return `already applied for, same ${match.by}: ${match.app.name}`;
+      const next = withoutUndefined({ found: today(), url: s.url, company: s.company, role: s.role, source: s.source, for: found, ...item, status: "done", outcome: "skipped", note: s.reason, rule: s.rule ?? item?.rule });
+      if (item) items[items.indexOf(item)] = next;
+      else items.push(next);
+      known(next);
+      return null;
+    });
+    if (left.includes(null)) saveQueue(person, items, root);
+    return left;
+  });
 }
 
 const outcomeOf = (r: Record_) => (r.status === "blocked" ? "held" : wasSent(r) ? "submitted" : r.status);

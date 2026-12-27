@@ -2,7 +2,7 @@
 // killed blocks nobody, and what is finished stays known without slowing every step.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, readlinkSync, rmSync, utimesSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -92,12 +92,58 @@ test("a submission recorded while the records are busy changes nothing, so it ca
   assert.match(read(fx, `${dir}/record.md`), /^status: submitted$/m);
 }));
 
+test("two workers that capture the same opening at the same moment make one application", withFixture(async (fx) => {
+  const lock = fx.write(`${PERSON}/.queue.local.lock`, JSON.stringify({ host: hostname(), pid: process.pid, started: new Date().toISOString() }));
+  const running = together(fx, [["chrome", "Data Analyst"], ["brave", "Reporting Specialist"]].map(([worker, role]) =>
+    ["app", "new", "--company", "Acme", "--role", role, "--requisition", "REQ-7", "--url", `https://${worker}.example/7`, "--worker", worker, "--person", "pat-lee"]));
+  await new Promise((done) => setTimeout(done, 2500));
+  rmSync(lock);
+  const results = await running;
+  assert.deepEqual(results.map((r) => r.code).sort(), [0, 1], JSON.stringify(results));
+  assert.match(results.find((r) => r.code === 1)!.err, /same requisition|captured .* a moment ago/);
+  assert.equal(readdirSync(join(fx.root, PERSON, "applications")).length, 1);
+}));
+
+test("an answer that frees a hold leaves alone what another worker recorded meanwhile", withFixture(async (fx) => {
+  const dir = capture(fx, "acme");
+  cli(fx, ["onboarding", "answer", "availability.start", "In a month"]);
+  cli(fx, ["app", "hold", dir, "--reason", "asks for a date", "--tried", "the form", "--kind", "answer", "--waits", "availability.start", "--unsettled", "wants an exact date"]);
+  const lock = fx.write(`${PERSON}/.queue.local.lock`, JSON.stringify({ host: hostname(), pid: process.pid, started: new Date().toISOString() }));
+  const running = together(fx, [["onboarding", "answer", "availability.start", "On 1 March", "--person", "pat-lee"]]);
+  await new Promise((done) => setTimeout(done, 2500));
+  fx.write(`${dir}/record.md`, read(fx, `${dir}/record.md`).replace("status: blocked", "status: submitted\napplied: 2026-02-01"));
+  rmSync(lock);
+  assert.deepEqual((await running).map((r) => r.code), [0]);
+  assert.match(read(fx, `${dir}/record.md`), /status: submitted\napplied: 2026-02-01/);
+}));
+
+test("a posting is skipped once, and not while another worker has it in hand", withFixture((fx) => {
+  const url = "https://jobs.example/acme", skip = (worker: string) => cli(fx, ["queue", "skip", "--url", url, "--company", "Acme", "--role", "Analyst", "--reason", "too far", "--worker", worker]).out;
+  for (const worker of ["chrome", "brave"]) cli(fx, ["run", "start", "--worker", worker]);
+  cli(fx, ["queue", "add", "--url", url, "--company", "Acme", "--role", "Analyst"]);
+  cli(fx, ["queue", "start", url, "--worker", "chrome"]);
+  assert.match(skip("brave"), /not skipped: worker chrome is working it/);
+  assert.match(skip("chrome"), /^skipped /);
+  assert.match(skip("brave"), /not skipped: already skipped/);
+  assert.match(cli(fx, ["run", "end", "--worker", "chrome"]).out, /1 skipped/);
+  assert.match(cli(fx, ["run", "end", "--worker", "brave"]).out, /0 skipped/);
+}));
+
 test("the lock of a command that was killed is cleared, and one that may still be held is not", withFixture((fx) => {
   const gone = spawnSync(process.execPath, ["--version"]).pid, lock = `${PERSON}/.queue.local.lock`;
   const held = (owner: Record<string, unknown>) => fx.write(lock, JSON.stringify({ host: hostname(), started: new Date().toISOString(), ...owner }));
   held({ pid: gone });
   cli(fx, ["employers", "block", "First"]);
   assert.equal(existsSync(join(fx.root, lock)), false);
+  // Killed before it could write who it was, while taking the lock or while clearing another's.
+  const old = new Date(Date.now() - 120000);
+  for (const [path, owner] of [[lock, ""], [`${lock}.clearing`, JSON.stringify({ host: hostname(), started: new Date().toISOString(), pid: gone })]]) {
+    fx.write(lock, owner);
+    utimesSync(fx.write(path, ""), old, old);
+    if (owner) fx.write(lock, owner);
+    cli(fx, ["employers", "block", `After ${path}`]);
+    assert.equal(existsSync(join(fx.root, path)), false);
+  }
   held({ pid: process.pid });
   assert.match(cli(fx, ["employers", "block", "Second"], 1).err, /queue is busy/);
   if (process.platform === "linux") {
@@ -119,6 +165,11 @@ test("finished postings leave the queue when a run starts, and are still known, 
   assert.match(queue, /jobs\.example\/open/);
   assert.doesNotMatch(queue, /jobs\.example\/(?:old|sent)/);
   assert.deepEqual(readdirSync(join(fx.root, PERSON, "queue-finished")), ["2026-01.jsonl", "2026-02.jsonl"]);
+
+  // The privacy scan reads them where they went, as it does in the queue.
+  const kept = fx.write(`${PERSON}/queue-finished/2026-03.jsonl`, `${JSON.stringify({ url: url("x"), found: "2026-03-01", status: "done", outcome: "skipped", note: `write to ${["742", "Evergreen", "Terrace"].join(" ")}, Springfield` })}\n`);
+  assert.match(cli(fx, ["pii", kept], 1).out, /2026-03\.jsonl/);
+  rmSync(kept);
 
   assert.match(cli(fx, ["queue", "add", "--url", `${url("old")}?utm_source=mail`]).out, /not added: already queued \(done, skipped\)/);
   assert.match(cli(fx, ["queue", "list"]).out, /^1 queued, 0 stale .*, 2 done$/m);

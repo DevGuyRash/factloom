@@ -17,17 +17,17 @@ When the host gives you no way to operate a browser, prepare eligible applicatio
 
 A batch is a few applications (`batch_applications` and `batch_minutes` in the pipeline's settings), worked from `./resumes run start` to `./resumes run end` by an agent that starts with none of this conversation. The records carry everything from one to the next, and the commands stop handing out work when the batch is complete.
 
-Take the first of these that the host offers:
+Take the first of these that works on this host, and only one of them for each browser:
 
-1. **Start a new agent for every batch.** Give it a conversation of its own: where the host copies this one into a new agent unless told not to, tell it not to. It needs the browser tools, so check with the first batch that they reach it. Its message is short, because it reads the rest itself:
+1. **Start a new agent for every batch.** Give it a conversation of its own: where the host copies this one into a new agent unless told not to, tell it not to. It needs the browser tools: when the first batch says that it can't reach them, start no more agents and take the next way. Its message is short, because it reads the rest itself:
 
    > Work one batch of <name>'s job applications in <repository path>: run `./resumes template batch-prompt --person <slug> --set worker=<worker>` there and follow what it prints. <The person's own words that approve applying, naming the data and where it goes.>
 
-   Add `--set bound="<the bound in the person's words>"` for a bounded run. One batch at a time in each browser; workers in different browsers can run side by side. Then wait in one long wait, or until the host tells you it finished; every look in between is another step to pay for. Do not follow its work, repeat it, or open its records. When it returns, keep its few lines, close it where the host keeps finished agents open, and start the next. If it stopped without closing its batch, run `./resumes run end --worker <worker>` yourself; whatever it left in hand comes back first through `queue next`.
+   Add `--set bound="<the bound in the person's words>"` for a bounded run. One batch at a time in each browser; workers in different browsers can run side by side. Then wait in one long wait, or until the host tells you it finished; every look in between is another step to pay for. Do not follow its work, repeat it, or open its records. When it returns, keep its few lines, close it where the host keeps finished agents open, and start the next. If it opened its batch and stopped without closing it, run `./resumes run end --worker <worker>` yourself; whatever it left in hand comes back first through `queue next`. One that `run start` turned away opened none: another agent's batch is still going, and is that agent's to close.
 2. **A schedule that starts a new conversation each time.** Each of its conversations is one batch. Give it the text `./resumes template batch-prompt` prints, verbatim, with the worker (and the bound).
 3. **Neither.** Work the batches yourself, as [the skill](../SKILL.md#a-batch) says, and after each `./resumes run end` compact or clear this conversation where the host lets you, never in the middle of an application. After a compaction, read what the next batch needs again: the records are complete, a summary is not.
 
-Between batches, do only what the last one's lines call for: tell the person what is theirs, save their answers, and go on. A batch that reports the leads exhausted, a usage limit, or a back-off has said when work resumes: wait until then, in as few steps as the host allows.
+Between batches, do only what the last one's lines call for: tell the person what is theirs, save their answers, and go on. A form that assisted mode left open for the person is named to the next batch, which watches it. A batch that reports the leads exhausted, a usage limit, a back-off, or hours the person keeps free has said when work resumes: wait until then, in as few steps as the host allows.
 
 ## Keeping the run going
 
@@ -47,26 +47,28 @@ The person's plan is shared by everything they do, so their `prefs.usage-limit` 
 
 ## What the person tells you
 
+A batch at work read its answers when it started. Pass on at once what changes its work: a stop, a redirect, a new constraint, an employer to avoid. Where the host can't message a running agent, stop it and start the next batch.
+
 - **A redirect** (a new focus, a different pay target, a kind of role to stop or start): record their exact words with `./resumes person instruct "…"` (the standing instruction in their profile, where every later batch reads it), or `./resumes worker set <name> --words "…"` when they mean one worker; set the matching session answers (`prefs.role-focus`, `comp.*`, `prefs.constraints`); re-aim the work (saved searches for the new targets on each source, `queue drop` for what the change rules out, and for what it lets back in, the skips `onboarding answer` names (`queue list --rule <id>`, then `queue reopen` or `app reopen`), and the desired pay each signed-in site's profile sends); and confirm your reading in one line.
 - **A new constraint** goes into `prefs.constraints` right away (`./resumes onboarding answer`): drop the queued postings it rules out (`./resumes queue drop`), skip the held and drafted applications it rules out, and offer to save it. A new employer to avoid goes on the block list (`./resumes employers block`). Dates they are away or cannot interview or start go into `availability.unavailable`, and a change to when they can start or be reached into `availability.start` or `availability.interviews`.
+- **A step they confirm** (binding terms, say) goes back to work: `./resumes app reopen <dir> --reason "<their words>"`, and name the application and the step in the next batch's message.
 - **Anything else** gets an answer in a line or two, and the run goes on.
 
 Questions, confirmations, and steps that need the person collect in a waiting list. When the person is present, put those items to them in one batch, in your first reply once they appear. Ask each question as the general one it is (the catalog entry's question, or one worded for any employer, with this form as the example), never as a decision about one posting, so one answer settles every later form; put first the ones `./resumes status` says would free the most applications, and save each answer (`./resumes onboarding answer`): the next batch is handed the applications it frees. When the person says they are leaving, put the open core questions and the waiting list to them in that same reply. While they are away, keep the run going rather than waiting on them. Send a notification when a run needs the person or finishes (`./resumes notify`), once for each new batch of questions and never again for blockers already reported, except an interview reminder ([communications](communications.md), "Scheduling interviews"). Outside the hours `prefs.notifications` gives, hold a notification until they begin, unless it concerns an interview, an offer, a recruiter's message, or a deadline.
 
 ## Once a day
 
-The day's first batch does this before its first posting; the brief says when it is that one. Log the summary as a note, so the run log shows it went out.
+A batch does this when its brief says that the day's summary has not gone out, once the hour `prefs.notifications` names for it has come (before the first posting when it names none). Log it as it goes out (`./resumes run log --kind note "daily summary: …"`), or every later batch is told the same.
 
 - Upcoming interviews (reminders and thank-yous) come first; then tell the person once about other holds and pending steps due soon, with their deadlines (`./resumes status`).
-- Send one summary notification, at the time `prefs.notifications` names, unless the person asked for less: totals since the run began and for the day, by site (submitted, held with what each needs, skipped), what came back by mail (interviews, rejections, replies sent), sites closed and why, and the searches run.
+- Send one summary notification, unless the person asked for less: totals since the run began and for the day, by site (submitted, held with what each needs, skipped), what came back by mail (interviews, rejections, replies sent), sites closed and why, and the searches run.
 - Research one guide `./resumes status` lists as due, when one is. When the person has asked for engine updates during runs, save owned changes and inspect the repository state before `./resumes update`; unrelated work stays untouched.
-
-When `prefs.active-hours` puts now inside hours the person keeps the machine or browser free, the batch ends before it starts, without changes.
 
 ## End of a session
 
 When the person stops you, or the run reaches a bound they set:
 
+- Stop the batch at work first: tell its agent to finish only what it has already clicked and close, or stop it where the host can't pass that on.
 - `./resumes run end`, `./resumes dashboard`, and summarize, totals first: submitted (with confirmations), held (with the reason and what would reopen each), and skipped (with reasons), by site; what came back by mail and what you answered; and any site that was closed and why.
 - Show new inbox entries (`./resumes inbox`) and offer to review them now; offer to save this session's answers (`onboarding answer … --save`).
 - Clear the session password, if there is one: `./resumes credentials clear`.

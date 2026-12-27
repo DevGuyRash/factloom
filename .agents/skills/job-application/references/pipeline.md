@@ -37,17 +37,20 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
 4. `resumes worker [list]` / `resumes worker set <name> [--browser "..."] [--resumes <variant,...>]
    [--answer <catalog-id>=<answer> ...] [--words "..."]` — what one worker applies for, when the person's
    browsers differ. A worker is one agent in one browser; `--worker` (or `RESUMES_WORKER`) names it on
-   every `run`, `queue`, `searches`, `app`, and `score` command. Workers applying for one person keep
+   every `run`, `queue`, `searches`, `app`, `score`, and `onboarding find` command. Workers applying for one person keep
    separate run logs while sharing the queue, records, and answers. One with its own part is handed only
    the searches and unfinished applications for its resumes, keeps its own search passes, uses its own
-   answers ahead of the shared ones, and the postings it finds are left to it. Workers without one take
-   whatever no other was given, and nobody can mark a resume as sent that is another worker's.
+   answers ahead of the shared ones, and the postings it finds are left to it. The rest, postings and
+   searches that name no resume included, is for the workers without one (for everyone, once every active
+   resume has a worker of its own). `queue skip` leaves alone what is another's to judge, and nobody can
+   mark a resume as sent that is another worker's.
    `worker remove <name>` takes the part away again.
 5. `resumes run start --worker <w> [--used <percent>] --person <p>` — opens a batch in the worker's run
    log for the day, `people/<p>/runs/<timestamp>_<w>.md`, and prints what stands since the last one.
    `queue next` and `searches next` hand out nothing more once `batch_applications` were submitted or
-   held in it, or `batch_minutes` have passed (0 turns a limit off); skipped postings do not count. It
-   refuses, and changes nothing, in three cases:
+   held in it, or `batch_minutes` have passed (0 turns a limit off); skipped postings do not count. They
+   stop too at the person's applications a day, which `app submitting` checks again, and after `run end`
+   until the next `run start`. It refuses, and changes nothing, in three cases:
    - The person's `prefs.usage-limit` is reached: it says when work resumes. The share of the plan used
      comes from the host where it shows it to commands, otherwise from `--used`.
    - The worker's open run log was written within `run_active_minutes`: another agent of that worker may

@@ -62,7 +62,7 @@ test("verifying one route never renews another: each is trusted from its own ver
 test("run start prints a brief, and says when the person's answers changed since the last batch", fixture((_fx, cli) => {
   const first = cli(["run", "start", "--worker", "chrome"]);
   assert.match(first.out.trim(), /^people\/pat-lee\/runs\/\S+_chrome\.md$/, "stdout stays the run log's path");
-  assert.match(first.err, /since the last batch:\n  first: nothing can be sent until consent\.standing-approval is answered; ask for it first\n  this is the day's first batch: the daily steps [^\n]*\n  queue 0 open; searches due 0; to work again now 0 of 0 held;/);
+  assert.match(first.err, /since the last batch:\n  first: nothing can be sent until consent\.standing-approval is answered; ask for it first\n  the day's summary has not gone out: once its hour has come, the daily steps [^\n]*\n  queue 0 open; searches due 0; to work again now 0 of 0 held;/);
   cli(["run", "end", "--worker", "chrome"]);
   cli(["onboarding", "answer", "comp.minimum", "$70,000"]);
   assert.match(cli(["run", "start", "--worker", "chrome"]).err, /the person's answers changed since the last batch: read people\/pat-lee\/session\.local\.md/);

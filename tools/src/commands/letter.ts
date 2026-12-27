@@ -11,7 +11,7 @@ import type { TextRun } from "docx";
 import { letterProblems } from "../checks/cover-letter-lint.ts";
 import type { Command } from "../lib/command.ts";
 import { parse } from "../lib/frontmatter.ts";
-import { findOne, personOf, repoRoot } from "../lib/repo.ts";
+import { findOne, pathGiven, personOf, repoRoot } from "../lib/repo.ts";
 import { calendarDate } from "../lib/when.ts";
 import type { Contact } from "../render/docx.ts";
 import { findDocInDir, loadVariant, variantPath } from "../render/spec.ts";
@@ -54,7 +54,7 @@ function letterTheme(letter: Record<string, unknown>, record: Record<string, unk
 
 /** Renders one cover letter; returns the written file paths (docx, and pdf when available). */
 export async function buildLetter(letterPath: string, root = repoRoot()): Promise<string[]> {
-  const abs = resolve(letterPath);
+  const abs = pathGiven(letterPath, root);
   const { data: letter, body } = readFrontmatter(abs);
   const { person, dir } = personOf(abs);
   if (letter.person && letter.person !== person) throw new Error(`${abs}: person ${String(letter.person)} does not match its directory ${person}`);

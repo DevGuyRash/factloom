@@ -196,7 +196,7 @@ export function scanLine(line: string): { kind: string; match: string }[] {
 }
 
 /** Extensions `resumes pii` reads as plain text (docx is handled separately, via extraction). */
-export const SCAN_TEXT_EXTENSIONS = [".md", ".txt", ".yaml", ".yml", ".json", ".ts", ".csv"];
+export const SCAN_TEXT_EXTENSIONS = [".md", ".txt", ".yaml", ".yml", ".json", ".jsonl", ".ts", ".csv"];
 
 function walkAll(dir: string): string[] {
   const out: string[] = [];

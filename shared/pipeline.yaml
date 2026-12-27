@@ -19,10 +19,11 @@ hours_per_year: 2080
 guide_research_days: 90
 
 # `run start` refuses while the worker's newest run log still running was written to within this many minutes:
-# another activation of that worker (a scheduled one that has not finished) is at work in its browser.
+# another activation of that worker (a scheduled one that has not finished) is at work in its browser. The commands of a
+# batch mark its log, but a long form is filled without any, so keep this as long as a batch (batch_minutes).
 # `run start --takeover` starts anyway. A run log quiet for longer is closed as abandoned. Each worker (one agent in
 # one browser, named with --worker) has its own run log, so workers in different browsers never refuse each other.
-run_active_minutes: 15
+run_active_minutes: 45
 
 # A batch is what one conversation works before a fresh one takes over: `queue next` and `searches next` stop handing out
 # work once this many applications were submitted or held since `run start`, or this many minutes have passed (0 turns a
@@ -32,8 +33,8 @@ run_active_minutes: 15
 batch_applications: 3
 batch_minutes: 45
 
-# After a pass over the saved searches that found nothing new, with nothing left to work, `run start` says to come back
-# this many minutes later: a batch that finds nothing still pays for its start.
+# Once a batch has logged the leads exhausted, and nothing is left to work, `run start` says to come back this many
+# minutes later: a batch that finds nothing still pays for its start.
 leads_rest_minutes: 120
 
 # A worker that logs the same capability failing (`run log --kind error --capability browser`) this many times in a

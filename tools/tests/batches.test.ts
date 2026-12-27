@@ -120,29 +120,78 @@ test("on a host that keeps its usage in files the limit is read there, with the 
   cli(["run", "start", "--worker", "chrome"], 0, env);
 }));
 
-test("a limit of applications a day holds on every host", fixture((fx, cli) => {
-  answer(cli, "prefs.usage-limit", "1 application a day");
+const submitting = (cli: Cli, dir: string, expected = 0) => cli(["app", "submitting", dir, "--no-tailor", "no resume here", "--no-letter", "no field for it", "--worker", "chrome"], expected);
+
+test("a limit of applications a day stops the batch it is reached in, and every worker, on every host", fixture((fx, cli) => {
+  answer(cli, "prefs.usage-limit", "no more than 1 job per day");
   answerEssentials(fx.root);
   cli(["run", "start", "--worker", "chrome"]);
-  const sent = capture(cli, "acme");
-  verifyFixtureApplication(fx.root, sent);
-  cli(["app", "submitting", sent, "--no-tailor", "no resume here", "--no-letter", "no field for it", "--worker", "chrome"]);
+  const [sent, ready] = ["acme", "beta"].map((name) => capture(cli, name));
+  for (const dir of [sent, ready]) verifyFixtureApplication(fx.root, dir);
+  submitting(cli, sent);
+  // A click that was never recorded may have been sent, so it takes the day's place already.
+  assert.match(submitting(cli, ready, 1).err, /their limit of 1 applications a day is reached \(prefs\.usage-limit\): do not send this one/);
   cli(["app", "submit", sent, "--confirmation", "Thank you", "--worker", "chrome"]);
+  assert.match(cli(["queue", "next", "--worker", "chrome"]).out, /their limit of 1 applications a day is reached/);
   cli(["run", "end", "--worker", "chrome"]);
-  assert.match(cli(["run", "start", "--worker", "chrome"], 1).err, /1 applications went out today and their limit is 1 a day; go on tomorrow/);
-  assert.match(cli(["run", "start", "--worker", "brave"], 1).err, /their limit is 1 a day/, "it is the person's, whichever worker applied");
+  for (const worker of ["chrome", "brave"]) assert.match(cli(["run", "start", "--worker", worker], 1).err, /limit of 1 applications a day is reached; go on tomorrow/, "it is the person's, whichever worker applied");
 }));
 
-test("after a pass that found nothing, a batch with nothing to work is told to come back later", fixture((_fx, cli) => {
+test("a usage limit nothing can check is said, not passed over", fixture((_fx, cli) => {
+  for (const [said, limits] of [["60", 0], ["Keep 30% free for me", 0], ["half of my allowance", 0], ["2 hours a day", 0], ["none", null], ["25 applications daily", null], ["25/day", null]] as const) {
+    const recorded = answer(cli, "prefs.usage-limit", said).out;
+    if (limits === null) assert.doesNotMatch(recorded, /cannot read/, said);
+    else assert.match(recorded, /sets a limit the commands cannot read/, said);
+  }
+  answer(cli, "prefs.usage-limit", "sixty percent");
+  assert.match(cli(["run", "start", "--worker", "chrome"]).err, /sets a limit the commands cannot read/);
+}));
+
+test("once the leads are exhausted, a batch with nothing to work is told when to come back", fixture((_fx, cli) => {
   cli(["searches", "add", "analyst", "--url", "https://jobs.example/search", "--site", "example", "--query", "analyst"]);
-  cli(["searches", "mark", "analyst", "--found", "10", "--new", "0"]);
-  assert.match(cli(["run", "start", "--worker", "chrome"]).err, /first: nothing is left to work, and the last pass over the searches found nothing new: [^\n]*run end now/);
-  cli(["run", "log", "--kind", "note", "mail checked", "--worker", "chrome"]);
-  cli(["run", "end", "--worker", "chrome"]);
+  cli(["run", "start", "--worker", "chrome"]);
+  cli(["searches", "mark", "analyst", "--found", "10", "--new", "0", "--worker", "chrome"]);
+  assert.doesNotMatch(cli(["run", "end", "--worker", "chrome"]).err, /worth starting after/, "an empty pass is where widening the search begins");
+  assert.doesNotMatch(cli(["run", "start", "--worker", "chrome"]).err, /nothing is left to work/);
+  cli(["run", "log", "--kind", "note", "leads exhausted", "--worker", "chrome"]);
+  assert.match(cli(["run", "end", "--worker", "chrome"]).err, /nothing is left to work: the next batch is worth starting after \d{4}-/);
+  assert.match(cli(["run", "start", "--worker", "chrome"]).err, /first: nothing is left to work, and the last batch found the leads exhausted: [^\n]*run end now/);
   queue(cli, ["acme"]);
-  const brief = cli(["run", "start", "--worker", "chrome"]).err;
-  assert.doesNotMatch(brief, /nothing is left to work|day's first batch/);
-  assert.match(brief, /mail: last checked /);
+  assert.match(cli(["run", "end", "--worker", "chrome"]).err, /left for the next batch: 1 to work/);
+  assert.doesNotMatch(cli(["run", "start", "--worker", "chrome"]).err, /nothing is left to work/);
+}));
+
+test("the day's summary stays due until a batch has sent it", fixture((_fx, cli) => {
+  const brief = () => { const { err } = cli(["run", "start", "--worker", "chrome"]); cli(["run", "end", "--worker", "chrome"]); return err; };
+  assert.match(brief(), /the day's summary has not gone out/);
+  assert.match(brief(), /the day's summary has not gone out/, "a batch that ended without sending it leaves it to the next");
+  for (const note of ["mail checked", "daily summary: 3 submitted"]) cli(["run", "log", "--kind", "note", note, "--worker", "chrome"]);
+  const after = brief();
+  assert.doesNotMatch(after, /summary has not gone out/);
+  assert.match(after, /mail: last checked /);
+}));
+
+test("a batch that was closed hands out nothing more, and what is recorded after it opens no new one", fixture((fx, cli) => {
+  queue(cli, ["acme", "beta"]);
+  assert.match(cli(["queue", "next", "--worker", "chrome"]).out, /acme|beta/, "without a batch the queue can be used freely");
+  cli(["run", "start", "--worker", "chrome"]);
+  const inHand = capture(cli, "acme");
+  cli(["run", "end", "--worker", "chrome"]);
+  assert.match(cli(["queue", "next", "--worker", "chrome"]).out, /this batch has ended: report and stop here/);
+  cli(["app", "hold", inHand, "--reason", "the page fails", "--tried", "reloaded it", "--kind", "site", "--worker", "chrome"]);
+  const log = readFileSync(runLog(fx), "utf8");
+  assert.match(log, /status: finished[\s\S]*\[held\] acme/);
+  assert.match(cli(["queue", "next", "--worker", "chrome"]).out, /this batch has ended/);
+  cli(["run", "start", "--worker", "chrome"]);
+  assert.match(cli(["queue", "next", "--worker", "chrome"]).out, /beta/);
+}));
+
+test("an employer the person blocks while an application is being filled is not sent to", fixture((fx, cli) => {
+  answerEssentials(fx.root);
+  const dir = capture(cli, "acme");
+  verifyFixtureApplication(fx.root, dir);
+  cli(["employers", "block", "acme", "--reason", "worked there"]);
+  assert.match(submitting(cli, dir, 1).err, /acme is on the person's block list now \(worked there\)/);
 }));
 
 const guide = (variant: string) => `---\ntype: resume-guide\nperson: pat-lee\nvariant: ${variant}\nstatus: approved\n---\n\n# ${variant}\n`;
@@ -171,10 +220,22 @@ test("a worker with its own part of the search gets only that, answers with its 
   assert.match(rest, /jobs\.example\/engineer/);
   assert.doesNotMatch(rest, /jobs\.example\/accounts/, "the others get the rest");
 
+  // What the others found, and what nobody chose a resume for, is not a worker's with a part of its own.
+  cli(["searches", "add", "any", "--url", "https://jobs.example/any", "--site", "example", "--query", "remote"]);
   cli(["queue", "add", "--url", "https://jobs.example/ap", "--company", "Acme", "--role", "Accounts Payable Clerk", "--worker", "brave"]);
   cli(["queue", "add", "--url", "https://jobs.example/dev", "--company", "Beta", "--role", "Engineer", "--worker", "chrome"]);
   assert.doesNotMatch(cli(["queue", "next", "--count", "9", "--worker", "chrome"]).out, /Accounts Payable/, "what one such worker found is left to it");
-  assert.match(cli(["queue", "next", "--count", "9", "--worker", "brave"]).out, /Accounts Payable/);
+  const own = cli(["queue", "next", "--count", "9", "--worker", "brave"]).out;
+  assert.match(own, /Accounts Payable/);
+  assert.doesNotMatch(own, /jobs\.example\/dev/, "what a worker without a part found is not this one's");
+  const skip = (name: string, worker: string) => cli(["queue", "skip", "--url", `https://jobs.example/${name}`, "--company", name, "--role", "Role", "--reason", "not this kind of role", "--worker", worker]).out;
+  assert.match(skip("dev", "brave"), /not skipped: it is for the workers without a part of their own/);
+  assert.match(skip("ap", "chrome"), /not skipped: it is worker brave's to judge/);
+  assert.doesNotMatch(cli(["searches", "next", "--count", "5", "--anyway", "to see them", "--worker", "brave"]).out, /jobs\.example\/any/);
+  assert.match(cli(["searches", "next", "--count", "5", "--anyway", "to see them", "--worker", "chrome"]).out, /jobs\.example\/any/);
+  // Ruled out for one part, a posting is still there for the others.
+  assert.match(skip("infra", "brave"), /^skipped /);
+  assert.match(cli(["queue", "add", "--url", "https://jobs.example/infra", "--company", "infra", "--role", "Engineer", "--worker", "chrome"]).out, /^queued /);
 
   const created = cli(["app", "new", "--company", "Acme", "--role", "Accounts Payable Clerk", "--url", "https://jobs.example/ap", "--worker", "brave"]);
   assert.match(created.err, /comp\.minimum: \$25 an hour/);
@@ -186,14 +247,40 @@ test("a worker with its own part of the search gets only that, answers with its 
   cli(["app", "submitting", dir, "--no-tailor", "no resume field", "--no-letter", "no field for it", "--worker", "brave"]);
   cli(["app", "submit", dir, "--confirmation", "Thank you", "--worker", "brave"]);
 
+  // Once every resume has a worker of its own, what names none is anyone's.
+  cli(["worker", "set", "chrome", "--resumes", "engineer"]);
+  assert.match(cli(["searches", "next", "--count", "5", "--anyway", "to see them", "--worker", "brave"]).out, /jobs\.example\/any/);
+  cli(["worker", "remove", "chrome"]);
+
   cli(["queue", "add", "--url", "https://jobs.example/ap2", "--company", "Gamma", "--role", "Billing Clerk", "--worker", "brave"]);
   cli(["worker", "remove", "brave"]);
   assert.match(cli(["queue", "next", "--count", "9", "--worker", "chrome"]).out, /Billing Clerk/, "without its worker, that work is anyone's");
 }));
 
+test("a worker's part holds no private answer, is removed by its name only, and never becomes everyone's", fixture((fx, cli) => {
+  fx.write(`${PERSON}/private.local.md`, "---\ntype: private\nperson: pat-lee\n---\n\n### comp.minimum\n- Answer: a private figure\n- Policy: confirm\n");
+  const refused = cli(["worker", "set", "brave", "--answer", "comp.minimum=another private figure"], 1);
+  assert.match(refused.err, /comp\.minimum is the same for every worker/);
+  assert.doesNotMatch(refused.out + refused.err, /private figure/);
+  assert.match(cli(["worker", "set", "brave", "--answer", "prefs.usage-limit=10%"], 1).err, /the same for every worker/);
+
+  const profile = readFileSync(join(fx.root, PERSON, "profile.md"), "utf8");
+  assert.match(cli(["worker", "remove", "../profile"], 1).err, /must be a short lowercase name/);
+  assert.equal(readFileSync(join(fx.root, PERSON, "profile.md"), "utf8"), profile);
+
+  cli(["onboarding", "start"]);
+  answer(cli, "availability.start", "Two weeks after an offer");
+  cli(["worker", "set", "brave", "--answer", "availability.start=Tomorrow"]);
+  const find = (worker: string) => cli(["onboarding", "find", "How soon can you begin", "--worker", worker]).out;
+  assert.match(cli(["onboarding", "answer", "availability.start", "Tomorrow", "--seen", "How soon can you begin?", "--worker", "brave"], 2).err, /worker brave has its own answer/);
+  cli(["onboarding", "answer", "availability.start", "--seen", "How soon can you begin?", "--worker", "brave"]);
+  assert.match(find("brave"), /^availability\.start .*match 1\.00\): answer: Tomorrow/);
+  assert.match(find("chrome"), /^availability\.start .*match 1\.00\): answer: Two weeks after an offer/, "the wording is everyone's, and their answer is as it was");
+}));
+
 test("the batch prompt starts a fresh agent, and the schedule's prompt has its conversation coordinate", fixture((_fx, cli) => {
   const batch = cli(["template", "batch-prompt", "--set", "worker=chrome", "--set", "bound=40 submissions"]).out;
-  assert.match(batch, /^Work one batch of Pat Lee's job applications in [^\n]*, as worker `chrome`/);
+  assert.match(batch, /^Work one batch of Pat Lee's job applications in [^\n]*, as worker `chrome`[^\n]* Pass `--person pat-lee --worker chrome` to every [^\n]*The skills and the commands are in [^\n]*`RESUMES_ROOT=/, "this fixture's records are apart from them");
   assert.match(batch, /until Pat Lee says stop or it reaches its bound: 40 submissions\./);
   assert.doesNotMatch(batch, /<!--|\{\{/);
   const schedule = cli(["template", "automation-prompt", "--set", "worker=chrome", "--set", "bound=40 submissions"]).out;
@@ -202,8 +289,8 @@ test("the batch prompt starts a fresh agent, and the schedule's prompt has its c
 
 test("a batch's commands say each thing once: several questions in one lookup, one clear match each, one finding per sign", fixture((fx, cli) => {
   answer(cli, "background.drug-screen", "Yes");
-  const lines = cli(["onboarding", "find", "What is your gender?", "Are you willing to submit to a drug test?"]).out.split("\n");
-  assert.deepEqual(lines.filter((l) => l.startsWith('"')), ['"What is your gender?"', '"Are you willing to submit to a drug test?"']);
+  const lines = cli(["onboarding", "find", "Gender", "Are you willing to submit to a drug test?"]).out.split("\n");
+  assert.deepEqual(lines.filter((l) => l.startsWith('"')), ['"Gender"', '"Are you willing to submit to a drug test?"']);
   assert.match(lines.join("\n"), /eeo\.gender[\s\S]*background\.drug-screen .*answer: Yes/);
 
   const posting = fx.write("posting.txt", "Remote clerk. We will mail you a check; deposit it and purchase equipment from our vendor.\n");
@@ -217,8 +304,10 @@ test("a batch's commands say each thing once: several questions in one lookup, o
 test("the commands of a batch show it is at work, so another agent for the same browser is turned away", fixture((fx, cli) => {
   queue(cli, ["acme"]);
   cli(["run", "start", "--worker", "chrome"]);
-  const old = new Date(Date.now() - 20 * 60000);
-  utimesSync(runLog(fx), old, old);
+  const ago = (minutes: number) => { const at = new Date(Date.now() - minutes * 60000); utimesSync(runLog(fx), at, at); };
+  ago(40);
+  assert.match(cli(["run", "start", "--worker", "chrome"], 1).err, /a run log is still open/, "a long form is filled without a command");
+  ago(60);
   cli(["queue", "next", "--worker", "chrome"]);
   assert.match(cli(["run", "start", "--worker", "chrome"], 1).err, /a run log is still open/);
 }));

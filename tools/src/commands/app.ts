@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { createApplication, describeApplication, findApplication, findDuplicate, loadRecord, requireUnambiguousApplication, wasSent, type Application } from "../lib/applications.ts";
+import { createApplication, describeApplication, findApplication, findDuplicate, listApplications, loadRecord, requireUnambiguousApplication, wasSent, type Application } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
 import { readDoc, writeDoc } from "../lib/frontmatter.ts";
@@ -13,7 +13,7 @@ import { findByType, rel, repoRoot, resolvePerson, stamp, today } from "../lib/r
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { applicationNotePlacement, appendEvent, DETAILS_USAGE, detailsFromArgs, eventDate, onFromArgs, writeApplicationNote } from "../lib/application-history.ts";
 import { openCoreQuestions, sessionAnswersPath } from "../lib/catalog.ts";
-import { resumesOf, sessionAnswers } from "../lib/workers.ts";
+import { finder, partOf, sessionAnswers } from "../lib/workers.ts";
 import { agentDirected, quotedForRecord } from "../lib/page-content.ts";
 import { requireScamClear } from "../lib/scam.ts";
 import { writeSessionAnswers } from "./onboarding.ts";
@@ -23,6 +23,7 @@ import { closeHeld, reopenApplication } from "../lib/worklist.ts";
 import { APPLICATION_EVENT_KINDS, OUTCOME_STATUS, type ApplicationEvent } from "../lib/schema.ts";
 import { calendarDate, normalizeAt, parseWhen } from "../lib/when.ts";
 import { associateSubmissionArtifact, freezeSubmissionArtifact, tailoredDocuments, validateApplication, withArtifactLock } from "../lib/tailored-artifact.ts";
+import { dayFull } from "../lib/usage.ts";
 
 /** Appends a dated line to Notes, applying a frontmatter patch (a key set to undefined is removed). */
 function note(app: Application, line: string, patch: Record<string, unknown> = {}, event: Partial<ApplicationEvent> = {}, answersFile?: string) {
@@ -123,7 +124,7 @@ const command: Command = {
       const postingFile = flag(a, "posting-file");
       const description = postingFile === undefined ? undefined : readFileSync(postingFile === "-" ? 0 : postingFile, "utf8").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
       const job = { company, role, url: flag(a, "url"), source: flag(a, "source"), requisition: flag(a, "requisition") };
-      const dup = findDuplicate(person, { ...job, description });
+      const known = listApplications(person), dup = findDuplicate(person, { ...job, description }, undefined, known);
       const distinctFrom = flag(a, "distinct-from"), because = flag(a, "because");
       if (dup && (dup.by === "link" || dup.by === "requisition")) {
         console.error(`already applied for: ${rel(dup.app.dir)} has the same ${dup.by} (${describeApplication(dup.app)})`);
@@ -150,16 +151,28 @@ const command: Command = {
         const prior = requireUnambiguousApplication(dup.app);
         applicationNotePlacement(prior.recordPath!, loadRecord(prior).body);
       }
-      // Claim the posting for this worker first: another worker's live claim means it is already being worked.
-      const claim = claimFor(person, { url: job.url, source: job.source }, worker, closes ? { closes } : {});
+      const names = new Set(known.map((x) => x.name));
+      const made = withQueueLock(person, repoRoot(), () => {
+        // Another worker may have captured the same job since the look above.
+        const twin = findDuplicate(person, { ...job, description }, undefined, listApplications(person, undefined, (name) => !names.has(name)));
+        if (twin) return { twin: twin.app };
+        // Claim the posting for this worker first: another worker's live claim means it is already being worked.
+        const claim = claimFor(person, { url: job.url, source: job.source }, worker, closes ? { closes } : {});
+        if (claim) return { claim };
+        return { app: createApplication(person, {
+          ...job, ...details, site: flag(a, "site"), posted, description, location: flag(a, "location"), arrangement: flag(a, "arrangement"),
+          pay_min: number("pay-min"), pay_max: number("pay-max"), pay_period: payPeriod, for: finder(person, worker),
+        }, undefined, { distinct: true, requireWritableNotes: !!dup }) };
+      });
+      if (made.twin) {
+        console.error(`another worker captured ${rel(made.twin.dir)} a moment ago (${describeApplication(made.twin)}): nothing was recorded here. Run app new again to compare the two.`);
+        return 1;
+      }
+      const { claim, app } = made;
       if (claim) {
         console.error(`${company} — ${role} is being worked by ${claim.worker ? `worker ${claim.worker}` : "the unnamed worker"} (claimed ${claim.claimed}); take another posting. Its claim lapses after the pipeline's queue_lease_minutes.`);
         return 1;
       }
-      const app = createApplication(person, {
-        ...job, ...details, site: flag(a, "site"), posted, description, location: flag(a, "location"), arrangement: flag(a, "arrangement"),
-        pay_min: number("pay-min"), pay_max: number("pay-max"), pay_period: payPeriod,
-      }, undefined, { distinct: true, requireWritableNotes: !!dup });
       if (dup) {
         note(app, `a different job from ${dup.app.name}: ${because}`);
         withQueueLock(person, repoRoot(), () => note(dup.app, `${app.name} is a different job: ${because}`));
@@ -210,7 +223,15 @@ const command: Command = {
       requireScamClear(data, "Marking a submit click");
       if (wasSent(data)) throw new Error("this application already has sent history; never record another submit click");
       if (data.status !== "drafted" && data.status !== "blocked") throw new Error(`${rel(app.dir)} is ${data.status}: app reopen it before sending`);
-      if (!resumesOf(person, worker)(data.resume)) throw new Error(`the resume ${data.resume} is not ${worker ? `worker ${worker}` : "this worker"}'s to send (resumes worker lists who applies with what): leave the application to its worker, or change the assignment on the person's word (worker set)`);
+      if (data.resume && !partOf(person, worker)({ resume: data.resume })) throw new Error(`the resume ${data.resume} is not ${worker ? `worker ${worker}` : "this worker"}'s to send (resumes worker lists who applies with what): leave the application to its worker, or change the assignment on the person's word (worker set)`);
+      // What the person said since this application was started holds for it too.
+      const avoid = findEmployer(person, data.company);
+      if (avoid?.blocked) throw new Error(`${data.company} is on the person's block list now${avoid.reason ? ` (${avoid.reason})` : ""}: app skip it`);
+      const limit = dayFull(person, undefined, app.name);
+      if (limit !== null) {
+        console.error(`their limit of ${limit} applications a day is reached (prefs.usage-limit): do not send this one. Leave it as it is, since queue next hands it out again tomorrow, and end the batch (run end).`);
+        return 1;
+      }
       // A second click can send it twice: the first one is looked up before anything is clicked again.
       const notSent = flag(a, "not-sent")?.trim();
       if (data.submit_clicked && !notSent) {
@@ -357,7 +378,7 @@ const command: Command = {
       }
       // A hold costs the person an application, so it records what was attempted on this posting itself: a blocker
       // seen on another posting, or earlier, is a reason to try this one, not a reason to hold it.
-      if (!tried) throw new Error('app hold needs --tried "<what you attempted on this posting: the route, the method, the retry>". A blocker recorded on another posting or an earlier activation is not an attempt on this one: try this posting first.');
+      if (!tried) throw new Error('app hold needs --tried "<what you attempted on this posting: the route, the method, the retry>". A blocker recorded on another posting or an earlier activation is not an attempt on this one: try this posting first. Only a capability this host lacks, settled earlier in this batch, needs no new try: say which method failed, where, and why.');
       const tries = `tried: ${tried}${refused ? `; refused: ${refused}` : ""}${unsettled ? `; not settled by ${id}: ${unsettled}` : ""}`;
       note(app, `held — ${reason}${due ? ` (due ${due})` : ""}; ${tries}${retry ? `; retry when: ${retry}` : ""}`, { status: "blocked", hold_kind: kind, waits_on: waits, due, hold_tried: tried, retry_when: retry, hold_refused: refused, hold_unsettled: unsettled }, { kind: "held", status: "blocked" }, answersFile);
       // Every hold ends: after `hold_limit` tries on different days, the application closes instead of waiting on.

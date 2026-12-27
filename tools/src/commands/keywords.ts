@@ -8,7 +8,7 @@ import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { readDoc, writeDoc } from "../lib/frontmatter.ts";
 import { extractDocumentText, extractDocumentTextFromBytes } from "../lib/pii.ts";
-import { personOf, personDir, repoRoot } from "../lib/repo.ts";
+import { pathGiven, personOf, personDir, repoRoot } from "../lib/repo.ts";
 import { FILE_NAMES } from "../lib/schema.ts";
 import { hasSubmissionHistory, readSubmissionArtifact } from "../lib/tailored-artifact.ts";
 import { labelOf, loadLexicon, termsIn } from "../render/lexicon.ts";
@@ -204,7 +204,7 @@ const command: Command = {
   async run(argv) {
     const a = parseArgs(argv);
     if (!a._[0]) { console.error(`usage: ${command.usage}`); return 2; }
-    const dir = resolve(a._[0]);
+    const dir = pathGiven(a._[0]);
     if (!existsSync(dir)) { console.error(`${dir}: not found`); return 1; }
     try {
       for (const key of ["variant", "artifact", "spec", "source", "baseline", "omit"]) if (has(a, key) && !flag(a, key)) throw new Error(`--${key} needs a value`);

@@ -63,7 +63,13 @@ export function writeText(path: string, text: string, opts: { mode?: number; kee
   try {
     writeFileSync(temporary, text, { flag: "wx", mode: existing ? existing.mode & 0o777 : opts.mode });
     if (opts.keepTimes && existing) utimesSync(temporary, existing.atimeMs / 1000, existing.mtimeMs / 1000);
-    renameSync(temporary, target);
+    try {
+      renameSync(temporary, target);
+    } catch (e) {
+      // Windows refuses to replace a file another program has open, such as an editor or a virus scanner.
+      if (process.platform !== "win32") throw e;
+      writeFileSync(target, text);
+    }
   } finally {
     rmSync(temporary, { force: true });
   }

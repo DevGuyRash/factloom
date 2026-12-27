@@ -68,6 +68,8 @@ export function personOf(path: string): { person: string; dir: string } {
 }
 
 export const rel = (path: string, root = repoRoot()) => relative(root, path);
+/** A path given to a command: from where it runs, or as the commands print them, from the repository. */
+export const pathGiven = (path: string, root = repoRoot()) => (existsSync(path) ? resolve(path) : resolve(root, path));
 export const today = () => new Date().toLocaleDateString("en-CA");
 
 /** Local date and time with its offset (2026-10-03T19:56:07-07:00): one time base wherever stamps are compared. */

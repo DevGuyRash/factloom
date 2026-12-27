@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { catalogEntry, loadAnswers, loadCatalog, sessionAnswersPath, type Answer } from "./catalog.ts";
+import { catalogEntry, loadAnswers, loadCatalog, loadKeptAnswers, sessionAnswersPath, type Answer } from "./catalog.ts";
 import { readDoc, writeDoc } from "./frontmatter.ts";
 import { personDir, repoRoot, today } from "./repo.ts";
 import { LEAVE_QUESTIONS } from "./schema.ts";
@@ -22,7 +22,10 @@ export type WorkerDoc = {
 };
 
 const workersDir = (person: string, root: string) => join(personDir(person, root), "workers");
-export const workerPath = (person: string, worker: string, root = repoRoot()) => join(workersDir(person, root), `${worker}.md`);
+export function workerPath(person: string, worker: string, root = repoRoot()): string {
+  if (!WORKER.test(worker)) throw new Error(`worker "${worker}" must be a short lowercase name starting with a letter, such as chrome or brave-codex`);
+  return join(workersDir(person, root), `${worker}.md`);
+}
 
 export function loadWorker(person: string, worker: string | undefined, root = repoRoot()): { path: string; data: WorkerDoc; body: string } | null {
   if (!worker) return null;
@@ -44,15 +47,16 @@ export type WorkerChange = { browser?: string; resumes?: string[]; answers?: Rec
 
 /** Records or changes what a worker applies for. An empty list or answer takes that part away again. */
 export function setWorker(person: string, worker: string, change: WorkerChange, root = repoRoot()): string {
-  if (!WORKER.test(worker)) throw new Error(`worker "${worker}" must be a short lowercase name starting with a letter, such as chrome or brave-codex`);
+  const path = workerPath(person, worker, root);
   const active = activeVariants(person, root), unknown = (change.resumes ?? []).filter((v) => !active.includes(v));
   if (unknown.length) throw new Error(`no active resume ${unknown.join(", ")} (active: ${active.join(", ") || "none"})`);
   const catalog = new Map(loadCatalog(root).map((e) => [e.id, e]));
+  const session = loadAnswers(sessionAnswersPath(person, root)), kept = loadKeptAnswers(person, root);
   for (const id of Object.keys(change.answers ?? {})) {
     const entry = catalogEntry(catalog, id);
     if (!entry) throw new Error(`no question ${id} in the onboarding catalog`);
-    // Leave to act is the person's, for every worker alike, and private answers stay in their git-ignored files.
-    if (LEAVE_QUESTIONS.has(id) || entry.local) throw new Error(`${id} is the same for every worker: record it with onboarding answer`);
+    // Leave to act and the plan's allowance are the person's, for every worker alike, and private answers stay in their git-ignored files.
+    if (LEAVE_QUESTIONS.has(id) || id === "prefs.usage-limit" || entry.local || session.get(id)?.local || kept.get(id)?.local) throw new Error(`${id} is the same for every worker: record it with onboarding answer`);
   }
   const before = loadWorker(person, worker, root);
   const answers = Object.fromEntries(Object.entries({ ...before?.data.answers, ...change.answers }).filter(([, v]) => v.trim()));
@@ -62,7 +66,6 @@ export function setWorker(person: string, worker: string, change: WorkerChange, 
     ...(Object.keys(answers).length ? { answers } : {}), updated: today(),
   };
   const words = change.words?.replace(/\s+/g, " ").trim();
-  const path = workerPath(person, worker, root);
   mkdirSync(workersDir(person, root), { recursive: true });
   writeDoc(path, data, `${before?.body ?? `\n# Worker ${worker}\n\nWhat this worker applies for, in the person's own words. Managed by \`resumes worker\`.\n\n`}${words ? `- ${today()}: "${words}"\n` : ""}`);
   return path;
@@ -79,15 +82,25 @@ export function describeWorker(w: { data: WorkerDoc; body: string }): string[] {
   ];
 }
 
+/** What a posting, an application, or a search says about whose it is: the resume it goes out with, or who found it. */
+export type Belongs = { resume?: string; for?: string };
+
 /**
- * Which resumes' work is this worker's: the ones it was given, or, without any, the ones no other worker was. Work
- * without a resume yet is anyone's.
+ * Which work is this worker's. A resume given to a worker makes everything that goes out with it that worker's; before
+ * a resume is chosen, so does having found it. The rest is for the workers without a part, or for anyone once every
+ * active resume has a worker of its own.
  */
-export function resumesOf(person: string, worker: string | undefined, root = repoRoot()): (variant: string | undefined) => boolean {
-  const all = listWorkers(person, root), own = all.find((w) => w.worker === worker)?.resumes;
-  const others = new Set(all.flatMap((w) => (w.worker === worker ? [] : w.resumes ?? [])));
-  return (variant) => !variant || (own ? own.includes(variant) : !others.has(variant));
+export function partOf(person: string, worker: string | undefined, root = repoRoot()): (work: Belongs) => boolean {
+  const given = listWorkers(person, root).filter((w) => w.resumes?.length), own = given.find((w) => w.worker === worker);
+  const shared = activeVariants(person, root).some((v) => !given.some((w) => w.resumes!.includes(v)));
+  return (work) => {
+    const owners = given.filter((w) => (work.resume ? w.resumes!.includes(work.resume) : w.worker === work.for));
+    return owners.length ? !!own && owners.includes(own) : !own || !shared;
+  };
 }
+
+/** The worker's name when it has a part of its own, to write on what it finds. */
+export const finder = (person: string, worker: string | undefined, root = repoRoot()): string | undefined => (loadWorker(person, worker, root)?.data.resumes ? worker : undefined);
 
 /** Takes a worker's own part away: it shares the whole search again, and what it found is anyone's. */
 export function removeWorker(person: string, worker: string, root = repoRoot()): boolean {

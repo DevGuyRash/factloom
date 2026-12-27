@@ -29,7 +29,7 @@ The saved searches are a rotation that carries the search from batch to batch an
 
 ## When leads run out
 
-Widen the search before treating the leads as exhausted, usually in this order (change it when you see a better one), working whatever turns up. A widening that keeps finding postings, such as a new title or an employer's careers page, becomes a saved search (`searches add`), so later passes cover it. Note in the run log which of these a batch tried, so the next one goes on from there.
+Widen the search before treating the leads as exhausted, usually in this order (change it when you see a better one), working whatever turns up. A widening that keeps finding postings, such as a new title or an employer's careers page, becomes a saved search (`searches add`), so later passes cover it. Note in the run log which of these a batch tried, so the next one goes on from there. Once all of them found nothing, log it (`./resumes run log --kind note "leads exhausted"`): `run start` then tells the next batches when the leads are worth another look.
 
 1. Every job source in the profile and every signed-in job site in the open tabs, past the first page of results.
 2. Older postings: widen the posted-date window, up to about 30 days.

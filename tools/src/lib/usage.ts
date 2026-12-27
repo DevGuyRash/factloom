@@ -1,10 +1,9 @@
-import { closeSync, existsSync, fstatSync, openSync, readdirSync, readSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readdirSync, readSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { peek } from "./frontmatter.ts";
+import { sentToday } from "./applications.ts";
 import { answerLookup } from "./holds.ts";
-import { repoRoot, stamp, today } from "./repo.ts";
-import { listRuns, type RunLogDoc } from "./runlog.ts";
+import { repoRoot, stamp } from "./repo.ts";
 
 /** How much of one of the plan's allowances is used, account-wide, and when it starts over. */
 export type Allowance = { used: number; resets?: number };
@@ -23,24 +22,23 @@ function tail(path: string): string {
 }
 
 /**
- * The allowances the agent's host shows to commands. Codex names its session in CODEX_THREAD_ID and writes the
- * account's percentages into its session files; they are its own format and not a documented one, so anything
- * unexpected counts as not shown. Other hosts show theirs to the person only: the agent passes the number it sees
- * with --used.
+ * The allowances the agent's host shows to commands. Codex names the conversation in CODEX_THREAD_ID and writes the
+ * account's percentages into that conversation's own session file, the only one read here. The format is its own and
+ * not a documented one, so anything unexpected counts as not shown. Other hosts show theirs to the person only: the
+ * agent passes the number it sees with --used.
  */
 export function hostAllowances(env: NodeJS.ProcessEnv = process.env, now = Date.now()): Allowance[] {
-  if (!env.CODEX_THREAD_ID) return [];
+  const thread = env.CODEX_THREAD_ID;
+  if (!thread) return [];
   try {
     const sessions = join(env.CODEX_HOME || join(homedir(), ".codex"), "sessions");
-    // sessions/YYYY/MM/DD: the newest day that has any, since a long session keeps the day it began.
-    const newest = (dir: string) => readdirSync(dir).filter((d) => /^\d+$/.test(d)).sort().reverse();
-    const days = newest(sessions).slice(0, 2).flatMap((y) => newest(join(sessions, y)).slice(0, 2).flatMap((m) => newest(join(sessions, y, m)).map((d) => join(sessions, y, m, d)))).slice(0, 14);
-    const files = days.flatMap((d) => readdirSync(d).filter((f) => f.endsWith(".jsonl")).map((f) => join(d, f)));
-    const written = files.map((path) => ({ path, at: statSync(path).mtimeMs })).sort((a, b) => b.at - a.at);
-    // The percentages are the account's, so the last session written has the newest ones, whoever's it is.
-    for (const { path } of written.slice(0, 5)) {
-      const line = tail(path).split("\n").reverse().find((l) => l.includes('"rate_limits"') && l.includes('"used_percent"'));
-      if (!line) continue;
+    // sessions/YYYY/MM/DD, by the day the conversation began.
+    const newest = (dir: string) => readdirSync(dir).filter((d) => /^\d+$/.test(d)).sort().reverse().map((d) => join(dir, d));
+    for (const day of newest(sessions).flatMap(newest).flatMap(newest)) {
+      const file = readdirSync(day).find((f) => f.endsWith(`${thread}.jsonl`));
+      if (!file) continue;
+      const line = tail(join(day, file)).split("\n").reverse().find((l) => l.includes('"rate_limits"') && l.includes('"used_percent"'));
+      if (!line) return [];
       const limits = JSON.parse(line).payload.rate_limits as Record<string, { used_percent?: number; resets_at?: number } | null>;
       return [limits.primary, limits.secondary].flatMap((w) => {
         const resets = typeof w?.resets_at === "number" ? w.resets_at * 1000 : undefined;
@@ -51,29 +49,42 @@ export function hostAllowances(env: NodeJS.ProcessEnv = process.env, now = Date.
   return [];
 }
 
-/** The limits in a `prefs.usage-limit` answer: a share of the allowance, applications a day, or both. */
-export function parseUsageLimit(answer: string | undefined): { percent?: number; perDay?: number } {
-  const percent = answer?.match(/(\d{1,3}(?:\.\d+)?)\s*(?:%|percent)/i)?.[1];
-  const perDay = answer?.match(/(\d+)\s*(?:applications?|apps?|submissions?)?\s*(?:a|per|each|\/)\s*day/i)?.[1];
-  return { ...(percent ? { percent: Number(percent) } : {}), ...(perDay ? { perDay: Number(perDay) } : {}) };
+/**
+ * The limits in a `prefs.usage-limit` answer: the share of the allowance after which the run pauses, applications a
+ * day, or both. `unclear` is an answer that sets a limit in words nothing here can hold the run to.
+ */
+export function parseUsageLimit(answer: string | undefined): { percent?: number; perDay?: number; unclear?: boolean } {
+  const said = answer?.trim() ?? "";
+  if (!said || /^(?:no$|(?:none|no limit|unlimited)\b)/i.test(said)) return {};
+  // "Keep 30% free" names the share to leave, not the one to take.
+  const kept = /\b(?:free|left|leave|keep|remain\w*|reserve\w*|spare)\b/i.test(said);
+  const percent = kept ? undefined : said.match(/(\d{1,3}(?:\.\d+)?)\s*(?:%|percent)/i)?.[1];
+  const perDay = said.match(/(\d+)\s*(?:(?:job\s+)?(?:applications?|apps?|submissions?|jobs?)\s*)?(?:(?:a|per|each|every)\s+day\b|daily\b|\/\s*day\b)/i)?.[1];
+  return { ...(percent ? { percent: Number(percent) } : {}), ...(perDay ? { perDay: Number(perDay) } : {}), ...(!percent && !perDay ? { unclear: true } : {}) };
 }
 
-/** Applications every worker submitted today, from the day's run logs. */
-export const submittedToday = (person: string, root = repoRoot()): number =>
-  listRuns(person, root).filter((p) => p.split(/[\\/]/).at(-1)!.startsWith(today())).reduce((n, p) => n + (Number((peek(p) as RunLogDoc | null)?.counts?.submitted) || 0), 0);
+/** What to do about a limit the commands cannot read, or null. */
+export const unclearLimit = (answer: string | undefined): string | null =>
+  parseUsageLimit(answer).unclear ? 'prefs.usage-limit sets a limit the commands cannot read: record it as the share after which to pause ("60%"), a number of applications a day ("25 a day"), both, or "none", with their words in --notes' : null;
+
+/** The person's limit of applications a day once every worker's together have reached it; null while there is room. */
+export function dayFull(person: string, root = repoRoot(), except?: string): number | null {
+  const { perDay } = parseUsageLimit(answerLookup(person, root)("prefs.usage-limit")?.answer);
+  return perDay !== undefined && sentToday(person, root).filter((app) => app.name !== except).length >= perDay ? perDay : null;
+}
 
 export type UsageCheck = { allowances: Allowance[]; pause: string | null; unchecked: string | null };
 
 /** Whether the person's limit leaves room for another batch. `used` is what the agent sees in its host, when it can. */
 export function checkUsage(person: string, used: number | undefined, root = repoRoot()): UsageCheck {
   const allowances = used === undefined ? hostAllowances() : [{ used }];
-  const limit = parseUsageLimit(answerLookup(person, root)("prefs.usage-limit")?.answer);
+  const said = answerLookup(person, root)("prefs.usage-limit")?.answer, limit = parseUsageLimit(said);
   const over = limit.percent === undefined ? undefined : allowances.filter((a) => a.used >= limit.percent!).sort((a, b) => (b.resets ?? Infinity) - (a.resets ?? Infinity))[0];
-  const sent = limit.perDay === undefined ? 0 : submittedToday(person, root);
+  const full = dayFull(person, root);
   const pause = over ? `${over.used}% of the allowance is used and their limit is ${limit.percent}%; ${over.resets ? `it starts over at ${stamp(new Date(over.resets))}` : "go on when it starts over, or when they raise the limit"}`
-    : limit.perDay !== undefined && sent >= limit.perDay ? `${sent} applications went out today and their limit is ${limit.perDay} a day; go on tomorrow` : null;
-  const unchecked = limit.percent !== undefined && !allowances.length
-    ? `their usage limit of ${limit.percent}% can't be checked: this host shows commands no usage. Pass --used <percent> when you can see it; otherwise tell them once that the limit is not enforced here.` : null;
+    : full !== null ? `their limit of ${full} applications a day is reached; go on tomorrow` : null;
+  const unchecked = unclearLimit(said) ?? (limit.percent !== undefined && !allowances.length
+    ? `their usage limit of ${limit.percent}% can't be checked: this host shows commands no usage. Pass --used <percent> when you can see it; otherwise tell them once that the limit is not enforced here.` : null);
   return { allowances, pause, unchecked };
 }
 

@@ -1,4 +1,4 @@
-import { closeSync, mkdirSync, openSync, readFileSync, readlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, readlinkSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -12,9 +12,16 @@ const pidSpace = (): { pids?: string } => {
   }
 };
 
+/** Whether a command was killed between creating this file and what it does at once after: a minute is far past that. */
+const leftEmpty = (path: string): boolean => {
+  const stat = statSync(path, { throwIfNoEntry: false });
+  return !!stat && stat.size === 0 && Date.now() - stat.mtimeMs > 60000;
+};
+
 /** Whether the lock was left by a process of this computer that is gone, and is now cleared. */
 function clearAbandoned(lock: string, mayClear: (started: number) => boolean = () => true): boolean {
   const abandoned = () => {
+    if (leftEmpty(lock)) return true;
     try {
       const owner = JSON.parse(readFileSync(lock, "utf8")) as { host?: string; pid?: number; pids?: string; started?: string };
       if (owner.host !== hostname() || !owner.pid || !owner.started || (owner.pids && owner.pids !== pidSpace().pids)) return false;
@@ -31,6 +38,7 @@ function clearAbandoned(lock: string, mayClear: (started: number) => boolean = (
   if (!abandoned()) return false;
   // One command clears at a time and looks again first, so nobody removes the lock the next one has just taken.
   const clearing = `${lock}.clearing`;
+  if (leftEmpty(clearing)) rmSync(clearing, { force: true });
   try {
     closeSync(openSync(clearing, "wx", 0o600));
   } catch {
@@ -51,8 +59,9 @@ const held = new Map<string, number>();
 /**
  * Runs `work` while holding an exclusive lock file shared by every process that writes the same records (several
  * agents in different browsers working one person's queue and run logs). A busy lock is retried for five seconds,
- * then `busy(lock)` explains the failure. One left by a command that was killed is cleared: never for its age, only
- * when the process named inside it is gone, and `mayClear` (given when that command started) agrees.
+ * then `busy(lock)` explains the failure. One left by a command that was killed is cleared: when the process named
+ * inside it is gone, however old it is, and `mayClear` (given when that command started) agrees; or when it was
+ * killed before it could name itself.
  */
 export function withFileLock<T>(lockPath: string, busy: (lock: string) => string, work: () => T, mayClear?: (started: number) => boolean): T {
   const lock = resolve(lockPath);

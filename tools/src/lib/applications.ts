@@ -31,10 +31,18 @@ export const wasSent = (r: Pick<Record_, "status" | "applied" | "events">) => SE
 export const applicationsDir = (person: string, root = repoRoot()) => join(personDir(person, root), "applications");
 
 /** Every application directory of a person, with its record and posting snapshot when present. */
-export function listApplications(person: string, root = repoRoot()): Application[] {
+export function listApplications(person: string, root = repoRoot(), which: (name: string) => boolean = () => true): Application[] {
   const base = applicationsDir(person, root);
   if (!existsSync(base)) return [];
-  return readdirSync(base).filter((d) => statSync(join(base, d)).isDirectory()).sort().map((name) => readApplication(join(base, name)));
+  return readdirSync(base).filter((d) => which(d) && statSync(join(base, d)).isDirectory()).sort().map((name) => readApplication(join(base, name)));
+}
+
+/** Applications sent today, by every worker, and those whose submit was clicked today and never recorded, since they may have been. */
+export function sentToday(person: string, root = repoRoot()): Application[] {
+  const base = applicationsDir(person, root), day = today(), midnight = Date.parse(`${day}T00:00:00`);
+  // Saving a record touches its directory, so the ones left alone since midnight need no reading.
+  return listApplications(person, root, (name) => statSync(join(base, name)).mtimeMs >= midnight)
+    .filter(({ record: r }) => r && (wasSent(r) ? r.applied === day : String(r.submit_clicked ?? "").startsWith(day)));
 }
 
 function readApplication(dir: string): Application {
@@ -190,6 +198,8 @@ export type NewApplication = ApplicationDetails & {
   company: string; role: string; url?: string; source?: string; site?: string; requisition?: string; date?: string; status?: ApplicationStatus;
   /** The posting as captured: its full text, and the details `pay` and screening read. */
   description?: string; posted?: string; location?: string; arrangement?: string; pay_min?: number; pay_max?: number; pay_period?: string;
+  /** The worker that captured it for its own part of the search (`resumes worker`). */
+  for?: string;
 };
 
 /**
@@ -214,7 +224,7 @@ export function createApplication(person: string, job: NewApplication, root = re
   if (opts.requireWritableNotes) applicationNotePlacement(recordPath, body);
   const data = frontmatter as Record_;
   let changed = false;
-  for (const key of ["address_of_record", "alternate_location", "contact", "contact_method", "date_contacted"] as const) {
+  for (const key of ["address_of_record", "alternate_location", "contact", "contact_method", "date_contacted", "for"] as const) {
     if (job[key] !== undefined && JSON.stringify(data[key]) !== JSON.stringify(job[key])) { Object.assign(data, { [key]: job[key] }); changed = true; }
   }
   if (!data.events) { appendEvent(data, { kind: "created", on: date, status: data.status }); changed = true; }
@@ -223,7 +233,7 @@ export function createApplication(person: string, job: NewApplication, root = re
   mkdirSync(dir, { recursive: true });
   writeFileSync(recordPath, changed ? stringify(data, body) : rendered);
   writeFileSync(join(dir, FILE_NAMES.posting), posting);
-  return listApplications(person, root).find((a) => a.dir === dir)!;
+  return readApplication(dir);
 }
 
 export function loadRecord(app: Application) {

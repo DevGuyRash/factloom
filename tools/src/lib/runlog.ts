@@ -68,6 +68,12 @@ export function currentRun(person: string, root = repoRoot(), worker: string | u
   return [...workerRuns(person, worker, root)].reverse().find((p) => peek(p)?.status === "running") ?? null;
 }
 
+/** The worker's latest run log when it is a batch that has ended, and no other is open. */
+export function endedBatch(person: string, worker: string | undefined, root = repoRoot()): string | null {
+  const latest = workerRuns(person, worker, root).at(-1), log = latest ? peek(latest) : null;
+  return latest && log?.batch_started && log.status !== "running" && !currentRun(person, root, worker) ? latest : null;
+}
+
 /** The workers that have a run log still `running`. */
 function runningWorkers(person: string, root: string): (string | undefined)[] {
   return [...new Set(listRuns(person, root).filter((p) => peek(p)?.status === "running").map(runWorker))];
@@ -326,7 +332,9 @@ export function logEvent(person: string, kind: "applied" | "held" | "skipped" | 
   if (capability !== undefined && (kind !== "error" || !CAPABILITY.test(capability))) throw new Error("--capability names what failed in an error line, as a short lowercase word such as browser, mail, or upload");
   return withRunLock(person, root, () => {
     const owner = logWorker(person, worker, root);
-    const path = currentRun(person, root, owner) ?? startRunUnlocked(person, root, owner);
+    // What is recorded after a batch was closed belongs to it, and opens nothing: the next one starts with `run start`.
+    const ended = endedBatch(person, owner, root);
+    const path = currentRun(person, root, owner) ?? (ended && basename(ended).startsWith(stamp().slice(0, 10)) ? ended : startRunUnlocked(person, root, owner));
     const { data, body } = readDoc<RunLogDoc>(path);
     const field = KIND_TO_COUNT[kind];
     if (field) data.counts[field]++;

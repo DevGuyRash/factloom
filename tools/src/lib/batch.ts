@@ -1,7 +1,8 @@
 import { readDoc } from "./frontmatter.ts";
 import { loadPipelineConfig } from "./pipeline-config.ts";
 import { repoRoot } from "./repo.ts";
-import { currentRun, logLines, logWorker, workerOf, type RunLogDoc } from "./runlog.ts";
+import { currentRun, endedBatch, logLines, logWorker, workerOf, type RunLogDoc } from "./runlog.ts";
+import { dayFull } from "./usage.ts";
 
 /**
  * What one conversation works before a fresh one takes over. A model is sent its whole conversation again at every
@@ -32,10 +33,13 @@ export function currentBatch(person: string, worker: string | undefined = worker
 
 export const batchCounts = (b: Batch) => `${b.submitted} submitted, ${b.held} held, ${b.skipped} skipped in ${b.minutes} min`;
 
-/** What to do at the end of a full batch, or null while there is room for more. */
+/** What to do at the end of a full batch, or at the person's limit for the day; null while there is room for more. */
 export function batchOver(person: string, worker: string | undefined, root = repoRoot()): string | null {
+  const limit = dayFull(person, root);
+  if (limit !== null) return `their limit of ${limit} applications a day is reached (prefs.usage-limit): record what is already sent, then \`run end\` and report. The next batch starts tomorrow.`;
   let owner = worker;
   try { owner = logWorker(person, worker, root); } catch { /* several are at work and none was named: no batch to speak of */ }
+  if (endedBatch(person, owner, root)) return "this batch has ended: report and stop here. `run start` opens the next one, in a fresh conversation (the skill's \"Batches\").";
   const batch = currentBatch(person, owner, root);
   if (!batch?.full) return null;
   return `this batch is complete (${batch.full}): finish what you have in hand, then \`run end\` and report. The next batch starts in a fresh conversation (the skill's "Batches").`;

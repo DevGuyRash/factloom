@@ -6,7 +6,6 @@ import { loadPipelineConfig } from "./pipeline-config.ts";
 import { rel, repoRoot, today } from "./repo.ts";
 import { listRuns, logLines, workerRuns } from "./runlog.ts";
 import { pendingSnapshot } from "./stats.ts";
-import { loadSearchesDoc, searchScope } from "./searches.ts";
 import { addDays, answerLookup, unclearLeave } from "./holds.ts";
 import { approvalAdvice, approvalOpen } from "./standing.ts";
 import { describeWorker, listWorkers, loadWorker } from "./workers.ts";
@@ -26,13 +25,11 @@ function mailChecked(runs: string[]): number | null {
   return at.length ? Math.max(...at) : null;
 }
 
-/** When the searches may be looked at again, after a pass that found nothing new and with nothing left to work; null when there is work. */
-function restUntil(person: string, worker: string | undefined, root: string): Date | null {
-  const doc = loadSearchesDoc(person, root)?.data;
-  const last = doc && searchScope(person, worker, root).pass(doc).last_pass;
-  if (!last || last.new) return null;
-  const until = Date.parse(last.ended) + loadPipelineConfig(root).leads_rest_minutes * 60000;
-  return until > Date.now() && !worklist(person, { worker }, root).items.length ? new Date(until) : null;
+/** When the leads are worth another look, once a batch of this worker logged them exhausted and nothing is left to work; null when there is work. */
+export function restUntil(person: string, worker: string | undefined, root = repoRoot()): Date | null {
+  const notes = workerRuns(person, worker, root).slice(-2).flatMap((p) => logLines(readDoc(p).body)).filter((l) => l.kind === "note" && /^leads exhausted\b/i.test(l.text));
+  const until = notes.length ? Date.parse(notes.at(-1)!.at) + loadPipelineConfig(root).leads_rest_minutes * 60000 : 0;
+  return until > Date.now() && !worklist(person, { worker, all: true }, root).items.length ? new Date(until) : null;
 }
 
 /**
@@ -50,12 +47,13 @@ export function activationBrief(person: string, since: number | null, root = rep
   const unclear = unclearLeave(answerLookup(person, root, worker));
   if (unclear.length) lines.push(`first: record whether these answers let you go ahead (onboarding answer <id> "<their words>" --grants yes|no): ${unclear.join(", ")}`);
   for (const c of s.submitClicked.slice(0, 3)) lines.push(`first: ${c.company} — ${c.role} was clicked but never recorded; check the site, never resend`);
-  for (const i of s.interviews.filter((i) => i.ms > Date.now()).slice(0, 3)) lines.push(`interview ${i.when}: ${i.company} — ${i.role}`);
+  for (const i of s.interviews.filter((i) => i.ms > Date.now()).slice(0, 3)) lines.push(`${i.ms - Date.now() < 86400000 ? "first: " : ""}interview ${i.when}: ${i.company} — ${i.role}`);
   const runs = listRuns(person, root), first = !runs.some((p) => basename(p).startsWith(today())), mail = mailChecked(runs), rest = restUntil(person, worker, root);
-  if (first) lines.push('this is the day\'s first batch: the daily steps (the skill\'s references/coordinating.md, "Once a day")');
+  const summed = runs.slice(-6).flatMap((p) => logLines(readDoc(p).body)).some((l) => l.kind === "note" && /^daily summary\b/i.test(l.text) && new Date(l.at).toLocaleDateString("en-CA") === today());
+  if (!summed) lines.push('the day\'s summary has not gone out: once its hour has come, the daily steps (the skill\'s references/coordinating.md, "Once a day")');
   const sharing = [...new Set(runs.slice(-6).map((p) => peek(p)?.worker as string | undefined))].filter((w) => w && w !== worker);
   if (first && sharing.length && !own && !others.length) lines.push(`${sharing.join(", ")} works the same search: when the person wants this browser for something else, record it in their words before going on (worker set)`);
-  if (rest) lines.push(`first: nothing is left to work, and the last pass over the searches found nothing new: unless the person added something, run end now; the leads are worth another look after ${clock(rest)}`);
+  if (rest) lines.push(`first: nothing is left to work, and the last batch found the leads exhausted: unless the person added something, run end now; the leads are worth another look after ${clock(rest)}`);
   const due = [...s.held, ...s.pendingSteps].filter((x) => x.due).length;
   const soon = addDays(today(), loadPipelineConfig(root).closing_soon_days);
   for (const x of [...s.held, ...s.pendingSteps].filter((x) => x.due && x.due.slice(0, 10) <= soon).sort((x, y) => x.due!.localeCompare(y.due!)).slice(0, 3)) lines.push(`due ${x.due}: ${x.company} — ${x.role}`);

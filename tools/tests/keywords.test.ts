@@ -57,8 +57,8 @@ test("keywords refuses a different declared facts owner without replacing the sa
     const factsRel = "people/pat-lee/resumes/source/facts.yaml";
     const ownFacts = YAML.parse(readFileSync(join(fx.root, factsRel), "utf8"));
     const report = join(dir, "keywords.md");
-    const run = (...args: string[]) => spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), "keywords", dir, ...args], {
-      env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8",
+    const run = (...args: string[]) => spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), "keywords", relative(fx.root, dir), ...args], {
+      env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8", // run elsewhere, with the path as the commands print it
     });
 
     for (const person of [undefined, null, "pat-lee"]) {

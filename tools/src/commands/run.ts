@@ -1,7 +1,7 @@
 import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
-import { rel, resolvePerson } from "../lib/repo.ts";
-import { activationBrief, lastActivity } from "../lib/brief.ts";
+import { rel, resolvePerson, stamp } from "../lib/repo.ts";
+import { activationBrief, lastActivity, restUntil } from "../lib/brief.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { batchCounts, currentBatch } from "../lib/batch.ts";
 import { endRun, logEvent, logWorker, notePause, tryStartRun, workerOf } from "../lib/runlog.ts";
@@ -113,13 +113,15 @@ const command: Command = {
       }
       console.log(rel(path));
       if (batch) console.log(`this batch: ${batchCounts(batch)}${allowances.length ? `; allowance used ${formatAllowances(allowances)}` : ""}`);
-      let left = 0;
+      let left = 0, rest: Date | null = null;
       try {
         const expired = expireOpen(person);
         if (expired) console.error(expired);
         left = worklist(person, { worker: owner, all: true }).items.length;
+        rest = restUntil(person, owner);
       } catch { /* the log is closed either way; an unreadable queue or record is the next start's to report */ }
       if (left) console.error(`left for the next batch: ${left} to work. Start it in a fresh conversation (the skill's "Batches"); the run goes on until the person stops it or its bound is reached.`);
+      if (rest) console.error(`nothing is left to work: the next batch is worth starting after ${stamp(rest)}`);
       return 0;
     }
     console.error(`unknown run subcommand ${sub ?? ""}`.trim());

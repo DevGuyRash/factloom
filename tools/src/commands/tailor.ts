@@ -12,7 +12,7 @@ import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { readDoc, writeDoc } from "../lib/frontmatter.ts";
 import { slugify } from "../lib/text.ts";
-import { personOf, repoRoot } from "../lib/repo.ts";
+import { pathGiven, personOf, repoRoot } from "../lib/repo.ts";
 import { FILE_NAMES } from "../lib/schema.ts";
 import { loadLexicon, termsIn, type Lexicon } from "../render/lexicon.ts";
 import {
@@ -206,7 +206,7 @@ const command: Command = {
     const a = parseArgs(argv, ["allow-unconfirmed", "neutral", "spec"]);
     const dirArg = a._[0];
     if (!dirArg) { console.error("usage: resumes tailor <application-dir> [--variant <name>] [--theme <name>] [--allow-unconfirmed] | --spec"); return 2; }
-    const dir = resolve(dirArg);
+    const dir = pathGiven(dirArg);
     if (!existsSync(dir)) { console.error(`${dir}: not found`); return 1; }
     try {
       const { specPath, files, pages, limit, fits, floor, reportPath } = has(a, "spec")

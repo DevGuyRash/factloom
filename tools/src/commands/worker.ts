@@ -1,5 +1,6 @@
 import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
+import { locked } from "../lib/queue.ts";
 import { rel, resolvePerson } from "../lib/repo.ts";
 import { describeWorker, listWorkers, loadWorker, removeWorker, setWorker } from "../lib/workers.ts";
 
@@ -56,4 +57,4 @@ const command: Command = {
     return 2;
   },
 };
-export default command;
+export default locked(command, ([sub]) => sub === "set" || sub === "remove");

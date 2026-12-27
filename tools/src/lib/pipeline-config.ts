@@ -64,7 +64,7 @@ const DEFAULTS: PipelineConfig = {
   stale_queue_days: 10,
   hours_per_year: 2080,
   guide_research_days: 90,
-  run_active_minutes: 15,
+  run_active_minutes: 45,
   batch_applications: 3,
   batch_minutes: 45,
   leads_rest_minutes: 120,

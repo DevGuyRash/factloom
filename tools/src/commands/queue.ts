@@ -1,17 +1,17 @@
 import { readFileSync } from "node:fs";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { describeApplication, findApplication, findDuplicate, listApplications } from "../lib/applications.ts";
+import { describeApplication, findApplication, findDuplicate } from "../lib/applications.ts";
 import { batchOver } from "../lib/batch.ts";
 import { checkpoint, notSaving } from "../lib/checkpoint.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
-import { afterQueueLock, allItems, claimItem, enqueue, loadQueue, skipsByRule, syncQueue, updateItem, withQueueLock, type QueueItem } from "../lib/queue.ts";
+import { allItems, claimItem, enqueue, loadQueue, skipPostings, skipsByRule, syncQueue, updateItem, type QueueItem, type Skip } from "../lib/queue.ts";
 import { rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { normalizeUrl } from "../lib/text.ts";
 import { approvalAdvice, approvalOpen } from "../lib/standing.ts";
-import { loadWorker } from "../lib/workers.ts";
+import { finder } from "../lib/workers.ts";
 import { calendarDate } from "../lib/when.ts";
 import { closedOutLine, closeOut, expireOpen, startApplication, worklist } from "../lib/worklist.ts";
 
@@ -77,7 +77,7 @@ const command: Command = {
       const scoreStr = flag(a, "score");
       const result = enqueue(person, {
         url, company, role: flag(a, "role"), source: flag(a, "source"), score: scoreStr ? Number(scoreStr) : undefined,
-        ...(posted ? { posted } : {}), ...(closes ? { closes } : {}), ...(has(a, "pick") ? { pick: true } : {}), ...(loadWorker(person, worker)?.data.resumes ? { for: worker } : {}),
+        ...(posted ? { posted } : {}), ...(closes ? { closes } : {}), ...(has(a, "pick") ? { pick: true } : {}), for: finder(person, worker),
       });
       if (!result.added) {
         console.log(result.reason === "queued"
@@ -95,21 +95,12 @@ const command: Command = {
       // link and the reason, and `queue add` will not take it again. Each posting is its own line in the run log,
       // so the counts are postings, never batches.
       if (!has(a, "no-log")) logWorker(person, worker);
-      const apps = listApplications(person);
-      const skipOne = (s: { url: string; company?: string; role?: string; source?: string; reason: string; rule?: string }) => {
-        const added = enqueue(person, { url: s.url, company: s.company, role: s.role, source: s.source }, undefined, apps);
-        if (!added.added && added.reason === "applied") {
-          console.log(`not skipped: already applied for, same ${added.match!.by}: ${rel(added.match!.app.dir)}`);
-          return;
+      const skipAll = (skips: Skip[]) => {
+        for (const [i, left] of skipPostings(person, skips, worker).entries()) {
+          const s = skips[i];
+          console.log(left ? `not skipped: ${left}: ${s.url}` : `skipped ${s.url}: ${s.reason}`);
+          if (!left && !has(a, "no-log")) logEvent(person, "skipped", `${s.company ?? "?"} — ${s.role ?? "?"}: ${s.reason} (${s.url})`, undefined, worker);
         }
-        const before = added.added ? undefined : added.item!;
-        if (before?.status === "done" && ["submitted", "held"].includes(before.outcome ?? "")) {
-          console.log(`not skipped: already ${before.outcome}: ${before.url}`);
-          return;
-        }
-        updateItem(person, added.item!.url, { status: "done", outcome: "skipped", note: s.reason, ...(s.rule ? { rule: s.rule } : {}) });
-        if (!has(a, "no-log")) afterQueueLock(() => logEvent(person, "skipped", `${s.company ?? "?"} — ${s.role ?? "?"}: ${s.reason} (${s.url})`, undefined, worker));
-        console.log(`skipped ${s.url}: ${s.reason}`);
       };
       const from = flag(a, "from");
       if (from !== undefined) {
@@ -127,13 +118,13 @@ const command: Command = {
           if (!url || !reason) throw new Error(`queue skip --from line ${index + 1}: missing ${url ? "reason" : "URL"}; expected url<TAB>company<TAB>role<TAB>reason[<TAB>catalog-id]`);
           return [{ url, company: company || undefined, role: role || undefined, reason, rule }];
         });
-        withQueueLock(person, repoRoot(), () => skips.forEach(skipOne));
+        skipAll(skips);
         return 0;
       }
       const url = flag(a, "url");
       const reason = flag(a, "reason");
       if (!url || !reason) throw new Error("queue skip needs --url and --reason, or --from <file|->");
-      skipOne({ url, company: flag(a, "company"), role: flag(a, "role"), source: flag(a, "source"), reason, rule: flag(a, "rule") });
+      skipAll([{ url, company: flag(a, "company"), role: flag(a, "role"), source: flag(a, "source"), reason, rule: flag(a, "rule") }]);
       return 0;
     }
 

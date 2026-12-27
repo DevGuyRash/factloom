@@ -139,7 +139,7 @@ const command: Command = {
       console.log(`marked ${id} run at ${marked.item.last_run}`);
       if (marked.completed) {
         const p = marked.completed;
-        console.log(`pass complete: ${p.searches} open searches run since ${p.started}, ${p.new} new posting(s)${p.new === 0 ? " (nothing new: see the skill's \"When leads run out\")" : ""}`);
+        console.log(`pass complete: ${p.searches} open searches run since ${p.started}, ${p.new} new posting(s)${p.new === 0 ? " (nothing new: see \"When leads run out\" in the skill's references/sources.md)" : ""}`);
       } else for (const line of state(marked.doc, scope).slice(0, 1)) console.log(line);
       return 0;
     }
