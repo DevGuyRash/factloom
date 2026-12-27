@@ -183,12 +183,15 @@ function luhn(raw: string): boolean {
   return sum % 10 === 0 && d.length >= 13;
 }
 
-/** Runs every detector over one line; callers mask before printing. */
-export function scanLine(line: string): { kind: string; match: string }[] {
+/** The long numbers in a text's web links: a job site's posting id is as long as a card number, and one in ten passes its checksum. */
+export const linkedNumbers = (text: string): Set<string> => new Set([...text.matchAll(/https?:\/\/[^\s"'<>)]+/g)].flatMap(([url]) => url.match(/\d{13,19}/g) ?? []));
+
+/** Runs every detector over one line; callers mask before printing. `linked`: ids the whole text's links name, which the line may repeat. */
+export function scanLine(line: string, linked = linkedNumbers(line)): { kind: string; match: string }[] {
   const hits: { kind: string; match: string }[] = [];
   for (const m of line.matchAll(SSN)) hits.push({ kind: "ssn", match: m[0] });
   for (const m of line.matchAll(BIRTH_DATE)) hits.push({ kind: "birth-date", match: m[0] });
-  for (const m of line.matchAll(CARD_CANDIDATE)) if (luhn(m[0])) hits.push({ kind: "card-number", match: m[0] });
+  for (const m of line.matchAll(CARD_CANDIDATE)) if (luhn(m[0]) && !linked.has(m[0].replace(/[ -]/g, ""))) hits.push({ kind: "card-number", match: m[0] });
   for (const m of line.matchAll(API_KEY)) hits.push({ kind: "api-key", match: m[0] });
   for (const m of line.matchAll(SIGNED_URL)) hits.push({ kind: "signed-url", match: m[0] });
   for (const m of line.matchAll(ADDRESS)) hits.push({ kind: "street-address", match: m[0] });
@@ -242,13 +245,15 @@ export async function scanContent(content: Buffer, relPath: string, allow: Allow
   if (text == null) return [];
   const out: Finding[] = [];
   const employer = employerAddresses(relPath, text);
+  // A saved posting is the employer's own public page.
+  const posting = /^people\/[^/]+\/applications\/[^/]+\/posting\.md$/.test(relPath.replace(/\\/g, "/"));
   const isEmployers = (match: string) => {
     const plain = plainAddress(match);
-    return employer.some((a) => a.includes(plain)) && !(allow.home ?? []).some((h) => h.includes(plain) || plain.includes(h));
+    return (posting || employer.some((a) => a.includes(plain))) && !(allow.home ?? []).some((h) => h.includes(plain) || plain.includes(h));
   };
-  const lines = text.split(/\r?\n/);
+  const lines = text.split(/\r?\n/), linked = linkedNumbers(text);
   for (let i = 0; i < lines.length; i++) {
-    for (const hit of scanLine(lines[i])) {
+    for (const hit of scanLine(lines[i], linked)) {
       if (isAllowed(relPath, hit.match, allow) || (hit.kind === "street-address" && isEmployers(hit.match))) continue;
       out.push({ file: relPath, line: i + 1, kind: hit.kind, snippet: mask(hit.match) });
     }

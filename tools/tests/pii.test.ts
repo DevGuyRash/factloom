@@ -5,7 +5,8 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { globMatch, isAllowed, mask, scanFile, scanLine } from "../src/lib/pii.ts";
+import { globMatch, isAllowed, loadAllowlist, mask, scanFile, scanLine } from "../src/lib/pii.ts";
+import { makeFixture } from "./helpers/fixture.ts";
 
 test("detects a US SSN", () => {
   const hits = scanLine("SSN: 219-09-9999 on file");
@@ -28,6 +29,25 @@ test("detects a Luhn-valid card number and rejects a Luhn-invalid one", () => {
   assert.ok(valid.some((h) => h.kind === "card-number"));
   const invalid = scanLine("tracking number 1234 5678 9012 3456");
   assert.ok(!invalid.some((h) => h.kind === "card-number"));
+});
+
+test("a job site's posting id is as long as a card number and is not taken for one", async () => {
+  const fx = makeFixture();
+  try {
+    // Fixture numbers with a valid checksum, assembled so that no scanner takes them for real ones.
+    const id = ["7440", "0000", "0000", "0003"].join(""), card = ["4111", "1111", "1111", "1111"].join("");
+    const found = async (body: string) => (await scanFile(fx.write("people/pat-lee/applications/x/record.md", body), "people/pat-lee/applications/x/record.md", loadAllowlist(fx.root))).map((f) => `${f.line} ${f.kind}`);
+    assert.deepEqual(await found(`url: "https://jobs.example/Acme/${id}-analyst"\nnote: job ${id} is on the employer's own site\n`), []);
+    // A saved posting is the employer's public page, with its address.
+    const address = "Office at 1600 W. Example Ave. in Phoenix\n";
+    assert.deepEqual(await found(address), ["1 street-address"]);
+    assert.deepEqual(await scanFile(fx.write("people/pat-lee/applications/x/posting.md", address), "people/pat-lee/applications/x/posting.md", loadAllowlist(fx.root)), []);
+    // Without the link nothing says what the number is, and a card beside the link is still one.
+    assert.deepEqual(await found(`note: ${id}\n`), ["1 card-number"]);
+    assert.deepEqual(await found(`url: "https://jobs.example/Acme/${id}-analyst" paid with ${card}\n`), ["1 card-number"]);
+  } finally {
+    fx.cleanup();
+  }
 });
 
 test("detects common API-key/token shapes", () => {
