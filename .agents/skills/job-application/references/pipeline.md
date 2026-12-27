@@ -118,7 +118,8 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
 5. `resumes app new --company X --role Y [--url U] [--source S] [--site Z] [--requisition R]
    [--posted DATE] [--posting-file <file|->] [--location L] [--arrangement A] [--pay-min N]
    [--pay-max N] [--pay-period hour|week|month|year] --person <p>` to create the application directory, with
-   the posting's text (saved from the page to a file) and its details in the snapshot. It refuses blocked employers (naming the
+   the posting's text (the page's own HTML, piped in or from a file, or its text) and its details in the
+   snapshot; `app details <dir> --posting-file` replaces a text that came out short. It refuses blocked employers (naming the
    entry and its reason) and the same job twice (the same link, or the same requisition at that
    employer). A similar title at the same employer is shown with the earlier record for you to
    compare; a different job proceeds with `--distinct-from <dir> --because "<what differs>"`, noted

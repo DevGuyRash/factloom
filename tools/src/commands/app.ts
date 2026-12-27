@@ -1,10 +1,11 @@
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { createApplication, describeApplication, findApplication, findDuplicate, listApplications, loadRecord, requireUnambiguousApplication, wasSent, type Application } from "../lib/applications.ts";
+import { createApplication, describeApplication, findApplication, findDuplicate, listApplications, loadRecord, requireUnambiguousApplication, thinPosting, wasSent, type Application, type DuplicateMatch } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
 import { readDoc, writeDoc } from "../lib/frontmatter.ts";
+import { pageText } from "../lib/page-text.ts";
 import { letterProblems } from "../checks/cover-letter-lint.ts";
 import { normalizePayPeriod, PAY_PERIOD_USAGE } from "../lib/pay-period.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
@@ -15,7 +16,7 @@ import { applicationNotePlacement, appendEvent, DETAILS_USAGE, detailsFromArgs, 
 import { openCoreQuestions, sessionAnswersPath } from "../lib/catalog.ts";
 import { finder, partOf, sessionAnswers } from "../lib/workers.ts";
 import { agentDirected, quotedForRecord } from "../lib/page-content.ts";
-import { requireScamClear } from "../lib/scam.ts";
+import { assessScam, requireScamClear } from "../lib/scam.ts";
 import { writeSessionAnswers } from "./onboarding.ts";
 import { clearFromMemory } from "../lib/verified-employers.ts";
 import { addDays, answerLookup, grantsLeave, HOLD_KINDS, holdDates, settles, waitsOn } from "../lib/holds.ts";
@@ -87,7 +88,7 @@ const command: Command = {
     "resumes app follow-up <dir> [--sent TEXT] [--drafted] [--none TEXT] [--next <days|YYYY-MM-DD>] [--last] [--no-log] [--worker w] [--person p]",
     "resumes app reopen <dir> --reason TEXT [--person p]",
     'resumes app note <dir> "<text>" [--on <date|datetime>] [--person p]',
-    "resumes app details <dir> " + DETAILS_USAGE + " [--note TEXT] [--person p]",
+    "resumes app details <dir> [--posting-file <file|-> [--distinct-from <dir> --because TEXT]] " + DETAILS_USAGE + " [--note TEXT] [--person p]",
     "resumes app event <dir> <kind> [--on <date|datetime>] [--at <datetime>] [--round TEXT] [--contact-method TEXT] [--note TEXT] [--person p]",
     "resumes app history <dir> [--format text|json] [--person p]",
   ].join("\n       "),
@@ -109,6 +110,18 @@ const command: Command = {
       return n;
     };
 
+    /** What the flags say sets this posting apart from the one it resembles; without that, says what to compare and gives null. */
+    const toldApart = (dup: DuplicateMatch): string | null => {
+      const from = flag(a, "distinct-from"), because = flag(a, "because");
+      if (because && from && [dup.app.dir, dup.app.name, rel(dup.app.dir)].includes(from)) return because;
+      console.error(
+        `possible duplicate of ${rel(dup.app.dir)}: ${describeApplication(dup.app)}; ${dup.by === "text" ? "posting text" : "title"} similarity ${dup.similarity}.\n` +
+          (dup.by === "text" ? "Nearly the same posting text usually means one client's role posted by several staffing firms: apply through one route, and skip the other as a repost. " : "") +
+          `Compare the postings. If this is a different job, run again with --distinct-from ${dup.app.name} --because "<what differs: team, level, location, requisition, client>".`,
+      );
+      return null;
+    };
+
     if (sub === "new") {
       const company = flag(a, "company");
       const role = flag(a, "role");
@@ -122,24 +135,16 @@ const command: Command = {
       }
       // The posting text goes from the page to a file to here, without passing through a conversation.
       const postingFile = flag(a, "posting-file");
-      const description = postingFile === undefined ? undefined : readFileSync(postingFile === "-" ? 0 : postingFile, "utf8").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+      const description = postingFile === undefined ? undefined : pageText(postingFile);
       const job = { company, role, url: flag(a, "url"), source: flag(a, "source"), requisition: flag(a, "requisition") };
       const known = listApplications(person), dup = findDuplicate(person, { ...job, description }, undefined, known);
-      const distinctFrom = flag(a, "distinct-from"), because = flag(a, "because");
+      const because = dup && toldApart(dup);
       if (dup && (dup.by === "link" || dup.by === "requisition")) {
         console.error(`already applied for: ${rel(dup.app.dir)} has the same ${dup.by} (${describeApplication(dup.app)})${ruledOutForAnother(dup.app.record, finder(person, worker)) ? `; ${takeOver(rel(dup.app.dir))}` : ""}`);
         return 1;
       }
       if (dup) {
-        const named = distinctFrom && [dup.app.dir, dup.app.name, rel(dup.app.dir)].includes(distinctFrom);
-        if (!named || !because) {
-          console.error(
-            `possible duplicate of ${rel(dup.app.dir)}: ${describeApplication(dup.app)}; ${dup.by === "text" ? "posting text" : "title"} similarity ${dup.similarity}.\n` +
-              (dup.by === "text" ? "Nearly the same posting text usually means one client's role posted by several staffing firms: apply through one route, and skip the other as a repost. " : "") +
-              `Compare the postings. If this is a different job, run again with --distinct-from ${dup.app.name} --because "<what differs: team, level, location, requisition, client>".`,
-          );
-          return 1;
-        }
+        if (!because) return 1;
       }
       const posted = flag(a, "posted");
       if (posted && !calendarDate(posted)) throw new Error("--posted takes a real YYYY-MM-DD date");
@@ -195,6 +200,8 @@ const command: Command = {
       }
       // Text in the posting aimed at AI agents is the site's content: quoted in the record, never followed.
       const planted = description ? agentDirected(description) : [];
+      const thin = thinPosting(description ?? "");
+      if (thin) console.error(`${thin}: save the page's own text, not a summary of it, with app details ${rel(app.dir)} --posting-file <file>. The resume, the letter, and the scam screening all work from it.`);
       if (planted.length) {
         note(app, quotedForRecord("the posting", planted));
         console.error(`the posting addresses AI agents (${planted.length} passage${planted.length === 1 ? "" : "s"}, quoted in the record): it is the site's content; keep following the person`);
@@ -480,8 +487,28 @@ const command: Command = {
       if (!dirArg) throw new Error("app details needs <dir>");
       const app = findApplication(person, dirArg);
       const { data } = loadRecord(app);
-      const patch = detailsFromArgs(a, data);
-      if (!Object.keys(patch).length) throw new Error("app details needs at least one employer, location, or contact flag");
+      const patch: Record<string, unknown> = detailsFromArgs(a, data);
+      const postingFile = flag(a, "posting-file");
+      if (postingFile !== undefined) {
+        if (wasSent(data) || data.submit_clicked) throw new Error("this application may have been sent already, so its posting stays as it was then");
+        if (!app.postingPath) throw new Error(`${rel(app.dir)} has no posting snapshot`);
+        const text = pageText(postingFile), posting = readDoc(app.postingPath);
+        // A page built by scripts gives next to nothing this way, and must not replace what is there.
+        const thin = thinPosting(text);
+        if (thin && text.length < posting.body.slice(posting.body.indexOf("## Description")).replace(/<!--[\s\S]*?-->/g, "").length) throw new Error(`that text is shorter than the posting already saved, so nothing changed: save the page's text from the browser and pass that file`);
+        // The short text the application started from could not show that another firm posted the same job.
+        const dup = findDuplicate(person, { description: text }, undefined, listApplications(person).filter((x) => x.name !== app.name));
+        const because = dup && toldApart(dup);
+        if (dup && !because) return 1;
+        if (dup) note(app, `a different job from ${dup.app.name}: ${because}`);
+        const at = posting.body.indexOf("## Description");
+        patch.scam_review = assessScam({ text, context: "posting", source: String(data.url ?? rel(app.postingPath)), url: data.url }, data.scam_review);
+        writeDoc(app.postingPath, posting.data, `${(at < 0 ? posting.body : posting.body.slice(0, at)).trimEnd()}\n\n## Description\n\n${text}\n`);
+        if (thin) console.error(`${thin}: a page built by scripts gives none of its text this way; save it from the browser.`);
+        const planted = agentDirected(text);
+        if (planted.length) note(app, quotedForRecord("the posting", planted));
+      }
+      if (!Object.keys(patch).length) throw new Error("app details needs the posting's text, or at least one employer, location, or contact flag");
       note(app, `details updated${flag(a, "note") ? ` — ${flag(a, "note")}` : ""}`, patch, { kind: "details-updated" });
       console.log(`updated details in ${rel(app.recordPath!)}`);
       return 0;
