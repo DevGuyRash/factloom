@@ -6,7 +6,7 @@ import type { Command } from "../lib/command.ts";
 import { personDir, rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
 import { renderTemplate } from "../lib/templates.ts";
 import { slugify } from "../lib/text.ts";
-import { factsPath, loadFacts, variantPath } from "../render/spec.ts";
+import { factsPath, loadFacts, loadVariant, variantPath } from "../render/spec.ts";
 import { DEFAULT_THEME, themePath } from "../render/theme.ts";
 import { buildVariantFitted, fitNote } from "./build-resumes.ts";
 
@@ -32,13 +32,7 @@ function copiedVariant(person: string, from: string, variant: string, theme: str
   return doc.toString({ lineWidth: 0 });
 }
 
-const hasFacts = (person: string, root: string): boolean => {
-  if (!existsSync(factsPath(person, root))) return false;
-  const f = loadFacts(person, root);
-  return [f.skills, f.jobs, f.projects, f.lines].some((g) => g && Object.keys(g).length);
-};
-
-/** Starts a resume variant: its active directory and guide, its structure file, and (when there are facts) its first build. */
+/** Starts a resume variant: its active directory and guide, its structure file, and its first build when the structure has sections. */
 const command: Command = {
   name: "variant",
   summary: "Create a resume variant: guide, structure (copied with --from, or listing every fact), and its first build",
@@ -73,7 +67,7 @@ const command: Command = {
       console.log("no resumes/source/facts.yaml yet: place the resume file in that directory, or write the facts and run `./resumes build-resumes`");
       return 0;
     }
-    if (has(a, "no-build") || !hasFacts(person, root)) {
+    if (has(a, "no-build") || !loadVariant(person, variant, root).sections?.length) {
       console.log(`edit ${rel(spec, root)} (and resumes/source/facts.yaml), then run \`./resumes build-resumes --person ${person} --variant ${variant}\``);
       return 0;
     }

@@ -104,7 +104,7 @@ const command: Command = {
       for (const x of paused) console.log(`  paused: ${x.id} until ${x.paused_until}${x.paused_reason ? ` (${x.paused_reason})` : ""}`);
     }
     if (s.intake.dropWaiting || s.intake.pending.length || s.intake.noExperienceYet) {
-      console.log(`resume intake: ${s.intake.dropWaiting} file(s) waiting in drop/, ${s.intake.pending.length} imported resume(s) not yet merged${s.intake.noExperienceYet ? "; facts.yaml has no jobs or projects yet" : ""} (the job-application skill's intake reference)`);
+      console.log(`resume intake: ${s.intake.dropWaiting} file(s) waiting in drop/, ${s.intake.pending.length} imported resume(s) not yet merged${s.intake.noExperienceYet ? "; no jobs or projects in shared content or variants yet" : ""} (the job-application skill's intake reference)`);
       for (const n of s.intake.pending) console.log(`  - ${n.status.padEnd(13)} ${rel(n.path, root)}`);
     }
     return 0;

@@ -6,7 +6,7 @@ pending. Numbers behind these commands (follow-up days, stale-queue days, scorin
 hours-per-year) live in `shared/pipeline.yaml` (the engine's defaults); change a number by setting it in
 `custom/pipeline.yaml`, which overrides the defaults and survives updates, never in a command.
 Orders, scores, and cadences these commands print are suggestions with their reasons; the person's
-own answers, and the checks on truthfulness and privacy, are the lines that bind (SKILL.md,
+own answers, and the checks on authorization and privacy, are the lines that bind (SKILL.md,
 "Working on your own").
 
 ## Session start
@@ -133,7 +133,7 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
      on the site and never sent twice. It refuses while the person's essential onboarding answers are open
      (`--not-asked` names the ones this form does not ask; `consent.standing-approval` covers every form; when that answer keeps a say in each application, `--approved` carries the person's words for this one), when the submit was already clicked and `--not-sent` does not say
      what shows it did not go through, when tailored files are there and neither `--artifact` nor `--saved-resume` says
-     which resume goes out, and without a tailored resume (`tailor`) or a cover letter in the application directory
+     which resume goes out, and without a resume (built, hand-edited or independently authored) or a cover letter in the application directory
      unless the reason for leaving it out is given; the reasons go into the record. For the resume the only reason is a form
      that takes none (`--no-resume` says what it takes instead); one that fits already is still tailored.
    - `resumes app submit <dir> [--confirmation TEXT] [--proof FILE] [--follow-up <days|date>]

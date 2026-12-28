@@ -1,6 +1,6 @@
 # Named summaries for resumes and profiles
 
-Keep primary claims in `resumes/source/facts.yaml`. Named summaries are authored projections of those claims, not additional evidence. Each channel has its own wording and supporting primary fact references. Channels describe a destination, not a mandatory length: `resume` and `web` are common names; other nonempty channel names work too.
+Keep primary claims in `resumes/source/facts.yaml`. Named summaries can include generated content. Each channel has its own wording and optional references to related material. Channels describe a destination, not a mandatory length: `resume` and `web` are common names; other nonempty channel names work too.
 
 ```yaml
 summaries:
@@ -14,7 +14,7 @@ summaries:
         fact_refs: [skills.analytics, jobs.example.bullets.0]
 ```
 
-The example assumes these primary facts exist and support the wording. References use the inventory IDs: `skills.<id>`, `jobs.<id>.title`, `jobs.<id>.bullets.<index>`, `projects.<id>.title`, `projects.<id>.bullets.<index>`, and `lines.<id>`. They must be nonempty, unique and resolvable. A summary cannot cite another summary or itself. References provide traceability, not proof that a claim is true or that the prose follows from its sources.
+The example assumes these primary facts exist and support the wording. References use the inventory IDs: `skills.<id>`, `jobs.<id>.title`, `jobs.<id>.bullets.<index>`, `projects.<id>.title`, `projects.<id>.bullets.<index>`, and `lines.<id>`. Use distinct nonempty strings when supplying references. Missing references and references to summaries appear as advisory notes and supply no evidence. References provide traceability, not proof that a claim is true or that the prose follows from its sources.
 
 A variant selects the summary rather than copying its wording:
 
@@ -26,14 +26,14 @@ sections:
 
 The section defaults to channel `resume`. Set `channel: web` or another channel explicitly when that is the intended document content. A missing channel is an error, never a fallback. Exactly one of `summary`, `paragraph`, `labeled`, `entries`, or `lines` belongs in a section. Existing inline `paragraph` sections continue to work unchanged; migration is optional.
 
-## Review before use
+## Optional review
 
-1. Write each channel from the source record. Preserve the same supported professional core across channels, with different emphasis, voice or depth only where the audience calls for it. Do not reduce one channel to an arbitrary word limit or hide unsupported claims behind fact references.
+1. Write each channel for its audience. Use `paragraph` for a one-off summary without creating a named channel.
 2. Run `resumes summary inspect --person <slug> --summary general --channel web`. Read the exact text, selected evidence, any holds, and the digest. Also inspect the primary source and owning role when checking attribution. Resolve factual questions in the source; a copy's optional `confirm: [...]` records its own unresolved synthesis.
-3. After completing the review, run `resumes summary review --person <slug> --summary general --channel web --expected <digest>`, using that exact inspected digest. This records the caller's assertion that review occurred. It does not certify truth, establish the person's approval or authorize publishing. Do not run it automatically during generation, rendering or export. The command refuses unresolved source/copy holds and stale expected digests without changing source bytes.
+3. After completing the review, run `resumes summary review --person <slug> --summary general --channel web --expected <digest>`, using that exact inspected digest. This records the caller's assertion that review occurred. It does not certify truth, establish the person's approval or authorize publishing. Do not run it automatically during generation, rendering or export. The command preserves review notes and rejects a stale expected digest without changing source bytes.
 4. Review each intended channel separately. The saved `reviewed` digest binds exact wording, channel identity, declared source mode/batch, ordered supporting facts, their attribution and confirmation state, and the parent role context of referenced bullets. Inspection exposes this context; absent legacy mode remains unknown, not certified genuine. Changes to these inputs invalidate review. Do not copy stamps between channels or regenerate them merely to clear a warning.
 
-Missing or stale summary review adds a derived guide review item when building an active resume. Supporting bullet holds apply even when the detailed bullet is omitted from that variant. Holds from an unused summary/channel do not affect its siblings. Both tailoring paths refuse affected summaries by default; `--allow-unconfirmed` remains a non-sendable preview. A normal build may render a review draft, but generated `ready` alone still does not mean factual approval or permission to submit.
+Missing or stale summary review adds a derived guide review item when building an active resume. Supporting bullet holds apply even when the detailed bullet is omitted from that variant. Holds from an unused summary/channel do not affect its siblings. These notes affect neither readiness nor tailoring.
 
 ## Deterministic export and downstream use
 
@@ -46,7 +46,7 @@ resumes summary show --person <slug> --summary general --channel web --format js
 
 Text output is the exact authored text. JSON additionally includes the summary/channel IDs, ordered fact references, current digest, review status, holds and `preview`. Neither output invents or condenses prose. Export does not publish anything, add a website, or include contact fields or the full evidence record.
 
-Missing/stale review or evidence holds block normal export. For review only, `--allow-unreviewed --format json` emits an explicitly marked preview; text-only previews are refused so a consumer cannot lose the warning. Inspection and export never write a review stamp.
+Text and JSON export work regardless of review. JSON reports `preview: true` for missing or stale review or unresolved notes. Inspection and export never write a review stamp.
 
 A website or other downstream consumer should generate its copy from this command, not maintain a second handwritten paragraph. Retain the exported digest and compare it with the current channel's digest to detect stale source/wording; rebuild after an approved source change. A current digest proves consistency with saved source, not editorial quality or factual truth. Keep generated JSON outside `resumes/active/<variant>/`, whose files remain resumes and their guide. `resumes export` still exports application records, not summaries.
 

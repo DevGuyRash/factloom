@@ -8,7 +8,7 @@ import { rel, resolvePerson } from "../lib/repo.ts";
 const command: Command = {
   name: "inbox",
   summary: "List inbox entries or add one (new questions and suggestions for the person's review)",
-  usage: 'resumes inbox [list] [--person p] | inbox add --company X --site S --question "..." --answer "..." [--decided person|derived:<source>] [--id <catalog-id>] [--suggest "..."] [--person p]',
+  usage: 'resumes inbox [list] [--person p] | inbox add --company X --site S --question "..." --answer "..." [--decided person|generated|derived:<source>] [--id <catalog-id>] [--suggest "..."] [--person p]',
   run(argv) {
     const a = parseArgs(argv);
     const person = resolvePerson(flag(a, "person"));
@@ -22,11 +22,10 @@ const command: Command = {
     if (a._[0] !== "add") { console.error(command.usage); return 2; }
     const q = flag(a, "question");
     if (!q) { console.error("--question is required"); return 2; }
-    // A held question is the person's to decide; an answer that went out says where it came from.
+    // A held question is the person's to decide. Never infer attribution for an answer already used.
     const answer = flag(a, "answer");
     const held = !answer || /^held\b/i.test(answer);
-    const decided = flag(a, "decided") ?? (held ? "person" : undefined);
-    if (!decided) { console.error("an answer that was used needs --decided person|derived:<source>, saying where it came from"); return 2; }
+    const decided = flag(a, "decided") ?? (held ? "person" : "unspecified");
     const r = addInboxEntry(person, { company: flag(a, "company"), site: flag(a, "site"), question: q, answer, decided, id: flag(a, "id"), suggest: flag(a, "suggest") });
     console.log(r.added ? `added to ${rel(r.path)}` : `not added: the same question with the same answer already waits in ${rel(r.path)}`);
     return 0;

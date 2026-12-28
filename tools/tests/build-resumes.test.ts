@@ -78,12 +78,43 @@ test("build-resumes renders a variant from facts.yaml + variant YAML and derives
 
     const { data } = readDoc(join(dir, "guide.md"));
     assert.deepStrictEqual(data.review, ["Confirm: needs confirmation"]);
-    assert.strictEqual(data.status, "needs-review");
+    assert.strictEqual(data.status, "ready", "derived review notes are advisory");
     assert.strictEqual(data.generated, true, "the guide records that its files are built from source");
     assert.deepStrictEqual(data.use_for, ["placeholder"], "unrelated fields stay untouched");
   } finally {
     fx.cleanup();
   }
+});
+
+test("a copied inline-only work history builds without further intake", async () => {
+  const fx = makeFixture();
+  try {
+    seedFixture(fx);
+    fx.write("people/pat-lee/resumes/source/facts.yaml", "person: pat-lee\nname: Pat Lee\ncontact: [{text: pat@example.com}]\njobs: {}\nprojects: {}\nskills: {}\nlines: {}\n");
+    const cli = (...args: string[]) => {
+      const result = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), ...args], { cwd: fx.root, env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    };
+    assert.match(cli("status"), /resume intake:/);
+    fx.write("people/pat-lee/resumes/source/variants/test-variant.yaml", `variant: test-variant
+theme: classic-blue
+headline: Flight Director
+output: Pat_Lee_Resume
+sections:
+  - title: Missions
+    entries:
+      - job: lunar
+        title: Lunar Program Director
+        dates: "2022 – 2025"
+        bullets: ["Led the first polar landing."]
+`);
+    const log = cli("variant", "new", "missions", "--from", "test-variant");
+    assert.doesNotMatch(log, /has no dates/);
+    const docx = join(fx.root, "people/pat-lee/resumes/active/missions/Pat_Lee_Resume.docx");
+    assert.match(textOf(await documentXml(docx)), /Lunar Program Director.*first polar landing/);
+    assert.doesNotMatch(cli("status"), /resume intake:/);
+  } finally { fx.cleanup(); }
 });
 
 test("build-resumes clears review and marks ready when no bullet needs confirmation", async () => {

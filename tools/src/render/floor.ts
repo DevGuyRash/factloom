@@ -4,7 +4,7 @@
 import { extractDocumentText } from "../lib/pii.ts";
 import type { PipelineConfig } from "../lib/pipeline-config.ts";
 import type { ResumeContent } from "./docx.ts";
-import { contentText, type Facts, type Variant } from "./spec.ts";
+import { contentText, entryFactOf, type Facts, type Variant } from "./spec.ts";
 
 const PLACEHOLDER = /\b(?:TODO|TBD|FIXME|lorem ipsum)\b|\bX{2,}\b|\[(?:[A-Z][a-z]* ?)+\]|<[a-z][^>]*>/i;
 
@@ -27,7 +27,11 @@ export function belowFloor(content: ResumeContent, facts: Facts, variant: Varian
   }
   for (const s of variant.sections) {
     if (!("entries" in s)) continue;
-    for (const ref of s.entries) if (ref.job && !facts.jobs?.[ref.job]?.dates) out.push(`job "${clip(facts.jobs?.[ref.job]?.title ?? ref.job)}" has no dates`);
+    for (const ref of s.entries) {
+      if (ref.project) continue;
+      const job = entryFactOf(facts, ref);
+      if (!job.dates) out.push(`job "${clip(job.title)}" has no dates`);
+    }
   }
   const bullets = content.sections.flatMap((s) => [...(s.bullets ?? []), ...(s.entries ?? []).flatMap((e) => e.bullets ?? [])]);
   if (bullets.length < floor.bullets_total) out.push(`${bullets.length} bullets in all, fewer than ${floor.bullets_total}`);

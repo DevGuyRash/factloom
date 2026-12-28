@@ -1,6 +1,4 @@
-# Content: every claim, written once. Variants (variants/*.yaml) choose which facts appear and in
-# what order; themes (`resumes themes list`) decide how they look. A bullet's `confirm` phrases mark
-# claims the person has not confirmed yet: guides show them for review, and letters may not repeat them.
+# Shared demo content. The 18% review note illustrates an advisory confirmation.
 person: jordan-rivera
 name: Jordan Rivera
 contact:

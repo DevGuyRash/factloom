@@ -1,7 +1,7 @@
 // Summary review is a caller's assertion of completed review, not factual certification.
 import { closeSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import YAML from "yaml";
-import { flag, has, parseArgs } from "../lib/args.ts";
+import { flag, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { repoRoot, resolvePerson } from "../lib/repo.ts";
 import { factsPath, loadFacts, resolveSummary, type Facts } from "../render/spec.ts";
@@ -21,7 +21,6 @@ export function reviewSummary(person: string, id: string, channel: string, expec
     if (facts.person !== person) throw new Error("facts owner does not match selected person");
     const summary = resolveSummary(facts, id, channel);
     if (summary.digest !== expected) throw new Error("summary digest changed or does not match; inspect and review the current text and evidence first");
-    if (summary.holds.length) throw new Error(`summary has unresolved evidence holds: ${summary.holds.join("; ")}`);
     if (summary.review_status === "current") return summary.digest;
     doc.setIn(["summaries", id, "channels", channel, "reviewed"], summary.digest);
     writeFileSync(temporary, doc.toString({ lineWidth: 0 }), { flag: "wx", mode: statSync(path).mode & 0o777 });
@@ -40,7 +39,7 @@ const command: Command = {
   summary: "Inspect, explicitly record review, or export a named summary channel from facts.yaml",
   usage: [
     "resumes summary inspect --person <slug> --summary <id> --channel <name> (always emits JSON)",
-    "       resumes summary show --person <slug> --summary <id> --channel <name> [--format text|json] [--allow-unreviewed] (previews require JSON)",
+    "       resumes summary show --person <slug> --summary <id> --channel <name> [--format text|json] [--allow-unreviewed] (legacy flag, already allowed)",
     "       resumes summary review --person <slug> --summary <id> --channel <name> --expected <digest>",
   ].join("\n"),
   run(argv) {
@@ -62,8 +61,6 @@ const command: Command = {
     const format = flag(args, "format") ?? "text";
     if (format !== "text" && format !== "json") throw new Error("--format must be text or json");
     const preview = summary.review_status !== "current" || summary.holds.length > 0;
-    if (preview && !has(args, "allow-unreviewed")) throw new Error(`summary requires review (${summary.review_status})${summary.holds.length ? `; ${summary.holds.join("; ")}` : ""}; inspect it first or use --allow-unreviewed --format json for a preview`);
-    if (preview && format !== "json") throw new Error("unreviewed previews require --format json so review status and holds remain visible");
     const { evidence: _evidence, support_context: _context, ...projection } = summary;
     console.log(format === "text" ? summary.text : JSON.stringify({ version: 1, ...projection, preview }, null, 2));
     return 0;

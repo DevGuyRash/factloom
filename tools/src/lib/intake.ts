@@ -14,6 +14,7 @@ import { peek, writeDoc } from "./frontmatter.ts";
 import { extractDocumentText, isAllowed, loadAllowlist, scanLine } from "./pii.ts";
 import { listPeople, personDir, rel, repoRoot, today, walkMarkdown } from "./repo.ts";
 import { slugify } from "./text.ts";
+import { factsPath, listVariants, loadVariant } from "../render/spec.ts";
 import { convertWithOffice } from "../render/pdf.ts";
 
 /** The folder at the repository root where resumes are dropped before importing them (git ignores it). */
@@ -426,17 +427,17 @@ export function intakePerson(explicit: string | undefined, root = repoRoot()): s
   throw new Error(people.length ? `several people here (${people.join(", ")}); pass --person` : 'nobody is set up yet: run ./resumes person new "<Full Name>" first');
 }
 
-/**
- * Whether the person's facts.yaml holds no experience yet, neither jobs nor projects: a new person whose resumes
- * still need to come in. Someone whose experience is all projects, volunteer work, or study is not pending.
- */
-export function factsWithoutExperience(person: string, root = repoRoot()): boolean {
-  const path = join(personDir(person, root), "resumes", "source", "facts.yaml");
+/** A variant may supply the entire work history inline. */
+export function withoutExperience(person: string, root = repoRoot()): boolean {
+  const path = factsPath(person, root);
   if (!existsSync(path)) return true;
   try {
     const facts = YAML.parse(readFileSync(path, "utf8")) as { jobs?: Record<string, unknown>; projects?: Record<string, unknown> } | null;
     const count = (x: unknown) => (x && typeof x === "object" ? Object.keys(x).length : 0);
-    return count(facts?.jobs) + count(facts?.projects) === 0;
+    if (count(facts?.jobs) || count(facts?.projects)) return false;
+    return !listVariants(person, root).some(name => loadVariant(person, name, root).sections?.some(
+      section => "entries" in section && section.entries.some(entry => entry.title?.trim()),
+    ));
   } catch {
     return false;
   }
