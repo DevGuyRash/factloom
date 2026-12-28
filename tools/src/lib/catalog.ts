@@ -36,16 +36,8 @@ export function catalogEntry(catalog: ReadonlyMap<string, CatalogEntry>, id: str
   return catalog.get(id) ?? (/^experience\.years\./.test(id) ? catalog.get("experience.years.<skill>") : undefined);
 }
 
-export const isCareerQuestion = (id: string): boolean =>
-  /^(experience|skills|tools|credentials|education|career)\./.test(id) || ["ai.tools-usage", "history.omitted-roles", "history.reason-for-leaving"].includes(id);
-
-/** New career questions follow the catalog's unlisted-skills policy. Explicit entries and skill templates take precedence. */
-export function answerPolicy(catalog: ReadonlyMap<string, CatalogEntry>, id: string): Policy {
-  const entry = catalogEntry(catalog, id);
-  if (entry) return entry.policy;
-  if (isCareerQuestion(id)) return catalog.get("experience.unlisted-skills")?.policy ?? "auto";
-  return "confirm";
-}
+/** The policy of the catalog's entry; a question it does not have is confirmed with the person. */
+export const answerPolicy = (catalog: ReadonlyMap<string, CatalogEntry>, id: string): Policy => catalogEntry(catalog, id)?.policy ?? "confirm";
 
 /**
  * Adds a question met during a run to this repository's catalog additions, worded for any employer, so later forms

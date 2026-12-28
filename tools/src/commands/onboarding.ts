@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { CATALOG_ID, DEFAULT_SOURCE, addCustomEntry, answerPolicy, catalogEntry, defaultsInEffect, formatAnswer, isCareerQuestion, loadAnswers, loadCatalog, loadKeptAnswers, loadPrivateAnswers, openCoreQuestions, privateAnswerApplies, privateAnswersPath, savedAnswersPath, sessionAnswersPath, sessionHeader, type Answer, type CatalogEntry, type Policy } from "../lib/catalog.ts";
+import { CATALOG_ID, DEFAULT_SOURCE, addCustomEntry, answerPolicy, catalogEntry, defaultsInEffect, formatAnswer, loadAnswers, loadCatalog, loadKeptAnswers, loadPrivateAnswers, openCoreQuestions, privateAnswerApplies, privateAnswersPath, savedAnswersPath, sessionAnswersPath, sessionHeader, type Answer, type CatalogEntry, type Policy } from "../lib/catalog.ts";
 import type { Command } from "../lib/command.ts";
 import { findCredentials } from "./credentials.ts";
 import { peek } from "../lib/frontmatter.ts";
@@ -30,9 +30,6 @@ function upsert(path: string, header: string, entry: string, id: string) {
 
 /** Longer than this, an "answer" is usually an explanation; the value goes in the answer and the rest in --notes. */
 const MAX_ANSWER = 200;
-
-const needsConfirmation = (x: Answer): boolean =>
-  !x.confirmed && !(x.policy === "auto" && isCareerQuestion(x.id));
 
 /** The wordings an answer settled, earlier ones first, without repeats, keeping the most recent dozen. */
 function unionPhrasings(...lists: (string[] | undefined)[]): string[] | undefined {
@@ -81,7 +78,7 @@ export function writeSessionAnswers(person: string, fresh = false): { count: num
     }
     const entries = [...merged.values()].map(formatAnswer);
     writeFileSync(sessionPath, `${sessionHeader(person)}\n${entries.join("\n\n")}${entries.length ? "\n" : ""}`);
-    const unconfirmed = [...saved.values()].filter((x) => x.answer && needsConfirmation(x)).length;
+    const unconfirmed = [...saved.values()].filter((x) => x.answer && !x.confirmed).length;
     const noted = [...merged.values()].filter((x) => x.notes).map((x) => x.id);
     return { count: entries.length, carried, unconfirmed, noted, defaulted };
   });
@@ -297,8 +294,7 @@ const command: Command = {
     for (const x of saved.values()) {
       const entry = catalogEntry(catalog, x.id);
       const shown = !x.answer ? "(blank)" : x.local || session.get(x.id)?.local || privateIds.has(x.id) || entry?.local ? "(private; value hidden)" : x.answer;
-      const check = needsConfirmation(x);
-      console.log(`  ${x.confirmed ? "✓" : check ? "?" : "-"} ${x.id}: ${shown}${check ? "  ← confirm with the person" : ""}`);
+      console.log(`  ${x.confirmed ? "✓" : "?"} ${x.id}: ${shown}${x.confirmed ? "" : "  ← confirm with the person"}`);
     }
     // Name private answers under the files that actually supplied them; never print their content.
     const byPath = new Map<string, string[]>();

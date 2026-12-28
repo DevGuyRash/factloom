@@ -158,17 +158,16 @@ test("a hold waits on the answer its own agent goes by", setups((ctx) => {
   assert.match(work(as, "dev"), /gamma/);
 }));
 
-test("worker career answers inherit catalog policies, including skill patterns and newly added questions", setups(({ as, fx }) => {
+test("a worker's own answers follow the catalog's policies, and a question it does not have is confirmed", setups(({ as, fx }) => {
   const q = "Have you calibrated a lunar lidar?";
   set(as, "blue", "--answer", "experience.lunar-lidar=On two missions", "--ask", q,
     "--answer", "experience.years.optics=4", "--answer", "ai.tools-usage+=Review simulated scans", "--answer", "documents.additional=Sample");
-  assert.match(as("blue", ["onboarding", "find", q]).out, /experience\.lunar-lidar \(auto, .*answer: On two missions/);
-  assert.match(as("red", ["onboarding", "find", q]).out, /experience\.lunar-lidar \(auto, .*no answer yet/);
+  assert.match(as("blue", ["onboarding", "find", q]).out, /experience\.lunar-lidar \(confirm, .*answer: On two missions/);
+  assert.match(as("red", ["onboarding", "find", q]).out, /experience\.lunar-lidar \(confirm, .*no answer yet/);
   const effective = sessionAnswers("pat-lee", fx.root, "blue");
-  for (const id of ["experience.lunar-lidar", "experience.years.optics", "ai.tools-usage"]) assert.equal(effective.get(id)?.policy, "auto", id);
-  assert.equal(effective.get("documents.additional")?.policy, "ask");
+  for (const [id, policy] of [["experience.lunar-lidar", "confirm"], ["experience.years.optics", "auto"], ["ai.tools-usage", "confirm"], ["documents.additional", "ask"]]) assert.equal(effective.get(id)?.policy, policy, id);
   set(as, "blue", "--answer", "experience.lunar=Three missions", "--ask", "Have you worked on the Moon?");
-  assert.match(find(as, "blue", "experience.lunar"), /\(auto, .*Three missions/);
+  assert.match(find(as, "blue", "experience.lunar"), /\(confirm, .*Three missions/);
   const catalog = join(fx.root, "custom/onboarding.md");
   const before = readFileSync(catalog, "utf8");
   assert.doesNotMatch(before, /On two missions|experience\.years\.optics/);
@@ -176,25 +175,17 @@ test("worker career answers inherit catalog policies, including skill patterns a
   assert.equal(readFileSync(catalog, "utf8"), before);
   assert.equal(sessionAnswers("pat-lee", fx.root, "blue").get("experience.shuttle"), undefined);
   as(null, ["onboarding", "answer", "experience.lunar-rover", "Three missions", "--ask", "Rover work?"]);
-  assert.match(find(as, null, "experience.lunar-rover"), /\(auto, .*Three missions/);
-
-  // A catalog override also governs the next new question, without replacing the skill-years pattern.
-  writeFileSync(catalog, before + "\n### experience.unlisted-skills\n- Ask: How to handle new skills?\n- Policy: ask\n");
-  set(as, "blue", "--answer", "skills.optics=Laser alignment", "--ask", "Which optical systems?");
-  assert.match(find(as, "blue", "skills.optics"), /\(ask, .*Laser alignment/);
-  assert.equal(sessionAnswers("pat-lee", fx.root, "blue").get("experience.years.optics")?.policy, "auto");
+  assert.match(find(as, null, "experience.lunar-rover"), /\(confirm, .*Three missions/);
 }));
 
-test("undated career material needs no confirmation and personal answers still do", setups(({ fx, as, read }) => {
+test("every saved answer nobody has confirmed is put to the person, career answers included", setups(({ fx, as, read }) => {
   const entries = [["ai.tools-usage", "auto"], ["experience.years.rust", "auto"], ["experience.years.sql", "confirm"], ["work-auth.us-authorized", "auto"]];
   const text = read("answers.md").split("### ")[0] + entries.map(([id, policy]) => `### ${id}\n- Answer: Fixture\n- Policy: ${policy}\n`).join("\n");
   fx.write(`${PERSON}/answers.md`, text);
   const out = as(null, ["onboarding"]).out;
   const prompts = out.split("\n").filter(line => line.includes("confirm with the person"));
-  assert.equal(prompts.length, 2);
-  assert.match(prompts[0], /experience\.years\.sql/);
-  assert.match(prompts[1], /work-auth\.us-authorized/);
-  assert.match(as(null, ["onboarding", "start"]).out, /2 saved answers? to confirm/);
+  assert.deepEqual(prompts.map((l) => l.match(/\? (\S+):/)?.[1]).sort(), entries.map(([id]) => id).sort());
+  assert.match(as(null, ["onboarding", "start"]).out, /4 saved answers to confirm/);
 }));
 
 test("a failed worker write leaves the shared catalog untouched", setups(({ as, fx }) => {
