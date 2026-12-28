@@ -1,6 +1,7 @@
 // Smoke tests for the cover-letter builder, run against a throwaway fixture repository.
 import assert from "node:assert";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { join } from "node:path";
 import JSZip from "jszip";
@@ -74,6 +75,25 @@ test("a letter that check would reject is not rendered", async () => {
     fx.write("people/pat-lee/resumes/source/facts.yaml", "projects:\n  ops:\n    title: Ops\n    bullets:\n      - text: Cut ticket time by about 30%\n        confirm: [\"about 30%\"]\njobs: {}\n");
     const unconfirmed = letterFile(fx, "person: pat-lee\ndate: 2026-10-01", "Dear Acme team,\n\nI cut ticket time by about 30%.\n\nSincerely,\nPat Lee\n");
     await assert.rejects(buildLetter(unconfirmed, fx.root), /unconfirmed phrase 'about 30%'/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("a rendered letter names the paragraph another letter has too", () => {
+  const fx = withTheme(makeFixture());
+  try {
+    const file = letterFile(fx, "person: pat-lee\ndate: 2026-10-01");
+    const shared = "Acme needs someone who can bring its warehouse teams along when their tools change, and that is the part of the work I would start with.";
+    writeFileSync(file, `${readFileSync(file, "utf8").trimEnd()}\n\n${shared}\n`);
+    const render = () => {
+      const r = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), "letter", file], { cwd: fx.root, env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout;
+    };
+    assert.doesNotMatch(render(), /word for word/);
+    fx.write("people/pat-lee/applications/2026-09-01_bravo_clerk/cover-letter.md", `---\ntype: cover-letter\nperson: pat-lee\n---\n\nDear Bravo team,\n\n${shared}\n`);
+    assert.match(render(), /also in people\/pat-lee\/applications\/2026-09-01_bravo_clerk\/cover-letter\.md, word for word: "Acme needs someone/);
   } finally {
     fx.cleanup();
   }

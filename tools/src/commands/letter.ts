@@ -5,13 +5,14 @@
 // The letter lives under people/<person>/; that person's profile (type: profile) supplies the
 // name and contact line. The body is paragraphs separated by blank lines, one line each except
 // where a line break is wanted (such as the sign-off).
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import type { TextRun } from "docx";
 import { letterProblems } from "../checks/cover-letter-lint.ts";
 import type { Command } from "../lib/command.ts";
 import { parse } from "../lib/frontmatter.ts";
 import { findOne, pathGiven, personOf, repoRoot } from "../lib/repo.ts";
+import { FILE_NAMES } from "../lib/schema.ts";
 import { calendarDate } from "../lib/when.ts";
 import type { Contact } from "../render/docx.ts";
 import { findDocInDir, loadVariant, variantPath } from "../render/spec.ts";
@@ -93,6 +94,20 @@ export async function buildLetter(letterPath: string, root = repoRoot()): Promis
   return pdf ? [out, pdf] : [out];
 }
 
+/** A paragraph this letter shares word for word with another of the person's letters, so it is about neither posting. */
+function repeatedParagraph(letterPath: string, root = repoRoot()): string | null {
+  const abs = pathGiven(letterPath, root), applications = dirname(dirname(abs));
+  const paragraphs = (file: string) => parse(readFileSync(file, "utf8")).body.split(/\r?\n\s*\r?\n/).map((p) => p.replace(/\s+/g, " ").trim()).filter((p) => p.split(" ").length >= 20);
+  const mine = paragraphs(abs);
+  for (const name of mine.length ? readdirSync(applications) : []) {
+    const other = join(applications, name, FILE_NAMES.coverLetter);
+    if (other === abs || !existsSync(other)) continue;
+    const same = paragraphs(other).find((p) => mine.includes(p));
+    if (same) return `also in ${relative(root, other)}, word for word: "${same.slice(0, 80)}…". Write that paragraph for this posting.`;
+  }
+  return null;
+}
+
 const command: Command = {
   name: "letter",
   summary: "Render a cover-letter Markdown file into a .docx (+ .pdf) using the person's profile and theme",
@@ -103,6 +118,8 @@ const command: Command = {
     try {
       const files = await buildLetter(file);
       for (const f of files) console.log(`wrote ${f}`);
+      const repeated = repeatedParagraph(file);
+      if (repeated) console.log(repeated);
       return 0;
     } catch (err) {
       console.error(err instanceof Error ? err.message : String(err));
