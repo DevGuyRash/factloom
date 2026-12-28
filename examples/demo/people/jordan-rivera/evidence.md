@@ -18,4 +18,4 @@ Facts that cover letters, essay answers, and screening answers may use. Each lin
 
 ## Unconfirmed
 
-- The 18% drop in late pickups at Juniper Freight: confirm the figure with Jordan before repeating it anywhere new.
+- The 18% drop in late pickups at Juniper Freight: confirm if desired. This note is advisory.

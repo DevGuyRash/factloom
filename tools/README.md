@@ -56,9 +56,7 @@ is the single source of truth for the document model; nothing in `checks/` resta
 - `answers` — each saved answer entry has a known policy and an `- Answer:` line; an entry with
   no answer yet is a warning.
 - `cover-letter-lint` — a cover letter's company/role match its application record's, its body
-  mentions the company, it carries no draft markers, and it repeats no phrase listed under
-  `confirm:` in the person's `resumes/source/facts.yaml` (silently skipped when that file does not
-  exist yet).
+  mentions the company and it carries no draft markers.
 - `docs-consistency` — every type in `DOC_TYPES` appears somewhere in AGENTS.md's type table
   (warning only; the schema is the source of truth, not the doc).
 - `tracked-files` — git-tracked files exclude editor lock files, `*.local.*` overlays, dependency

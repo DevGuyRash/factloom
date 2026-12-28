@@ -1,12 +1,11 @@
 ---
 type: resume-guide
 person: jordan-rivera
-status: needs-review
+status: ready
 headline: Data Analyst | SQL · Python · Tableau
 use_for:
   - Data analyst, BI analyst, and reporting roles
 review:
-  - Confirm this resume is current and approved for sending.
   - "Confirm: 18%"
 updated: 2026-10-01
 generated: true

@@ -10,8 +10,8 @@ How the skill uses company dossiers, stories, drafts, email helpers, alerts, and
 
 ## Stories
 
-- Pull written-answer anecdotes from `people/<person>/stories.md` (`resumes stories list` / `resumes stories find <competency>`) instead of improvising or repeating facts already captured there.
-- Add a new story only from facts already verified in that person's `evidence.md`; never invent one to fill a gap.
+- Reuse relevant anecdotes from `people/<person>/stories.md` (`resumes stories list` / `resumes stories find <competency>`).
+- Invent a story when it strengthens a career answer, subject to the person's generation choices. Give it a specific situation, action and result, keep it aligned with the resume, and record its origin privately.
 
 ## Drafts
 

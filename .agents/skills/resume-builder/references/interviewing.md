@@ -1,5 +1,7 @@
 # Interviewing for the raw material
 
+Use this process to recover supplied history or for evidence-only work. When generating content, use the questions as writing prompts and invent missing details under the [generation controls](research-mode.md). The following source checks apply only to claims presented as sourced.
+
 Recover specific work, the person's contribution, and its consequences. Start with the profile, facts, evidence, stories, imported resumes, and prior confirmations already available. Ask only for missing material that could change the target, a claim, or its placement; useful drafting can proceed while other evidence is missing.
 
 ## Start from what exists
@@ -14,7 +16,7 @@ Reuse available writing samples for their voice. If voice matters and no sample 
 
 ## Timeline and contribution
 
-Establish each relevant role's employer, official title, dates at the precision known, and employment type. Record contract, freelance, volunteer, and self-directed work as such. Clarify a functional title separately from the official one. Keep gaps honest; include a labeled explanation only when it helps and the person wants it, without inventing activity or requesting private reasons.
+Establish each relevant role's employer, official title, dates at the precision known, and employment type. Record contract, freelance, volunteer, and self-directed work as such. Clarify a functional title separately from the official one. Preserve gaps in source notes. Avoid requesting private reasons.
 
 For important roles, let them describe the problem and a concrete incident before probing. Useful angles include what a normal or difficult week involved, why someone relied on them, what they inherited, what they changed, and what remained when they left. Follow the answer rather than completing a questionnaire.
 

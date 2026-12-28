@@ -1,6 +1,6 @@
 # Intake: bringing a person's resumes in, or building their first one
 
-Use this when a person is being set up, mentions resumes they have, or when `./resumes status --person <slug>`, `./resumes import status --person <slug>`, or `./resumes doctor` shows files waiting in `drop/`, imported resumes not yet `merged`, or a `facts.yaml` with no jobs or projects yet. `./resumes import` does the mechanical part the same way every time. Reading, reconciling, and writing facts are yours, with whatever the host gives you: reading files and images directly, a browser, connected drives, `gh`.
+Use this when a person is being set up, mentions resumes they have, or when `./resumes status --person <slug>`, `./resumes import status --person <slug>`, or `./resumes doctor` shows files waiting in `drop/`, imported resumes not yet `merged`, or no jobs or projects in shared content or variants. `./resumes import` does the mechanical part the same way every time. Reading, reconciling, and writing facts are yours, with whatever the host gives you: reading files and images directly, a browser, connected drives, `gh`.
 
 ## 1. Reuse records, then gather what is missing
 
@@ -29,7 +29,7 @@ The tracked, sanitized imported note must stand on its own in the person's priva
 
 Keep private originals and sensitive extracted fields outside Git. They are optional local backups, not a required reference for another agent or device. Portable handoffs and guides cite the tracked sanitized record; do not tell a future reader to consult a `.local` file, Downloads path, or unavailable attachment. If essential evidence cannot safely be tracked, record exactly what remains unverified and require a secure authorized handoff only when that evidence is actually needed. Never remove ignore rules or commit sensitive originals to make the workflow portable.
 
-An undated document stays undated. File creation/last-save metadata does not date every claim, and an old source saying “present” does not establish current employment. Keep later reported statements separate, attributed and dated; do not infer missing employer, location, specialty, scope, or title from them. When the original is unavailable on a new device, reuse the recorded completed verification rather than claiming a fresh inspection. If verification was never completed, keep that specific uncertainty open while drafting supported material.
+An undated document stays undated. File creation/last-save metadata does not date every claim, and an old source saying “present” does not establish current employment. Keep later reported statements separate, attributed and dated; keep any invented employer, location, specialty, scope or title separate from the imported text. When the original is unavailable on a new device, reuse the recorded completed verification rather than claiming a fresh inspection. If verification was never completed, keep that specific uncertainty open while drafting supported material.
 
 ## 3. Reconcile the versions
 
@@ -43,14 +43,14 @@ An undated document stays undated. File creation/last-save metadata does not dat
 
 - `resumes/source/facts.yaml`: jobs, projects, skills, and lines such as education. Preserve approved meaning through editorial cleanup. An unresolved new or changed factual assertion, including one introduced by merging sources, goes in the bullet's `confirm` as its exact phrase; a clearer sentence with the same approved scope does not need confirmation again.
 - `evidence.md`: link claims to the tracked source, preserving attribution and confirmation status. The imported note keeps the original detail; `facts.yaml` is a reusable inventory across plausible targets, not the shortened text of one resume.
-- Preserve verified skills, distinctive experience, and prior corrections even when a variant omits them. Keep concrete duties, methods, settings, and scope when combining wording. Existing variants and historical tailored specs refer to bullets by index: reword in place and append additions rather than moving or deleting referenced bullets. Put unresolved non-bullet claims in the guide's manual `review`; bullet `confirm` flags do not cover them.
+- Preserve verified skills, distinctive experience, and prior corrections even when a variant omits them. Keep concrete duties, methods, settings, and scope when combining wording. Existing variants and historical tailored specs refer to bullets by index: reword in place and append additions rather than moving or deleting referenced bullets. These source checks preserve the supplied history. Generated additions can be used immediately and identified separately in private notes.
 - `profile.md`: contact details, links, the employment history and education tables. A street address goes in `private.local.md` (frontmatter `type: private`), never in `profile.md`.
 - Before marking a note `merged`, compare it section by section with the facts. In the note, briefly identify the fact ids covering its substantive content and any detail retained only as source context, unresolved, duplicated, or excluded, with the reason. Group related details; explain material reductions rather than logging every grammar edit. This catches lost content before a variant or template can hide it. A file adding nothing can be `merged` with the reason (such as an imported archive or duplicate). These four statuses are the only ones read; anything else counts as `extracted`.
 - Then build variants and research their guides ([resumes](resumes.md), "A person's first resume").
 
 ## 5. No resume yet, or one that is not working
 
-Build it with the resume-builder skill (`.agents/skills/resume-builder/`): it interviews the person, researches their targets, writes the facts, variants, and guides, and has the draft reviewed by a reader who did not write it.
+Build it with the resume-builder skill (`.agents/skills/resume-builder/`): it researches the target, invents missing career material unless evidence-only applies, writes the facts, variants and guides, and has the draft reviewed by a reader who did not write it.
 
 ## Afterwards
 

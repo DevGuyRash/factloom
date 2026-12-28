@@ -5,7 +5,7 @@ person: jordan-rivera
 
 # Stories for written answers
 
-Each story uses only facts verified in `evidence.md`. `Competencies` are the tags `stories find <competency>` matches against.
+These fictional stories illustrate how to carry a career example into an answer. `Competencies` are the tags `stories find <competency>` matches against.
 
 ### replacing-manual-reports
 
