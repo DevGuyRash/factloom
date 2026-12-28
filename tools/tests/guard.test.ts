@@ -1,7 +1,7 @@
 // The push guard and engine updates, against real throwaway git repositories (no network: the engine
 // is a local repository named by FACTLOOM_UPSTREAM).
 import assert from "node:assert";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { tmpdir } from "node:os";
@@ -199,6 +199,44 @@ test("update leaves modified records where they are and keeps staged ones out of
   } finally {
     delete process.env.FACTLOOM_UPSTREAM;
   }
+}));
+
+test("an update names a person's own copy of a prompt that hides the engine's newer one, until it is dealt with", () => withTemp((base) => {
+  const template = "shared/templates/documents/automation-prompt.md.hbs", own = "people/pat-lee/templates/automation-prompt.md.hbs";
+  const engine = repo(join(base, "engine"));
+  engine.write("AGENTS.md", "# engine\n");
+  engine.write(template, "Engine prompt one.\n");
+  engine.commit("engine v1");
+  execFileSync("git", ["clone", "-q", engine.dir, join(base, "copy")]);
+  const copy = repo(join(base, "copy"));
+  copy.write("people/pat-lee/profile.md", PROFILE);
+  copy.write(own, "Pat's prompt.\n");
+  copy.commit("pat's records");
+
+  const cli = (...args: string[]) => {
+    const r = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), ...args], { cwd: copy.dir, env: { ...process.env, RESUMES_ROOT: copy.dir, FACTLOOM_UPSTREAM: engine.dir }, encoding: "utf8" });
+    assert.equal(r.status, 0, `${args.join(" ")}\n${r.stdout}\n${r.stderr}`);
+    return r.stdout;
+  };
+  const hidden = /warning: people\/pat-lee\/templates\/automation-prompt\.md\.hbs: used instead of shared\/templates\/documents\/automation-prompt\.md\.hbs/;
+  assert.doesNotMatch(cli("check"), hidden, "a copy written from the engine's current version is the person's choice");
+
+  engine.write(template, "Engine prompt two.\n");
+  engine.commit("engine v2");
+  assert.match(cli("update"), hidden);
+  assert.match(cli("template", "automation-prompt", "--person", "pat-lee"), /Pat's prompt/, "the update never replaces what is theirs");
+
+  copy.write(own, "Pat's prompt, with the engine's change.\n");
+  copy.commit("bring the change in");
+  assert.doesNotMatch(cli("check"), hidden);
+
+  engine.write(template, "Engine prompt three.\n");
+  engine.commit("engine v3");
+  assert.match(cli("update"), hidden);
+  rmSync(join(copy.dir, own));
+  copy.commit("use the engine's");
+  assert.doesNotMatch(cli("check"), hidden);
+  assert.match(cli("template", "automation-prompt", "--person", "pat-lee"), /Engine prompt three/);
 }));
 
 test("the engine remote is added under a free name and never takes over a remote that points elsewhere", () => withTemp((base) => {

@@ -17,10 +17,11 @@ import answers from "../checks/answers.ts";
 import coverLetterLint from "../checks/cover-letter-lint.ts";
 import docCommands from "../checks/doc-commands.ts";
 import docsConsistency from "../checks/docs-consistency.ts";
+import ownCopies from "../checks/own-copies.ts";
 import trackedFiles from "../checks/tracked-files.ts";
 
 /** Registered in the order the Python checker ran them; tracked-files last (it shells out to git). */
-const RULES: Rule[] = [frontmatterTypes, personProfile, activeVariants, applications, answers, coverLetterLint, docsConsistency, docCommands, trackedFiles];
+const RULES: Rule[] = [frontmatterTypes, personProfile, activeVariants, applications, answers, coverLetterLint, docsConsistency, docCommands, ownCopies, trackedFiles];
 
 function rootProblem(root: string): string | undefined {
   try {

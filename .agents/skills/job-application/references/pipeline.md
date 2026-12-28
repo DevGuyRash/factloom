@@ -44,7 +44,9 @@ own answers, and the checks on authorization and privacy, are the lines that bin
    searches that name no resume included, is for the workers without one (for everyone, once every active
    resume has a worker of its own). `queue skip` leaves alone what is another's to judge, and nobody can
    mark a resume as sent that is another worker's.
-   `worker remove <name>` takes the part away again.
+   `worker remove <name>` takes the part away again. Resumes change later, so
+   `run start` also names the ones no worker was given and any that is gone: when the person's words put
+   one with a worker that has a part, give that worker its whole list again.
 5. `resumes run start --worker <w> [--used <percent>] --person <p>` — opens a batch in the worker's run
    log for the day, `people/<p>/runs/<timestamp>_<w>.md`, and prints what stands since the last one.
    `queue next` and `searches next` hand out nothing more once `batch_applications` were submitted or
