@@ -1,4 +1,4 @@
-// tailor: reorders an existing variant's bullets/entries/skills by posting-keyword overlap, and
+// tailor: reorders an existing variant's bullets, projects, and skills by posting-keyword overlap, and
 // refuses when the variant still carries unconfirmed claims.
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";
@@ -115,6 +115,39 @@ test("a quick apply sends this application's own copy, named for the role so the
     const { data } = readDoc<{ submission_artifact: { snapshot: string }; untailored_reason?: string }>(join(dir, "record.md"));
     assert.equal(JSON.parse(readFileSync(join(dir, data.submission_artifact.snapshot), "utf8")).selected_file, files[0], "the copy that was uploaded is the one kept as sent");
     assert.equal(data.untailored_reason, undefined);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("tailor leaves jobs newest first and moves only what is inside them, and projects", async () => {
+  const fx = makeFixture();
+  try {
+    const dir = seed(fx), source = join(fx.root, "people/pat-lee/resumes/source");
+    writeFileSync(join(source, "facts.yaml"), readFileSync(join(source, "facts.yaml"), "utf8").replace("lines: {}", `  reports:
+    title: "Reports"
+    bullets:
+      - text: "Automated reports with Python and Python tests."
+jobs:
+  current:
+    title: "Beta | Coordinator"
+    dates: "2024 – Present"
+    bullets:
+      - text: "Ran the front desk."
+      - text: "Wrote Python scripts for the schedule."
+  earlier:
+    title: "Gamma | Analyst"
+    dates: "2020 – 2024"
+    bullets:
+      - text: "Built Python reports."
+      - text: "Moved a Python service to a new host."
+lines: {}`));
+    writeFileSync(join(source, "variants/general.yaml"), `${readFileSync(join(source, "variants/general.yaml"), "utf8").replace("bullets: [1, 0]", "bullets: [1]")}      - project: reports\n  - title: Experience\n    entries:\n      - job: current\n      - job: earlier\n`);
+    const { specPath } = await tailorApplication(dir, {}, fx.root);
+    const [projects, experience] = (YAML.parse(readFileSync(specPath, "utf8")) as { sections: { entries: { job?: string; project?: string; bullets: number[] }[] }[] }).sections;
+    assert.deepStrictEqual(projects.entries.map((e) => e.project), ["reports", "widgets"], "the project that answers the posting leads");
+    assert.deepStrictEqual(experience.entries.map((e) => e.job), ["current", "earlier"], "the earlier job matches more, and still comes second");
+    assert.deepStrictEqual(experience.entries[0].bullets, [1, 0], "inside a job the matching bullet leads");
   } finally {
     fx.cleanup();
   }

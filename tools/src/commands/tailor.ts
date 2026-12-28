@@ -1,5 +1,5 @@
 // Builds a truth-locked, posting-tailored resume into an application directory: starts from an
-// existing variant and reorders its entries, bullets, and labeled skill groups by overlap with
+// existing variant and reorders its bullets, projects, and labeled skill groups by overlap with
 // the posting's keywords (via the shared lexicon). Writes the derived spec (resume-tailored.yaml)
 // plus the rendered docx/pdf. The agent may then edit that spec, choosing any of the person's facts,
 // and `--spec` renders it again; either way, no text reaches the resume that the person has not
@@ -52,7 +52,9 @@ function tailorSection(facts: Facts, lexicon: Lexicon, postingTerms: Set<string>
       const newRef: VariantEntryRef = { ...ref, bullets: orderedIndices };
       return { ref: newRef, score: entryScore };
     });
-    return { ...vs, entries: byScoreDesc(ranked, (r) => r.score).map((r) => r.ref) };
+    // Jobs keep the variant's order, newest first: a history out of date order reads as a mistake. Projects move by relevance.
+    const projects = byScoreDesc(ranked.filter((r) => !r.ref.job), (r) => r.score);
+    return { ...vs, entries: ranked.map((r) => (r.ref.job ? r : projects.shift()!).ref) };
   }
   return vs;
 }
