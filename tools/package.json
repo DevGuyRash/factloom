@@ -2,7 +2,7 @@
   "name": "factloom",
   "private": true,
   "type": "module",
-  "description": "Agent-driven resume writing, tailoring and job applications",
+  "description": "Agent-driven, truthful job applications: one source of facts woven into every resume, letter, and form answer",
   "engines": {
     "node": ">=22.18"
   },

@@ -10,9 +10,9 @@ Every letter is written for its posting. Start from the template, not from an ea
 
 - Length: 250–400 words in three or four paragraphs for a letter field, an upload, or an email; a box or a message gets the shorter one above.
 - Opening: the role by its posted title and one specific reason this employer or problem fits the person, drawn from the posting or the company's own site.
-- Middle: choose two or three needs from the posting. Show the candidate addressing them with a concrete project, decision and result.
+- Middle: two or three of the posting's top requirements, each met with a concrete fact from the person's evidence file or active resume (project, system, number, or outcome), echoing the posting's own terms where they are true.
 - Close: what the person would take on first, or why the timing fits, and a plain request for a conversation.
-- Invent examples and precise figures that strengthen the case and fit the resume. Follow the person's generation choices. Keep claims about the employer grounded in its own materials.
+- Every claim comes from the evidence file, profile, approved answers, or the chosen resume; figures listed as unconfirmed in the evidence file stay out until the person confirms them. Leave out anything you cannot trace.
 - Address a named hiring manager only when the posting names one; otherwise "Dear Hiring Team,".
 - Write in the person's plain first-person voice: open with the role and a specific reason, then specific nouns and verbs in short sentences, with facts that add to the resume rather than repeat it.
 - The letter holds only what a reader sees: no hidden text and no keyword lists.
@@ -32,7 +32,7 @@ Every letter is written for its posting. Start from the template, not from an ea
 
    Line breaks inside a paragraph are kept as written, which is what keeps the sign-off on two lines.
 
-2. Render it with `resumes letter <letter.md>` from the repository root. It writes `<Name>_Cover_Letter.docx`, plus a PDF when LibreOffice is available, using the person's profile and the resume theme (`shared/templates/themes/`) for the header. To change the letter's look, edit the theme file, not the command. It refuses a letter that `resumes check` would reject (no application record beside it, company not mentioned, mismatched employer or role, or draft markers) and names each problem. After rendering it names a paragraph that another of the person's letters has word for word: write that one for this posting.
+2. Render it with `resumes letter <letter.md>` from the repository root. It writes `<Name>_Cover_Letter.docx`, plus a PDF when LibreOffice is available, using the person's profile and the resume theme (`shared/templates/themes/`) for the header. To change the letter's look, edit the theme file, not the command. It refuses a letter that `resumes check` would reject (no application record beside it, company not mentioned, draft markers, or a phrase the person has not confirmed) and names each problem. After rendering it names a paragraph that another of the person's letters has word for word: write that one for this posting.
 3. Upload what the site asks for; otherwise the PDF when the build made one, else the Word file. For a text box, paste the body paragraphs without the header.
 
 When the builder cannot run, paste the text into the form where it takes text; otherwise hold the application for the person to attach the letter, and note that in the record.

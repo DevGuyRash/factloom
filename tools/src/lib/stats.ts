@@ -4,7 +4,7 @@ import { applicationRecordProseLines } from "./application-history.ts";
 import { listApplications, wasSent, type Record_ } from "./applications.ts";
 import { peek, readDoc } from "./frontmatter.ts";
 import { answerLookup, followUpState, holdPlan } from "./holds.ts";
-import { dropWaiting, withoutExperience, importedNotes } from "./intake.ts";
+import { dropWaiting, factsWithoutExperience, importedNotes } from "./intake.ts";
 import { normalizePayPeriod, PAY_PERIOD_USAGE, type PayPeriod } from "./pay-period.ts";
 import { loadPipelineConfig } from "./pipeline-config.ts";
 import { loadQueue } from "./queue.ts";
@@ -235,7 +235,7 @@ export function pendingSnapshot(person: string, root = repoRoot()): PendingSnaps
   const intake = {
     dropWaiting: dropWaiting(person, root).length,
     pending: importedNotes(person, root).filter((n) => n.status !== "merged").map((n) => ({ path: n.path, status: n.status })),
-    noExperienceYet: withoutExperience(person, root),
+    noExperienceYet: factsWithoutExperience(person, root),
   };
   interviews.sort((x, y) => x.ms - y.ms);
   return { statusCounts, scamReviews, held, submitClicked, pendingSteps, interviews, unreadable, queueOpen: open.length, queueStale, followupsDue, followupsMoot, inboxCount, guidesNeedingReview, guidesNeedingResearch, searchesDue: dueSearches(person, root).length, intake };

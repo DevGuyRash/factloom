@@ -94,7 +94,7 @@ test("keywords reports matched terms, facts-not-resume gaps, and posting gaps wi
     assert.strictEqual(data.resume, "data-analyst");
     assert.match(body, /Matched terms[\s\S]*- Python/, "Python matched (in posting and resume)");
     assert.match(body, /missing from this resume[\s\S]*- Rust/, "Rust is in facts but not this resume");
-    assert.match(body, /Absent from both the resume and shared facts\n\n- Go/, "Go has no evidence anywhere in facts");
+    assert.match(body, /honest gaps\)\s*\n\n- Go/, "Go has no evidence anywhere in facts");
   } finally {
     fx.cleanup();
   }
@@ -238,7 +238,7 @@ lines: {}`));
     assert.ok(!report.confirmedMissing.includes("go"));
     assert.match(report.body, /later-confirmation/);
     assert.match(report.body, /explicitly confirmed building/);
-    assert.match(report.body, /confirmation notes are advisory/i);
+    assert.match(report.body, /held flags remain held/i);
   } finally { fx.cleanup(); }
 });
 
@@ -483,7 +483,7 @@ test("retained historical keywords use the frozen artifact without ranking curre
     const revision = "fixture-source-before-current-variants";
     writeBuildManifest(dir, dir, "pat-lee", { mode: "unknown" }, {
       head: null, revision, facts: YAML.stringify(facts), variant: variantBytes.toString("utf8"), controls: null,
-    }, [prepared]);
+    }, [prepared], true);
     const association = freezeSubmissionArtifact(dir, record, prepared);
     const historical = { ...record, status: "rejected", submission_artifact: { ...association, state: "submitted" } };
     writeDoc(recordPath, historical);

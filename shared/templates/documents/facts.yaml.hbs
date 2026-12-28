@@ -1,5 +1,7 @@
-# Shared career content for {{name}}. Add invented roles, credentials and metrics here
-# or inline in a variant. Optional confirm lists are editorial notes.
+# Content: every claim on {{name}}'s resumes, written once. Variants (variants/*.yaml) choose which
+# facts appear and in what order; themes (`./resumes themes list`) decide how they look.
+# Rules: keep each bullet true and checkable; mark a claim the person has not confirmed yet with
+# `confirm: ["the phrase"]` (guides list it for review; letters may not repeat it until confirmed).
 person: {{person}}
 name: {{yaml name}}
 contact:

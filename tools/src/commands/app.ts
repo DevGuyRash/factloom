@@ -306,7 +306,7 @@ const command: Command = {
       // A letter goes out finished: the same problems `letter` refuses to render (draft markers, the wrong employer).
       for (const path of noLetter ? [] : findByType(app.dir, "cover-letter")) {
         const letter = readDoc(path);
-        missing.push(...letterProblems({ rel: rel(path), body: letter.body, data: letter.data, record: data }).map((p) => `cover letter not finished: ${p}`));
+        missing.push(...letterProblems({ rel: rel(path), body: letter.body, data: letter.data, record: data, person, root: repoRoot() }).map((p) => `cover letter not finished: ${p}`));
       }
       if (!findByType(app.dir, "cover-letter").length && !noLetter) missing.push(`no cover letter: write one (letter). A letter field, a second upload, a message to the hiring team, or an "additional information" box is a place for it. Pass --no-letter "<why>" when the form has none, or when documents.cover-letter leaves it out for this posting`);
       if (missing.length) {

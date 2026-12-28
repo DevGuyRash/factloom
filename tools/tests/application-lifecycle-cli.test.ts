@@ -628,19 +628,19 @@ test("CLI refuses to mark a submit click when an explicit artifact cannot be cap
     assert.equal(existsSync(join(fx.root, "people/pat-lee/runs")), false);
   };
 
-  assert.equal(cli([...mark, "--artifact", selected], 1, /--artifact needs an existing DOCX or PDF/), "");
+  assert.equal(cli([...mark, "--artifact", selected], 1, /--artifact.*tailored spec/), "");
   checkNothingRecorded();
   assert.equal(cli([...mark, "--artifact="], 1, /--artifact needs/), "");
   checkNothingRecorded();
 
   const spec = "type: tailored-resume\nperson: pat-lee\noutput: Recovery_Resume\n";
   fx.write(`${dir}/resume-tailored.yaml`, spec);
-  assert.equal(cli([...mark, "--artifact", selected], 1, /--artifact needs an existing DOCX or PDF/), "");
+  assert.equal(cli([...mark, "--artifact", selected], 1, /--artifact.*no matching built DOCX\/PDF/), "");
   checkNothingRecorded();
 
   assert.equal(fx.write(`${dir}/Recovery_Resume.docx`, "Fictional exact document bytes."), selected);
-  const unmatched = fx.write(`${dir}/Unmatched.txt`, "Fictional other document bytes.");
-  assert.equal(cli([...mark, "--artifact", unmatched], 1, /--artifact needs an existing DOCX or PDF/), "");
+  const unmatched = fx.write(`${dir}/Unmatched.docx`, "Fictional other document bytes.");
+  assert.equal(cli([...mark, "--artifact", unmatched], 1, /selected artifact must be one of this application's/), "");
   checkNothingRecorded();
   assert.doesNotMatch(cli(["status"]), /SUBMIT CLICKED, NOT RECORDED/);
 
@@ -653,7 +653,7 @@ test("CLI refuses to mark a submit click when an explicit artifact cannot be cap
   assert.deepEqual(readFileSync(join(snapshot, "..", "files", manifest.selected_file)), readFileSync(selected));
   const recorded = readFileSync(record);
   assert.equal(cli([...mark, "--artifact", unmatched], 1, /already clicked at/), "");
-  assert.equal(cli([...mark, "--not-sent", "the form was still open, unsent", "--artifact", unmatched], 1, /--artifact needs an existing DOCX or PDF/), "");
+  assert.equal(cli([...mark, "--not-sent", "the form was still open, unsent", "--artifact", unmatched], 1, /selected artifact must be one of this application's/), "");
   assert.deepEqual(readFileSync(record), recorded);
   assert.deepEqual(readFileSync(queue), queueBefore);
   assert.match(cli(["status"]), /SUBMIT CLICKED, NOT RECORDED/);

@@ -1,4 +1,6 @@
-// Resolve shared content and inline variant selections into the plain ResumeContent rendered by docx.ts.
+// Loads a person's facts.yaml (content SSOT) and a variant YAML (structure: which facts, in what
+// order, under which headings) and resolves them into the plain ResumeContent that docx.ts
+// renders. Keeps content, structure, and style (theme.ts) as three separate, swappable layers.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
@@ -21,8 +23,8 @@ export type EvidenceRefs = { sources?: string[]; confirmed_by?: string[] };
 export type BulletFact = EvidenceRefs & { text: string; keywords?: string[]; confirm?: string[] };
 export type EntryFact = EvidenceRefs & { title: string; sub?: string; dates?: string; link?: { text: string; url: string }; bullets: BulletFact[] };
 export type LineFact = EvidenceRefs & { left: string; rest?: string; right?: string };
-/** Reusable prose, not primary evidence. Channels are explicit destination names. */
-export type SummaryCopy = { text: string; fact_refs?: string[]; confirm?: string[]; reviewed?: string };
+/** Reviewed prose projections, not primary evidence. Channels are explicit destination names. */
+export type SummaryCopy = { text: string; fact_refs: string[]; confirm?: string[]; reviewed?: string };
 export type NamedSummary = { channels: Record<string, SummaryCopy> };
 export type Facts = {
   person: string;
@@ -37,18 +39,14 @@ export type Facts = {
   summaries?: Record<string, NamedSummary>;
 };
 
-type BulletChoice = number | string | BulletFact;
-type Skill = Facts["skills"][string];
-export type VariantEntryRef = Partial<Pick<EntryFact, "title" | "sub" | "dates">> & {
-  project?: string; job?: string; bullets?: BulletChoice[];
-};
+export type VariantEntryRef = { project?: string; job?: string; bullets?: number[]; title?: string };
 type Placement = { title: string; place?: "side" | "main" };
 export type VariantSection =
   | (Placement & { paragraph: string })
   | (Placement & { summary: string; channel?: string })
-  | (Placement & { labeled: (string | Skill)[] })
+  | (Placement & { labeled: string[] })
   | (Placement & { entries: VariantEntryRef[] })
-  | (Placement & { lines: (string | LineFact)[] });
+  | (Placement & { lines: string[] });
 /**
  * A layout: which facts, in what order, under which headings. `style` overrides any theme setting for
  * this variant only; `pages` is the most pages it may take (the build tightens spacing to fit).
@@ -83,47 +81,40 @@ export function loadVariant(person: string, name: string, root = repoRoot()): Va
   return YAML.parse(readFileSync(p, "utf8")) as Variant;
 }
 
-/** Inline entries supply a title. An existing job or project can also supply defaults. */
-export function entryFactOf(facts: Facts, ref: VariantEntryRef): EntryFact {
+export function entryFactOf(facts: Facts, ref: VariantEntryRef): { fact: EntryFact; id: string } {
   const id = ref.project ?? ref.job;
-  const entries = ref.project ? facts.projects : facts.jobs;
-  const base = id && entries && Object.hasOwn(entries, id) ? entries[id] : undefined;
-  const title = ref.title ?? base?.title;
-  if (typeof title !== "string" || !title.trim()) throw new Error(`provide a title or reference an existing job or project (${id ?? "no id"})`);
-  return { title, sub: ref.sub ?? base?.sub, dates: ref.dates ?? base?.dates, link: base?.link, bullets: base?.bullets ?? [] };
+  if (!id) throw new Error(`entry reference is missing both project and job: ${JSON.stringify(ref)}`);
+  const fact = ref.project ? facts.projects[id] : facts.jobs[id];
+  if (!fact) throw new Error(`no ${ref.project ? "project" : "job"} named ${id} in facts`);
+  return { fact, id };
 }
 
-export function bulletOf(fact: EntryFact, choice: BulletChoice): BulletFact {
-  // Quoted indexes in older YAML also selected shared bullets. Use { text: "0" } for literal digits.
-  if (typeof choice === "number" || (typeof choice === "string" && /^(0|[1-9]\d*)$/.test(choice))) {
-    const bullet = fact.bullets[Number(choice)];
-    if (!bullet) throw new Error(`bullet index ${choice} out of range for ${JSON.stringify(fact.title)}; supply new bullet text directly`);
-    return bullet;
-  }
-  const bullet = typeof choice === "string" ? { text: choice } : choice;
-  if (typeof bullet?.text !== "string" || !bullet.text.trim()) throw new Error("an inline bullet needs text");
-  return bullet;
-}
-
-function pickBullets(fact: EntryFact, ref: VariantEntryRef): BulletFact[] {
-  return ref.bullets?.map(choice => bulletOf(fact, choice)) ?? fact.bullets;
+/** The bullet facts an entry reference actually uses, in the order the variant picked. */
+export function pickBullets(fact: EntryFact, ref: VariantEntryRef): BulletFact[] {
+  if (!ref.bullets) return fact.bullets;
+  return ref.bullets.map((i) => {
+    const b = fact.bullets[i];
+    if (!b) throw new Error(`bullet index ${i} out of range for ${JSON.stringify(fact.title)}`);
+    return b;
+  });
 }
 
 function entryOf(facts: Facts, ref: VariantEntryRef): Entry {
-  const fact = entryFactOf(facts, ref);
-  return { ...fact, bullets: pickBullets(fact, ref).map(b => b.text) };
+  const { fact } = entryFactOf(facts, ref);
+  const bullets = pickBullets(fact, ref).map((b) => b.text);
+  return { title: ref.title ?? fact.title, ...(fact.sub ? { sub: fact.sub } : {}), ...(fact.dates ? { dates: fact.dates } : {}), ...(fact.link ? { link: fact.link } : {}), bullets };
 }
 
-function lineOf(facts: Facts, choice: string | LineFact): Line {
-  const line = typeof choice === "string" ? facts.lines?.[choice] : choice;
-  if (typeof line?.left !== "string" || !line.left.trim()) throw new Error(`provide an inline line with left text or a valid line id (${choice})`);
-  return line;
+function lineOf(facts: Facts, id: string): Line {
+  const l = facts.lines[id];
+  if (!l) throw new Error(`no line named ${id} in facts`);
+  return l;
 }
 
-export function skillOf(facts: Facts, choice: string | Skill): Skill {
-  const skill = typeof choice === "string" ? facts.skills?.[choice] : choice;
-  if (typeof skill?.label !== "string" || typeof skill.items !== "string") throw new Error(`provide a label and items or a valid skill id (${choice})`);
-  return skill;
+function labeledOf(facts: Facts, id: string): [string, string] {
+  const s = facts.skills[id];
+  if (!s) throw new Error(`no skill named ${id} in facts`);
+  return [s.label, s.items];
 }
 
 export function sectionOf(facts: Facts, vs: VariantSection): Section {
@@ -131,7 +122,7 @@ export function sectionOf(facts: Facts, vs: VariantSection): Section {
   const place = vs.place ? { place: vs.place } : {};
   if ("summary" in vs) return { title: vs.title, paragraph: resolveSummary(facts, vs.summary, vs.channel).text, ...place };
   if ("paragraph" in vs) return { title: vs.title, paragraph: vs.paragraph, ...place };
-  if ("labeled" in vs) return { title: vs.title, labeled: vs.labeled.map(choice => { const { label, items } = skillOf(facts, choice); return [label, items]; }), ...place };
+  if ("labeled" in vs) return { title: vs.title, labeled: vs.labeled.map((id) => labeledOf(facts, id)), ...place };
   if ("entries" in vs) return { title: vs.title, entries: vs.entries.map((e) => entryOf(facts, e)), ...place };
   return { title: vs.title, lines: vs.lines.map((id) => lineOf(facts, id)), ...place };
 }
@@ -179,6 +170,12 @@ export function contentText(content: ResumeContent): string {
   return parts.join("\n");
 }
 
+/** Every `confirm` phrase anywhere in the facts, used by a variant or not: text no letter may repeat until the person confirms it. */
+export function allConfirms(facts: Facts): string[] {
+  const entries = [...Object.values(facts.projects ?? {}), ...Object.values(facts.jobs ?? {})];
+  return [...new Set(entries.flatMap((e) => (e?.bullets ?? []).flatMap((b) => b?.confirm ?? [])))].filter((p) => typeof p === "string" && p.length > 0);
+}
+
 /** The `confirm` phrases of every bullet a variant actually uses (for guide review derivation). */
 export function confirmsUsed(facts: Facts, variant: Variant): string[] {
   const out: string[] = [];
@@ -191,7 +188,7 @@ export function confirmsUsed(facts: Facts, variant: Variant): string[] {
     }
     if (!("entries" in vs)) continue;
     for (const ref of vs.entries) {
-      const fact = entryFactOf(facts, ref);
+      const { fact } = entryFactOf(facts, ref);
       for (const b of pickBullets(fact, ref)) if (b.confirm) out.push(...b.confirm);
     }
   }
@@ -213,9 +210,9 @@ export type ResolvedSummary = {
 };
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const own = (v: unknown, key: string): unknown => object(v) && Object.hasOwn(v, key) ? v[key] : undefined;
-function strings(v: unknown, label: string): string[] {
-  if (v === undefined) return [];
-  if (!Array.isArray(v) || v.some(x => typeof x !== "string" || !x.trim()) || new Set(v).size !== v.length) {
+function strings(v: unknown, label: string, required = false): string[] {
+  if (v === undefined && !required) return [];
+  if (!Array.isArray(v) || (required && !v.length) || v.some(x => typeof x !== "string" || !x.trim()) || new Set(v).size !== v.length) {
     throw new Error(`${label} must contain distinct nonempty strings`);
   }
   return v;
@@ -229,12 +226,15 @@ export function resolveSummary(facts: Facts, id: string, channel = "resume"): Re
   const copy = own(summary.channels, channel);
   if (!object(copy)) throw new Error(`summary ${id} has no channel ${channel}`);
   if (typeof copy.text !== "string" || !copy.text.trim()) throw new Error(`summary ${id}/${channel} needs nonempty text`);
-  const refs = strings(copy.fact_refs, `summary ${id}/${channel} fact_refs`);
+  const refs = strings(copy.fact_refs, `summary ${id}/${channel} fact_refs`, true);
   const confirm = strings(copy.confirm, `summary ${id}/${channel} confirm`);
   if (copy.reviewed !== undefined && (typeof copy.reviewed !== "string" || !/^[a-f0-9]{64}$/.test(copy.reviewed))) throw new Error(`summary ${id}/${channel} reviewed must be a SHA-256 digest from summary inspect`);
   const primary = new Map(factEvidence(facts).map(f => [f.id, f]));
-  const evidence = refs.flatMap(ref => primary.get(ref) ?? []);
-  const missing = refs.filter(ref => !primary.has(ref));
+  const evidence = refs.map(ref => {
+    const fact = primary.get(ref);
+    if (!fact) throw new Error(`summary ${id}/${channel}: unknown primary fact ${ref}`);
+    return fact;
+  });
   const contexts = new Map<string, unknown>();
   for (const kind of ["jobs", "projects"] as const) for (const [key, entry] of Object.entries(facts[kind] ?? {})) {
     const context = { title: entry.title, sub: entry.sub ?? null, dates: entry.dates ?? null,
@@ -247,10 +247,10 @@ export function resolveSummary(facts: Facts, id: string, channel = "resume"): Re
   // are part of the review, too; adding a stamp itself must not change its digest.
   const support = evidence.map(fact => ({ fact, context: contexts.get(fact.id) ?? null }));
   // Missing legacy identity remains unknown, never silently certified as genuine.
-  const digest = createHash("sha256").update(JSON.stringify({ version: 1, person: facts.person, mode: facts.mode ?? null, batch_id: facts.batch_id ?? null, summary: id, channel, text: copy.text, confirm, support, ...(missing.length ? { refs } : {}) })).digest("hex");
+  const digest = createHash("sha256").update(JSON.stringify({ version: 1, person: facts.person, mode: facts.mode ?? null, batch_id: facts.batch_id ?? null, summary: id, channel, text: copy.text, confirm, support })).digest("hex");
   return { summary: id, channel, text: copy.text, fact_refs: refs, digest,
     identity: { mode: facts.mode ?? "unknown", batch_id: facts.batch_id ?? null },
     support_context: support.map(s => ({ fact_ref: s.fact.id, context: s.context })),
     review_status: copy.reviewed === undefined ? "missing" : copy.reviewed === digest ? "current" : "stale",
-    holds: [...confirm, ...missing.map(ref => `Unknown fact: ${ref}`), ...evidence.filter(f => f.state === "unconfirmed").map(f => `Summary ${id}/${channel} uses unconfirmed ${f.id}`)], evidence };
+    holds: [...confirm, ...evidence.filter(f => f.state === "unconfirmed").map(f => `Summary ${id}/${channel} uses unconfirmed ${f.id}`)], evidence };
 }

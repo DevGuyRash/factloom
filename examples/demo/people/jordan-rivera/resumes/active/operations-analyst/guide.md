@@ -1,11 +1,12 @@
 ---
 type: resume-guide
 person: jordan-rivera
-status: ready
+status: needs-review
 headline: Operations Analyst | Process Improvement · Reporting
 use_for:
   - Operations analyst and process-improvement roles
 review:
+  - Confirm this resume is current and approved for sending.
   - "Confirm: 18%"
 updated: 2026-10-01
 generated: true

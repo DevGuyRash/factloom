@@ -39,8 +39,8 @@ test("named summaries build resume text, explicitly review web text and invalida
     const xml = await zip.file("word/document.xml")!.async("string");
     assert.match(xml, /Data analyst who builds SQL reports\./);
     assert.doesNotMatch(xml, /I turn data/);
-    assert.equal(readDoc(join(active, "guide.md")).data.status, "ready");
-    assert.equal(cli(fx.root, "show").trim(), "I turn data into useful SQL reports for teams.");
+    assert.equal(readDoc(join(active, "guide.md")).data.status, "needs-review");
+    assert.throws(() => cli(fx.root, "show"), /review/);
     const inspected = JSON.parse(cli(fx.root, "inspect"));
     assert.equal(inspected.review_status, "missing");
     assert.deepEqual(inspected.holds, []);
@@ -57,7 +57,7 @@ test("named summaries build resume text, explicitly review web text and invalida
     const changed = YAML.parse(readFileSync(join(fx.root, factsFile), "utf8"));
     changed.skills.data.items = "SQL and Python";
     writeFileSync(join(fx.root, factsFile), YAML.stringify(changed));
-    assert.equal(cli(fx.root, "show").trim(), "I turn data into useful SQL reports for teams.");
+    assert.throws(() => cli(fx.root, "show"), /review/);
     const preview = JSON.parse(cli(fx.root, "show", "--format", "json", "--allow-unreviewed"));
     assert.equal(preview.preview, true);
     assert.equal(preview.review_status, "stale");
@@ -72,14 +72,14 @@ test("review binds channel, exact wording, ordered supporting facts and attribut
     const facts = YAML.parse(readFileSync(join(fx.root, factsFile), "utf8")) as Facts;
     facts.lines.degree = { left: "B.S. Statistics", sources: ["synthetic-degree"] };
     const copy = facts.summaries!.general.channels.resume;
-    copy.fact_refs!.push("lines.degree");
+    copy.fact_refs.push("lines.degree");
     const digest = resolveSummary(facts, "general").digest;
     copy.reviewed = digest;
     assert.equal(resolveSummary(facts, "general").review_status, "current");
     assert.doesNotMatch(factsText(facts), /Data analyst who/);
-    copy.fact_refs!.reverse();
+    copy.fact_refs.reverse();
     assert.equal(resolveSummary(facts, "general").review_status, "stale");
-    copy.fact_refs!.reverse();
+    copy.fact_refs.reverse();
     facts.skills.data.sources = ["different-source"];
     assert.notEqual(resolveSummary(facts, "general").digest, digest);
     facts.skills.data.sources = ["synthetic-source-1"];
@@ -102,7 +102,7 @@ test("review binds channel, exact wording, ordered supporting facts and attribut
   } finally { fx.cleanup(); }
 });
 
-test("summary shape rejects missing text, duplicate and ambiguous inputs without fallback", () => {
+test("summary shape rejects missing, empty, duplicate, circular and ambiguous inputs without fallback", () => {
   const fx = makeFixture();
   try {
     seed(fx);
@@ -110,7 +110,8 @@ test("summary shape rejects missing text, duplicate and ambiguous inputs without
     assert.throws(() => resolveSummary(original, "missing"), /no summary/);
     assert.throws(() => resolveSummary(original, "general", "missing"), /no channel/);
     for (const change of [
-      { text: " " }, { fact_refs: ["skills.data", "skills.data"] },
+      { text: " " }, { fact_refs: [] }, { fact_refs: ["skills.data", "skills.data"] },
+      { fact_refs: ["summaries.general"] }, { fact_refs: ["jobs.missing.bullets.0"] },
       { fact_refs: "skills.data" }, { confirm: "pending" }, { reviewed: true },
     ]) {
       const facts = structuredClone(original);
@@ -125,28 +126,7 @@ test("summary shape rejects missing text, duplicate and ambiguous inputs without
   } finally { fx.cleanup(); }
 });
 
-test("a summary can stand alone or refer to missing evidence without inventing support", () => {
-  const fx = makeFixture();
-  try {
-    seed(fx);
-    const file = join(fx.root, factsFile);
-    const facts = YAML.parse(readFileSync(file, "utf8")) as Facts;
-    const web = facts.summaries!.general.channels.web;
-    delete web.fact_refs;
-    writeFileSync(file, YAML.stringify(facts));
-    assert.equal(cli(fx.root, "show").trim(), web.text);
-    web.fact_refs = ["jobs.unlisted.title"];
-    writeFileSync(file, YAML.stringify(facts));
-    const inspected = JSON.parse(cli(fx.root, "inspect"));
-    assert.deepEqual(inspected.evidence, []);
-    assert.deepEqual(inspected.holds, ["Unknown fact: jobs.unlisted.title"]);
-    assert.equal(cli(fx.root, "show").trim(), web.text);
-    web.fact_refs = ["jobs.different.title"];
-    assert.notEqual(resolveSummary(facts, "general", "web").digest, inspected.digest);
-  } finally { fx.cleanup(); }
-});
-
-test("source notes survive explicit review and unused channel holds do not contaminate resume", () => {
+test("source holds cannot be reviewed away and unused channel holds do not contaminate resume", () => {
   const fx = makeFixture();
   try {
     seed(fx);
@@ -156,10 +136,10 @@ test("source notes survive explicit review and unused channel holds do not conta
     facts.summaries!.general.channels.web.fact_refs = ["jobs.work.bullets.0"];
     writeFileSync(path, YAML.stringify(facts));
     const held = resolveSummary(facts, "general", "web");
-    assert.equal(held.holds.length, 1);
-    reviewSummary("pat-lee", "general", "web", held.digest, fx.root);
     const before = readFileSync(path, "utf8");
-    assert.deepEqual(resolveSummary(YAML.parse(before), "general", "web").holds, held.holds);
+    assert.equal(held.holds.length, 1);
+    assert.throws(() => reviewSummary("pat-lee", "general", "web", held.digest, fx.root), /evidence holds/);
+    assert.equal(readFileSync(path, "utf8"), before);
     writeFileSync(`${path}.summary-review.lock`, "another review");
     assert.throws(() => reviewSummary("pat-lee", "general", "resume", resolveSummary(facts, "general").digest, fx.root), /EEXIST/);
     assert.equal(readFileSync(path, "utf8"), before);
@@ -176,7 +156,7 @@ test("source notes survive explicit review and unused channel holds do not conta
   } finally { fx.cleanup(); }
 });
 
-test("both tailoring paths accept unreviewed summaries and capture current source in the build manifest", async () => {
+test("both tailoring paths refuse stale summary review and capture reviewed source in the build manifest", async () => {
   const fx = makeFixture();
   try {
     seed(fx);
@@ -184,7 +164,7 @@ test("both tailoring paths accept unreviewed summaries and capture current sourc
     fx.write(`${rel}/record.md`, "---\ntype: application\nperson: pat-lee\ncompany: Acme\nrole: Analyst\nstatus: drafted\nresume: general\n---\n");
     fx.write(`${rel}/posting.md`, "---\ntype: posting\nperson: pat-lee\ncompany: Acme\nrole: Analyst\n---\nSQL reports.\n");
     const dir = join(fx.root, rel);
-    await tailorApplication(dir, {}, fx.root);
+    await assert.rejects(tailorApplication(dir, {}, fx.root), /Review summary/);
     const facts = YAML.parse(readFileSync(join(fx.root, factsFile), "utf8")) as Facts;
     reviewSummary("pat-lee", "general", "resume", resolveSummary(facts, "general").digest, fx.root);
     await tailorApplication(dir, {}, fx.root);
@@ -194,11 +174,12 @@ test("both tailoring paths accept unreviewed summaries and capture current sourc
     assert.match(manifest, /Data analyst who builds SQL reports/);
     assert.match(manifest, /reviewed/);
     const changed = YAML.parse(readFileSync(join(fx.root, factsFile), "utf8"));
-    changed.summaries.general.channels.resume.text = "Led reporting across nine regions.";
+    changed.summaries.general.channels.resume.text = "Changed text requires fresh review.";
     writeFileSync(join(fx.root, factsFile), YAML.stringify(changed));
-    const rebuilt = await rebuildTailored(dir, {}, fx.root);
+    await assert.rejects(rebuildTailored(dir, {}, fx.root), /Review summary/);
     const captured = files.filter(p => p.endsWith(".json")).map(p => readFileSync(join(dir, p), "utf8")).join("\n");
-    assert.match(captured, /Led reporting across nine regions/);
-    assert.ok(rebuilt.files.every(p => !p.includes("PREVIEW_unconfirmed")));
+    assert.equal(captured, manifest, "failed stale rebuild does not rewrite captured source");
+    const preview = await rebuildTailored(dir, { allowUnconfirmed: true }, fx.root);
+    assert.ok(preview.files.every(p => p.includes("PREVIEW_unconfirmed")));
   } finally { fx.cleanup(); }
 });

@@ -119,9 +119,7 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
   const matched = [...postingTerms].filter(t => resumeTerms.has(t) && confirmedTerms.has(t)).sort();
   const missing = [...postingTerms].filter(t => confirmedTerms.has(t) && !resumeTerms.has(t)).sort();
   const unconfirmed = [...postingTerms].filter(t => heldTerms.has(t) && !confirmedTerms.has(t)).sort();
-  const outsideInventory = [...postingTerms].filter(t => !confirmedTerms.has(t) && !heldTerms.has(t)).sort();
-  const resumeOnly = outsideInventory.filter(t => resumeTerms.has(t));
-  const gaps = outsideInventory.filter(t => !resumeTerms.has(t));
+  const gaps = [...postingTerms].filter(t => !confirmedTerms.has(t) && !heldTerms.has(t)).sort();
   const coverage: Coverage[] = evidence.map(f => ({ ...f, present: normalize(text).includes(normalize(f.text)), relevant: [...termsIn(lexicon, f.text)].some(t => postingTerms.has(t)), ...(opts.omissions?.[f.id] ? { omission: opts.omissions[f.id] } : {}) }));
   for (const [id, reason] of Object.entries(opts.omissions ?? {})) if (!evidence.some(f => f.id === id) || !reason.trim()) throw new Error(`${id}: an omission needs an existing fact ID and a nonempty reason`);
   const leads = coverage.filter(f => f.relevant && !f.present);
@@ -153,7 +151,7 @@ Current facts SHA256: ${factsReview.sha256}
 Compared: ${compared}
 Artifact identity: ${artifactIdentity}${finalReview ? `\nArtifact SHA256: ${finalReview.sha256}` : ""}${sourceRevision ? `\nSent source revision: ${sourceRevision}` : ""}
 
-Source status reflects the current structured facts, not independent verification or historical qualification. Lexical presence does not establish required/preferred responsibility coverage, seniority, fit, or candidate beliefs. Review the official posting and original evidence. Confirmation notes are advisory. A source marked confirmed can include generated material.
+Source status reflects the current structured facts, not independent verification or historical qualification. Lexical presence does not establish required/preferred responsibility coverage, seniority, fit, or candidate beliefs. Review the official posting and original evidence. Held flags remain held until reconciled; confirmation references are leads, not automatic approval.
 ${ranking ? `\n## Variant ranking (no resume chosen yet)\n\n${ranking.map(r => `- \`${r.variant}\`: ${r.matched} matched`).join("\n")}\n` : ""}
 ## Matched terms (lexical presence with a confirmed source fact)
 
@@ -167,11 +165,7 @@ ${list(missing)}
 
 ${list(unconfirmed)}
 
-## In the resume but absent from shared facts
-
-${list(resumeOnly)}
-
-## Absent from both the resume and shared facts
+## Posting terms with no evidence in your facts (honest gaps)
 
 ${list(gaps)}
 

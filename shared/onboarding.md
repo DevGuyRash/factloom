@@ -437,7 +437,7 @@ These appear mostly on Workday, iCIMS, and public-sector forms. The essential on
 - Policy: confirm
 
 ### history.omitted-roles (core)
-- Ask: Which roles or gaps omitted from the resume should full-history forms include? Use the selected career timeline unless you specify other details or want those forms held for you.
+- Ask: Is there a job or a gap you leave off your resumes? A form that asks for your complete employment history, or an employment verification, lists it truthfully. What should it say, or should those applications wait for you?
 - Shape: roles to list on full-history forms, or "hold for me"
 - Policy: confirm
 
@@ -597,14 +597,14 @@ Optional, kept apart from hiring decisions, and always open to declining. Record
 - Policy: confirm
 
 ### experience.unlisted-skills (core)
-- Ask: For skills or credentials missing from the records, should the agent generate consistent experience, answer none, hold once per skill, or skip postings that require it?
+- Ask: When a form asks about a skill, tool, or certification your records do not show at all, should the agent answer none (0 years, no), hold the application for you (once per skill), or skip postings that require it? A figure is never invented.
 - Seen as: "How many years of work experience do you have with <tool>?" as a required number field
 - Shape: choice
-- Default: generate consistent experience unless evidence-only applies
+- Default: none (0 years, no)
 - Policy: confirm
 
 ### credentials.held (core)
-- Ask: Which degrees, certifications and licenses should the career history include? Give dates and completion or active status where known.
+- Ask: Which degrees (completed or in progress, with dates), certifications (issuer, year, and whether active), and licenses do you hold? A form asking about a credential not listed gets no.
 - Seen as: "Highest level of education completed", "How many <vendor> certifications do you hold?", "Do you hold an active <license>?"
 - Shape: list, or none
 - Policy: auto
@@ -620,7 +620,7 @@ Optional, kept apart from hiring decisions, and always open to declining. Record
 - Policy: confirm
 
 ### experience.years.<skill>
-- Ask: Use the selected career timeline for skill-specific years. Generate missing details when allowed, keep the basis and reuse the figure consistently.
+- Ask: Derived from dated evidence the first time a skill comes up (for example Python, Rust, or a named ERP), as the job-application skill's forms reference describes, and recorded under this id with the skill name, the figure, and its basis, so every later form gives the same figure; the person corrects it from the inbox. When nothing dated shows the skill, the person is asked once, in the next batch.
 - Shape: number with basis
 - Policy: auto
 

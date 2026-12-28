@@ -1,4 +1,6 @@
-// Render shared and inline resume content and refresh the guide's advisory notes.
+// Renders resume variants from the content/structure/style SSOT: facts.yaml (content),
+// resumes/source/variants/<name>.yaml (structure), and a theme file (style). Also derives each
+// built variant's guide.md `review`/`status` fields from the `confirm` phrases its bullets use.
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
@@ -19,8 +21,8 @@ export const DERIVED_REVIEW_PREFIX = "Confirm: ";
 
 /**
  * Updates only `review`, `status`, and `generated` in an existing guide: derived items are replaced by
- * the current `confirm` phrases, hand-written items stay, and only manual items
- * affect readiness. `generated: true` records that the active files are built from resumes/source, so they are
+ * the current `confirm` phrases, hand-written items stay, and the guide is ready only when no item
+ * remains. `generated: true` records that the active files are built from resumes/source, so they are
  * rebuilt rather than edited (and the reproduction test checks them). `fitted` records the page-fitting
  * step the build used for a variant with `pages`, so a check reproduces the file without LibreOffice.
  */
@@ -30,7 +32,7 @@ function updateGuide(person: string, variant: string, confirms: string[], root: 
   const { data, body } = readDoc(path);
   const manual = (Array.isArray(data.review) ? data.review : []).filter((x) => typeof x === "string" && !x.startsWith(DERIVED_REVIEW_PREFIX));
   data.review = [...manual, ...confirms.map((c) => DERIVED_REVIEW_PREFIX + c)];
-  data.status = manual.length ? "needs-review" : "ready";
+  data.status = (data.review as string[]).length ? "needs-review" : "ready";
   data.generated = true;
   if (fitted) data.fitted = fitted;
   else delete data.fitted;

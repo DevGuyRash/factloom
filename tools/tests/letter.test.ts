@@ -74,8 +74,7 @@ test("a letter that check would reject is not rendered", async () => {
     await assert.rejects(buildLetter(unwritten, fx.root), /does not mention Acme/);
     fx.write("people/pat-lee/resumes/source/facts.yaml", "projects:\n  ops:\n    title: Ops\n    bullets:\n      - text: Cut ticket time by about 30%\n        confirm: [\"about 30%\"]\njobs: {}\n");
     const unconfirmed = letterFile(fx, "person: pat-lee\ndate: 2026-10-01", "Dear Acme team,\n\nI cut ticket time by about 30%.\n\nSincerely,\nPat Lee\n");
-    const [file] = await buildLetter(unconfirmed, fx.root);
-    assert.match(await documentXml(file), /about 30%/);
+    await assert.rejects(buildLetter(unconfirmed, fx.root), /unconfirmed phrase 'about 30%'/);
   } finally {
     fx.cleanup();
   }
