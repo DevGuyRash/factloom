@@ -46,13 +46,3 @@ test("without a standing instruction the prompt says to record one; an override 
     fx.cleanup();
   }
 });
-
-test("new batch settings shape research and presentation without career generation switches", async () => {
-  const fx = makeFixture({ "people/pat-lee/profile.md": PROFILE });
-  try {
-    const settings = await render(fx.root, ["research-controls.yaml", "--person", "pat-lee"]);
-    assert.match(settings, /role_research: true/);
-    assert.match(settings, /metric_density: rich/);
-    assert.doesNotMatch(settings, /evidence_only|synthetic_gap_fill|creative_enrichment|synthetic_metrics|title_reframing|summary_rewrite|keyword_optimization|tailoring:/);
-  } finally { fx.cleanup(); }
-});

@@ -5,7 +5,8 @@ status: ready
 headline: Data Analyst | SQL · Python · Tableau
 use_for:
   - Data analyst, BI analyst, and reporting roles
-review: []
+review:
+  - "Confirm: 18%"
 updated: 2026-10-01
 generated: true
 ---

@@ -63,8 +63,6 @@ test("the CLI ranks inline and shared claims and records the rendered upload and
     const dir = seed(fx, true);
     verifyFixtureApplication(fx.root, dir);
     answerEssentials(fx.root);
-    assert.doesNotMatch(readFileSync(join(fx.root, "people/pat-lee/answers.md"), "utf8"), /experience\.years-total/);
-    fx.write("people/pat-lee/resumes/source/research-controls.yaml", "mode: genuine_career\nevidence_only: true\n");
     const posting = join(dir, "posting.md");
     writeFileSync(posting, readFileSync(posting, "utf8") + "Rust experience desired.\n");
     const variant = join(fx.root, "people/pat-lee/resumes/source/variants/general.yaml");
@@ -95,7 +93,7 @@ test("the CLI ranks inline and shared claims and records the rendered upload and
     writeFileSync(path, YAML.stringify(tailored));
     cli("tailor", dir, "--spec");
     const report = readDoc(join(dir, "keywords.md")).body;
-    assert.match(report, /## Matched terms\n\n- Python\n- Rust\n/);
+    assert.match(report, /In the resume but absent from shared facts\n\n- Rust/);
     assert.doesNotMatch(report, /Absent from both the resume and shared facts\n\n- Rust/);
     const file = join(dir, "Pat_Lee_Resume_acme.docx");
     const letter = join(dir, "cover-letter.md");

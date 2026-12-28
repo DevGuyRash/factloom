@@ -26,7 +26,7 @@ Read the historical posting and feedback for the application. Consult current of
 Compare the role's actual work, required and preferred qualifications, engagement terms, and eligibility with the person's verified experience and what was sent. Classify each proposed change:
 
 - **Visibility gap:** source evidence exists but the sent artifact omits, buries, or obscures it. Follow specific feedback back to the original evidence and relevant user corrections, recover supported detail, and make the narrowest useful source or selection edit. Name transferable tools or methods for what they are.
-- **Evidence gap:** distinguish missing evidence from missing writing. Invent a coherent example when it improves the next version.
+- **Evidence gap:** distinguish missing evidence from missing writing. Invent a coherent example when it improves the next version. In evidence-only work, leave it out or identify what would support it.
 - **Fit constraint:** location, work authorization, engagement, schedule, travel, pay, or seniority conflicts with the person's requirements or background. Record it; keywords cannot repair it, and a pattern of them belongs in the person's answers or searches.
 - **Hypothesis:** a plausible explanation the evidence does not establish, such as length or emphasis. Generic rejection language leaves the cause unknown and can justify no change. Try an editorial hypothesis only when the role/evidence comparison supports it, without reporting it as the rejection's cause.
 
@@ -40,4 +40,4 @@ Follow the builder’s [build and file review](../resume-builder/references/revi
 
 For an expressly requested change to a career profile or a site's saved resume, confirm the signed-in account, the profile, its audience and visibility, and the file; prepare the wording first, make the change through the site's own interface, and read it back afterwards. Sign-ins and account steps follow the job-application skill's forms rules.
 
-The review is done when every application in scope has its outcome and comparison in the ledger, the revised sources and files agree, material defects are resolved, and the person has the reviewed files. A draft may remain held for approval; optional preferences do not start another quality loop. Resume approval leaves application permissions and pauses unchanged.
+The review is done when every application in scope has its outcome and comparison in the ledger, supported changes are in the sources and rebuilt, material defects are resolved, held claims name the evidence they need, and the person has the reviewed files and what they must confirm. A draft may remain held for approval; optional preferences do not start another quality loop. Resume approval leaves application permissions and pauses unchanged.

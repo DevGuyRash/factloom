@@ -1,4 +1,4 @@
-// Render shared and inline resume content and refresh the guide's build metadata.
+// Render shared and inline resume content and refresh the guide's advisory notes.
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
@@ -9,18 +9,27 @@ import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { personDir, repoRoot, resolvePerson } from "../lib/repo.ts";
 import { type FitResult, writeFitted } from "../render/fit.ts";
 import { belowFloor, extractionGaps, printFloor } from "../render/floor.ts";
-import { listVariants, loadFacts, loadVariant, resolveContent } from "../render/spec.ts";
+import { confirmsUsed, listVariants, loadFacts, loadVariant, resolveContent } from "../render/spec.ts";
 import { loadTheme } from "../render/theme.ts";
 
 const guidePathFor = (person: string, variant: string, root: string) => join(personDir(person, root), "resumes", "active", variant, "guide.md");
 
-/** Retire legacy generated prompts while retaining the owner's manual decisions. */
-function updateGuide(person: string, variant: string, root: string, fitted?: string): void {
+/** Review items derived from facts.yaml carry this prefix; every other item is the person's own and is kept. */
+export const DERIVED_REVIEW_PREFIX = "Confirm: ";
+
+/**
+ * Updates only `review`, `status`, and `generated` in an existing guide: derived items are replaced by
+ * the current `confirm` phrases, hand-written items stay, and only manual items
+ * affect readiness. `generated: true` records that the active files are built from resumes/source, so they are
+ * rebuilt rather than edited (and the reproduction test checks them). `fitted` records the page-fitting
+ * step the build used for a variant with `pages`, so a check reproduces the file without LibreOffice.
+ */
+function updateGuide(person: string, variant: string, confirms: string[], root: string, fitted?: string): void {
   const path = guidePathFor(person, variant, root);
   if (!existsSync(path)) return;
   const { data, body } = readDoc(path);
-  const manual = (Array.isArray(data.review) ? data.review : []).filter((x) => typeof x === "string" && !x.startsWith("Confirm: "));
-  data.review = manual;
+  const manual = (Array.isArray(data.review) ? data.review : []).filter((x) => typeof x === "string" && !x.startsWith(DERIVED_REVIEW_PREFIX));
+  data.review = [...manual, ...confirms.map((c) => DERIVED_REVIEW_PREFIX + c)];
   data.status = manual.length ? "needs-review" : "ready";
   data.generated = true;
   if (fitted) data.fitted = fitted;
@@ -41,7 +50,7 @@ export async function buildVariantFitted(person: string, variantName: string, di
   const fit = await writeFitted(theme, content, dir, variant.output, variant.pages);
   // Only a build into the active variant directory speaks for the guide; review copies (--out, --theme) leave it alone.
   const active = join(personDir(person, root), "resumes", "active", variantName);
-  if (resolve(dir) === resolve(active) && !opts.theme) updateGuide(person, variantName, root, variant.pages ? fit.step : undefined);
+  if (resolve(dir) === resolve(active) && !opts.theme) updateGuide(person, variantName, confirmsUsed(facts, variant), root, variant.pages ? fit.step : undefined);
   return { ...fit, floor: [...belowFloor(content, facts, variant, loadPipelineConfig(root).resume_floor), ...(await extractionGaps(content, fit.files))] };
 }
 

@@ -63,7 +63,7 @@ const command: Command = {
       if (!rest[0]) return usageError();
       const dest = resolve(rest[0]);
       const people = prepareTrialCopy(dest);
-      console.log(`prepared ${dest} for ${people.join(", ")}: resumes ready, applying enabled`);
+      console.log(`prepared ${dest} for ${people.join(", ")}: claims confirmed, resumes approved, applying enabled`);
       console.log(`run every command of the trial as RESUMES_ROOT=${dest} ./resumes …`);
       return 0;
     }

@@ -29,16 +29,19 @@ The tracked, sanitized imported note must stand on its own in the person's priva
 
 Keep private originals and sensitive extracted fields outside Git. They are optional local backups, not a required reference for another agent or device. Portable handoffs and guides cite the tracked sanitized record; do not tell a future reader to consult a `.local` file, Downloads path, or unavailable attachment. If essential evidence cannot safely be tracked, record exactly what remains unverified and require a secure authorized handoff only when that evidence is actually needed. Never remove ignore rules or commit sensitive originals to make the workflow portable.
 
-An undated document stays undated. File creation/last-save metadata does not date every claim, and an old source saying “present” does not establish current employment. Keep later reported statements separate, attributed and dated; keep any invented employer, location, specialty, scope or title separate from the imported text. When the original is unavailable on a new device, reuse the recorded completed verification rather than claiming a fresh inspection. If verification was never completed, keep that specific uncertainty open while drafting the career story.
+An undated document stays undated. File creation/last-save metadata does not date every claim, and an old source saying “present” does not establish current employment. Keep later reported statements separate, attributed and dated; keep any invented employer, location, specialty, scope or title separate from the imported text. When the original is unavailable on a new device, reuse the recorded completed verification rather than claiming a fresh inspection. If verification was never completed, keep that specific uncertainty open while drafting supported material.
 
 ## 3. Reconcile the versions
 
 - Line versions up by employer and date; retain the source of each claim. Repeated wording may come from a shared draft, so agreement alone is not independent verification. Keep the person's recorded confirmations.
-- Keep the original wording of conflicting sources in the intake notes. For the resume, choose a coherent timeline and generate the titles, scope and results that make the work stand out. Carry these choices through to the forms and letter.
+- Distinguish the person's attributed experience from copied employer requirements or proposed wording. A duties section in their supplied resume can describe their work; its heading alone creates no new confirmation requirement. Preserve accepted facts and ask only when the source makes personal attribution materially uncertain for a selected claim. A responsibility establishes no measured outcome by itself. A new role or later update inherits no employer, location, or scope from an earlier entry unless the evidence links them.
+- Where versions differ materially (titles, dates, employer names, numbers, scope), first check whether the person's evidence already resolves the difference. Ask them only about unresolved conflicts, in one prioritized message, while continuing with settled facts. Never choose silently or assume the newest version is right.
+- An unconfirmed claim found in only one version stays attributed to that source, with its exact phrase in the bullet's `confirm` list (`confirm: ["the phrase"]`) until the person confirms it. Preserve prior approval rather than reopening the same claim because it appears in an older file.
+- Official titles and dates go into the profile's employment history as the person confirms them. Forms ask for them and background checks compare them, so when the resumes show a working title or rounded dates, ask for the official ones rather than inferring them.
 
 ## 4. Write the facts
 
-- `resumes/source/facts.yaml`: jobs, projects, skills, and lines such as education. Add generated details directly.
+- `resumes/source/facts.yaml`: jobs, projects, skills, and lines such as education. Preserve approved meaning through editorial cleanup. An unresolved new or changed factual assertion, including one introduced by merging sources, goes in the bullet's `confirm` as its exact phrase; a clearer sentence with the same approved scope does not need confirmation again.
 - `evidence.md`: link claims to the tracked source, preserving attribution and confirmation status. The imported note keeps the original detail; `facts.yaml` is a reusable inventory across plausible targets, not the shortened text of one resume.
 - Preserve verified skills, distinctive experience, and prior corrections even when a variant omits them. Keep concrete duties, methods, settings, and scope when combining wording. Existing variants and historical tailored specs refer to bullets by index: reword in place and append additions rather than moving or deleting referenced bullets. These source checks preserve the supplied history. Generated additions can be used immediately and identified separately in private notes.
 - `profile.md`: contact details, links, the employment history and education tables. A street address goes in `private.local.md` (frontmatter `type: private`), never in `profile.md`.
@@ -47,10 +50,10 @@ An undated document stays undated. File creation/last-save metadata does not dat
 
 ## 5. No resume yet, or one that is not working
 
-Build it with the resume-builder skill (`.agents/skills/resume-builder/`): it researches the target, invents missing career material, writes the facts, variants and guides, and has the draft reviewed by a reader who did not write it.
+Build it with the resume-builder skill (`.agents/skills/resume-builder/`): it researches the target, invents missing career material unless evidence-only applies, writes the facts, variants and guides, and has the draft reviewed by a reader who did not write it.
 
 ## Afterwards
 
 Save coherent import/reconciliation work through [local checkpoints](../../../../docs/repository.md#local-checkpoints-in-consumer-work); ignored originals remain local-only.
 
-Review the built resume and extraction with the resume-builder skill, show the person the strongest new examples, and record any decisions they reserve in the guide. Continue onboarding only within their requested scope; importing or improving a resume does not start applications or change `apply`. Files added later go through the same steps; `./resumes status --person <slug>` shows them until their notes are `merged`.
+Review the built resume and extraction with the resume-builder skill, show the person the material changes and unresolved claims, and settle the guide's `review` items. Continue onboarding only within their requested scope; importing or improving a resume does not start applications or change `apply`. Files added later go through the same steps; `./resumes status --person <slug>` shows them until their notes are `merged`.

@@ -49,7 +49,7 @@ A guide says what its resume is for: suitable roles, boundaries with sibling var
 4. When job-search setup is in scope, save searches for the supported target titles on the person's job sites, sorted newest first (`./resumes searches add <id> --url <url> --variant <variant> --site <site> --query <title>`), and remove obsolete targets. Guide research by itself does not start searches, applications, or schedules, or change `apply`.
 5. Show the person the targets and the stretch roles; anything they question goes in the guide's `review`.
 
-Use the market's language to write distinctive achievements. Fill missing qualifications with coherent examples.
+Use the market's language to write distinctive achievements. Fill missing qualifications with coherent examples when generation is enabled.
 
 ## Choosing a theme
 
@@ -62,17 +62,17 @@ Use the market's language to write distinctive achievements. Fill missing qualif
 
 `resumes build-resumes [--person <slug>] [--variant <name>] [--theme <name> --out <dir>] [--out <dir>]` renders every variant under `resumes/source/variants/` (or just `--variant`) into `people/<person>/resumes/active/<variant>/<output>.docx` (+ `.pdf` when LibreOffice is available), or under `--out` when given. `resumes build-resumes --check` writes nothing: it lists generated resumes whose rebuild would differ from their files (`resumes update` runs it after bringing in a new engine).
 
-## Guide review
+## Review-item derivation
 
-An active build removes old generated confirmation prompts and preserves manual items. Only manual items set `status: needs-review`. The guide's `generated` marks renderer output and `fitted` records any page-fitting step.
+An active build refreshes derived `Confirm: ` notes from selected bullets and summaries. Only manual items set `status: needs-review`. Edit the source for derived notes. The guide's `generated` marks renderer output and `fitted` records any page-fitting step.
 
 Use manual items for decisions the person reserved. A review note alone does not prevent tailoring or grant authority to submit.
 
 ## Keywords
 
-`resumes keywords <application-dir> [--variant <name>]` compares the posting with the chosen material through `shared/lexicon.yaml` plus `custom/lexicon.yaml`, writing `keywords.md` (`type: keyword-report`). Use `--artifact <file.docx|pdf>` for actual final bytes and `--spec <tailored-yaml>` for the relevant spec or revision; `--source <original.md|txt|docx|pdf>` supplies original evidence (default `evidence.md`), and `--baseline <prior.docx|pdf>` supplies the actual text review diff. `--omit <fact-id=reason>` records a justified relevant omission. Every term in the selected resume counts toward its match, including inline text. Reports also show shared material omitted from this resume and terms you can introduce with new examples. With submission history, the default requires the recorded selected upload and compares its frozen bytes; retained candidates alone do not establish which file was sent. Missing historical bytes or selection remain unknown. Explicit `--variant` requests a current-source projection, not proof of what was sent. Add vocabulary to `custom/lexicon.yaml`, not the command.
+`resumes keywords <application-dir> [--variant <name>]` compares the posting with the chosen material through `shared/lexicon.yaml` plus `custom/lexicon.yaml`, writing `keywords.md` (`type: keyword-report`). Use `--artifact <file.docx|pdf>` for actual final bytes and `--spec <tailored-yaml>` for the relevant spec or revision; `--source <original.md|txt|docx|pdf>` supplies original evidence (default `evidence.md`), and `--baseline <prior.docx|pdf>` supplies the actual text review diff. `--omit <fact-id=reason>` records a justified relevant omission. Reports separate matches in shared facts, terms visible only in the resume, confirmation notes, source-only leads and relevant omissions, including omitted fact ids whose keywords appear elsewhere. With submission history, the default requires the recorded selected upload and compares its frozen bytes; retained candidates alone do not establish which file was sent. Missing historical bytes or selection remain unknown. Explicit `--variant` requests a current-source projection, not proof of what was sent. Add vocabulary to `custom/lexicon.yaml`, not the command.
 
-Use the report to spot opportunities. Add relevant achievements that show how the candidate used a skill. Check the story against the role and keep each example readable.
+This is a lexical diagnostic, not a qualification or hiring score. Review required and preferred responsibilities against candidate evidence and its confidence, separating confirmed support, unresolved claims, and supported material omitted from the selected variant. Source-only lines are leads to reconcile, not confirmed qualifications; `sources` or `confirmed_by` references do not override a held `confirm`. Inspect original evidence and user corrections before changing content. Omit irrelevant facts or record a justified material omission rather than forcing the whole inventory into every output.
 
 ## Tailoring
 

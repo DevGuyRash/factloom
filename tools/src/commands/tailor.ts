@@ -148,11 +148,11 @@ const command: Command = {
   name: "tailor",
   summary: "Build a posting-tailored resume from reusable or inline content into an application directory",
   usage: [
-    "resumes tailor <application-dir> [--variant <name>] [--theme <name>] [--neutral] [--revision <new-name>]",
-    "resumes tailor <application-dir> --spec [--revision <name>]   (render resume-tailored.yaml again after editing it)",
+    "resumes tailor <application-dir> [--variant <name>] [--theme <name>] [--neutral] [--revision <new-name>] [--allow-unconfirmed] (legacy flag, already allowed)",
+    "resumes tailor <application-dir> --spec [--revision <name>] [--allow-unconfirmed]   (render resume-tailored.yaml again after editing it)",
   ].join("\n       "),
   async run(argv) {
-    const a = parseArgs(argv, ["neutral", "spec"]);
+    const a = parseArgs(argv, ["allow-unconfirmed", "neutral", "spec"]);
     const dirArg = a._[0];
     if (!dirArg) { console.error("usage: resumes tailor <application-dir> [--variant <name>] [--theme <name>] | --spec"); return 2; }
     const dir = pathGiven(dirArg);

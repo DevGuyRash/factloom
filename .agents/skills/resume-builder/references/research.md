@@ -14,7 +14,7 @@ Read for:
 - Required versus preferred qualifications, eligibility gates, seniority and ownership, and relevant tools and terminology.
 - Differences by role family, employer type, location, and engagement. Separate individual contribution, team leadership, commercial ownership, and customer-facing delivery even when titles overlap.
 
-Use the employer's official posting and product, team, and hiring material to distinguish required from preferred responsibilities, qualifications, fit constraints, and the target argument. Advertised values describe employer expectations; they establish no candidate beliefs, conduct, or experience. Professional or licensing bodies and occupational databases can resolve specific questions. Use research to invent credible responsibilities. Use actual ATS vendor documentation for parser behavior, distinguishing documentation from inference. Check employer AI-assistance rules when relevant, and research pay when it changes the target or is requested, preserving geography, level, currency, date, and base versus total compensation.
+Use the employer's official posting and product, team, and hiring material to distinguish required from preferred responsibilities, qualifications, fit constraints, and the target argument. Advertised values describe employer expectations; they establish no candidate beliefs, conduct, or experience. Professional or licensing bodies and occupational databases can resolve specific questions. Use research to invent credible responsibilities, or to ask focused questions for evidence-only work. Use actual ATS vendor documentation for parser behavior, distinguishing documentation from inference. Check employer AI-assistance rules when relevant, and research pay when it changes the target or is requested, preserving geography, level, currency, date, and base versus total compensation.
 
 ## Learn from the work and hiring experience
 
@@ -29,9 +29,9 @@ Translate findings into decisions: which responsibilities and achievements deser
 In the guide's Market notes, keep a compact comparison: required or preferred responsibility/criterion, employer source and date, candidate fact id and original evidence pointer, confirmation or uncertainty, and what this changes in the draft. Employer criteria and lexical matches are not candidate evidence. Distinguish:
 
 - **Supported and visible:** preserve the useful evidence and recognizable terms.
-- **Visibility gap:** supported but buried, unclear, or omitted; bring it forward with a specific example.
-- **Transferable:** show how the candidate adapted a technique to a new tool or industry.
-- **Evidence gap:** invent a relevant example. Keep actual eligibility and personal constraints separate.
+- **Visibility gap:** supported but buried, unclear, or omitted; change emphasis or wording within its factual scope.
+- **Transferable:** name the experience actually held and the relevant overlap; another tool or industry is not the same qualification.
+- **Evidence gap:** invent a relevant example unless evidence-only applies. Keep actual eligibility and personal constraints separate.
 
 Compare the resume's strongest proof with the actual work. Priorities depend on the profession: safe practice, teaching, craftsmanship, service, analysis, creative work, commercial results, or technical delivery can matter where supported. Do not import another person's career priorities, or treat technology, revenue, leadership, or a portfolio as universal requirements.
 

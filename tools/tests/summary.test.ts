@@ -8,7 +8,7 @@ import JSZip from "jszip";
 import { buildVariant } from "../src/commands/build-resumes.ts";
 import { readDoc } from "../src/lib/frontmatter.ts";
 import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
-import { factEvidence, resolveContent, resolveSummary, type Facts, type Variant } from "../src/render/spec.ts";
+import { confirmsUsed, factsText, resolveContent, resolveSummary, type Facts, type Variant } from "../src/render/spec.ts";
 import { reviewSummary } from "../src/commands/summary.ts";
 import { rebuildTailored, tailorApplication } from "../src/commands/tailor.ts";
 
@@ -40,11 +40,10 @@ test("named summaries build resume text, explicitly review web text and invalida
     assert.match(xml, /Data analyst who builds SQL reports\./);
     assert.doesNotMatch(xml, /I turn data/);
     assert.equal(readDoc(join(active, "guide.md")).data.status, "ready");
-    assert.deepEqual(readDoc(join(active, "guide.md")).data.review, []);
     assert.equal(cli(fx.root, "show").trim(), "I turn data into useful SQL reports for teams.");
     const inspected = JSON.parse(cli(fx.root, "inspect"));
     assert.equal(inspected.review_status, "missing");
-    assert.ok(!("holds" in inspected));
+    assert.deepEqual(inspected.holds, []);
     const before = readFileSync(join(fx.root, factsFile), "utf8");
     assert.throws(() => cli(fx.root, "review", "--expected", "wrong"), /digest/);
     assert.equal(readFileSync(join(fx.root, factsFile), "utf8"), before);
@@ -52,19 +51,17 @@ test("named summaries build resume text, explicitly review web text and invalida
     const output = JSON.parse(cli(fx.root, "show", "--format", "json"));
     assert.equal(output.text, "I turn data into useful SQL reports for teams.");
     assert.equal(output.review_status, "current");
-    assert.equal(output.version, 2);
-    assert.ok(!("preview" in output));
+    assert.equal(output.preview, false);
     assert.equal(cli(fx.root, "show", "--format", "json"), cli(fx.root, "show", "--format", "json"));
     assert.equal(cli(fx.root, "show"), output.text + "\n");
     const changed = YAML.parse(readFileSync(join(fx.root, factsFile), "utf8"));
     changed.skills.data.items = "SQL and Python";
     writeFileSync(join(fx.root, factsFile), YAML.stringify(changed));
     assert.equal(cli(fx.root, "show").trim(), "I turn data into useful SQL reports for teams.");
-    const stale = JSON.parse(cli(fx.root, "show", "--format", "json"));
-    assert.equal(stale.text, output.text);
-    assert.ok(!("preview" in stale || "holds" in stale));
-    assert.equal(stale.review_status, "stale");
-    assert.notEqual(stale.digest, output.digest);
+    const preview = JSON.parse(cli(fx.root, "show", "--format", "json", "--allow-unreviewed"));
+    assert.equal(preview.preview, true);
+    assert.equal(preview.review_status, "stale");
+    assert.notEqual(preview.digest, output.digest);
   } finally { fx.cleanup(); }
 });
 
@@ -79,7 +76,7 @@ test("review binds channel, exact wording, ordered supporting facts and attribut
     const digest = resolveSummary(facts, "general").digest;
     copy.reviewed = digest;
     assert.equal(resolveSummary(facts, "general").review_status, "current");
-    assert.doesNotMatch(factEvidence(facts).map(f => f.text).join("\n"), /Data analyst who/);
+    assert.doesNotMatch(factsText(facts), /Data analyst who/);
     copy.fact_refs!.reverse();
     assert.equal(resolveSummary(facts, "general").review_status, "stale");
     copy.fact_refs!.reverse();
@@ -124,6 +121,7 @@ test("summary shape rejects missing text, duplicate and ambiguous inputs without
     assert.throws(() => resolveContent(original, { ...base, sections: [{ title: "Summary", summary: "general", paragraph: "bypass" }] } as Variant), /exactly one/);
     const legacy = { ...base, sections: [{ title: "Summary", paragraph: "Legacy wording." }] };
     assert.deepEqual(resolveContent(original, legacy).sections, [{ title: "Summary", paragraph: "Legacy wording." }]);
+    assert.deepEqual(confirmsUsed(original, legacy), []);
   } finally { fx.cleanup(); }
 });
 
@@ -141,14 +139,14 @@ test("a summary can stand alone or refer to missing evidence without inventing s
     writeFileSync(file, YAML.stringify(facts));
     const inspected = JSON.parse(cli(fx.root, "inspect"));
     assert.deepEqual(inspected.evidence, []);
-    assert.ok(!("holds" in inspected));
+    assert.deepEqual(inspected.holds, ["Unknown fact: jobs.unlisted.title"]);
     assert.equal(cli(fx.root, "show").trim(), web.text);
     web.fact_refs = ["jobs.different.title"];
     assert.notEqual(resolveSummary(facts, "general", "web").digest, inspected.digest);
   } finally { fx.cleanup(); }
 });
 
-test("source notes survive explicit review and never create holds or change resume text", () => {
+test("source notes survive explicit review and unused channel holds do not contaminate resume", () => {
   const fx = makeFixture();
   try {
     seed(fx);
@@ -158,11 +156,10 @@ test("source notes survive explicit review and never create holds or change resu
     facts.summaries!.general.channels.web.fact_refs = ["jobs.work.bullets.0"];
     writeFileSync(path, YAML.stringify(facts));
     const held = resolveSummary(facts, "general", "web");
-    assert.ok(!("holds" in held));
-    assert.equal(held.evidence[0].state, "unconfirmed");
+    assert.equal(held.holds.length, 1);
     reviewSummary("pat-lee", "general", "web", held.digest, fx.root);
     const before = readFileSync(path, "utf8");
-    assert.deepEqual(resolveSummary(YAML.parse(before), "general", "web").evidence, held.evidence);
+    assert.deepEqual(resolveSummary(YAML.parse(before), "general", "web").holds, held.holds);
     writeFileSync(`${path}.summary-review.lock`, "another review");
     assert.throws(() => reviewSummary("pat-lee", "general", "resume", resolveSummary(facts, "general").digest, fx.root), /EEXIST/);
     assert.equal(readFileSync(path, "utf8"), before);
@@ -172,10 +169,9 @@ test("source notes survive explicit review and never create holds or change resu
     reviewSummary("pat-lee", "general", "resume", resume.digest, fx.root);
     const reviewed = YAML.parse(readFileSync(path, "utf8")) as Facts;
     const variant = YAML.parse(readFileSync(join(fx.root, "people/pat-lee/resumes/source/variants/general.yaml"), "utf8")) as Variant;
-    const beforeNote = resolveContent(reviewed, variant);
+    assert.deepEqual(confirmsUsed(reviewed, variant), []);
     reviewed.summaries!.general.channels.resume.confirm = ["Check scope"];
-    assert.deepEqual(resolveContent(reviewed, variant), beforeNote);
-    assert.ok(!("holds" in resolveSummary(reviewed, "general")));
+    assert.match(confirmsUsed(reviewed, variant).join(" "), /Check scope/);
     assert.equal(resolveSummary(reviewed, "general").review_status, "stale");
   } finally { fx.cleanup(); }
 });

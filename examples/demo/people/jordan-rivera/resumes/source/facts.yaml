@@ -1,4 +1,4 @@
-# Shared demo content.
+# Shared demo content. The 18% review note illustrates an advisory confirmation.
 person: jordan-rivera
 name: Jordan Rivera
 contact:
@@ -26,6 +26,7 @@ jobs:
         keywords: [tableau, dashboards]
       - text: "Wrote SQL and dbt models for carrier scorecards used in weekly dispatch reviews; late pickups fell 18% over two quarters."
         keywords: [sql, dbt]
+        confirm: ["18%"]
       - text: "Automated invoice exception reports with **Python**, saving the billing team about 6 hours a week."
         keywords: [python, automation]
       - text: "Mapped the returns process with warehouse leads and wrote 12 SOPs that new-hire onboarding now uses."

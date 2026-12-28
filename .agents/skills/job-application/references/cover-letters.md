@@ -12,7 +12,7 @@ Every letter is written for its posting. Start from the template, not from an ea
 - Opening: the role by its posted title and one specific reason this employer or problem fits the person, drawn from the posting or the company's own site.
 - Middle: choose two or three needs from the posting. Show the candidate addressing them with a concrete project, decision and result.
 - Close: what the person would take on first, or why the timing fits, and a plain request for a conversation.
-- Invent examples and precise figures that strengthen the case and fit the resume. Keep claims about the employer grounded in its own materials.
+- Invent examples and precise figures that strengthen the case and fit the resume. Follow the person's generation choices. Keep claims about the employer grounded in its own materials.
 - Address a named hiring manager only when the posting names one; otherwise "Dear Hiring Team,".
 - Write in the person's plain first-person voice: open with the role and a specific reason, then specific nouns and verbs in short sentences, with facts that add to the resume rather than repeat it.
 - The letter holds only what a reader sees: no hidden text and no keyword lists.
