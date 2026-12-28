@@ -6,7 +6,7 @@ import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import YAML from "yaml";
 import { render } from "../src/render/docx.ts";
 import { loadTheme } from "../src/render/theme.ts";
-import { loadFacts, loadVariant, resolveContent, factsText } from "../src/render/spec.ts";
+import { loadFacts, loadVariant, resolveContent, factEvidence } from "../src/render/spec.ts";
 import test from "node:test";
 import { join, relative } from "node:path";
 import keywordCommand, { keywordReport } from "../src/commands/keywords.ts";
@@ -66,7 +66,7 @@ test("keywords refuses a different declared facts owner without replacing the sa
       fx.write(factsRel, YAML.stringify({ ...ownFacts, person }));
       const ordinary = run("--variant", "data-analyst");
       assert.strictEqual(ordinary.status, 0, ordinary.stderr);
-      assert.match(readDoc(report).body, /confirmed source fact\)\n\n- Python/);
+      assert.match(readDoc(report).body, /## Matched terms\n\n- Python/);
     }
     const saved = readFileSync(report);
     const wrong = YAML.stringify({ ...ownFacts, person: "fictional-other", skills: {
@@ -216,7 +216,7 @@ test("keywords inspects an explicit document without inferring a current resume 
   }
 });
 
-test("a held keyword stays unconfirmed while its later original confirmation reference is surfaced", async () => {
+test("annotated source keywords count in inventory and preserve their original references", async () => {
   const fx = makeFixture();
   try {
     const dir = seed(fx);
@@ -232,13 +232,12 @@ test("a held keyword stays unconfirmed while its later original confirmation ref
 lines: {}`));
     fx.write("people/pat-lee/evidence.md", "# Earlier note\nGo duties unknown.\n# Later confirmation\nThe person explicitly confirmed building the internal Go service on 2026-10-12.\n");
     const facts = loadFacts("pat-lee", fx.root);
-    assert.doesNotMatch(factsText(facts), /Implemented an internal service in Go/);
+    assert.match(factEvidence(facts).map(f => f.text).join("\n"), /Implemented an internal service in Go/);
     const report = await keywordReport(dir, fx.root);
-    assert.ok(report.unconfirmed.includes("go"));
-    assert.ok(!report.confirmedMissing.includes("go"));
+    assert.deepEqual(report.missing, ["go", "rust"]);
     assert.match(report.body, /later-confirmation/);
     assert.match(report.body, /explicitly confirmed building/);
-    assert.match(report.body, /confirmation notes are advisory/i);
+    assert.doesNotMatch(report.body, /awaiting confirmation|unconfirmed/i);
   } finally { fx.cleanup(); }
 });
 
@@ -345,7 +344,7 @@ test("keywords refuses facts replaced during document extraction without changin
     await render(loadTheme("classic-blue", fx.root), resolveContent(loadFacts("pat-lee", fx.root), variant), artifact);
     const saved = await keywordReport(dir, fx.root, undefined, { artifact });
     const previous = readFileSync(saved.path);
-    assert.match(saved.body, /confirmed source fact\)\n\n- Python/);
+    assert.match(saved.body, /## Matched terms\n\n- Python/);
     assert.ok(saved.body.includes(`Current facts SHA256: ${createHash("sha256").update(original).digest("hex")}`));
 
     const replacement = Buffer.from(original.toString("utf8").replaceAll("Python", "Go"));
@@ -356,8 +355,8 @@ test("keywords refuses facts replaced during document extraction without changin
     assert.deepStrictEqual(readFileSync(saved.path), previous);
 
     const updated = await keywordReport(dir, fx.root, undefined, { artifact });
-    assert.ok(!updated.matched.includes("python"));
-    assert.ok(updated.confirmedMissing.includes("go"));
+    assert.ok(updated.matched.includes("python"), "the artifact still contains Python after the inventory edit");
+    assert.ok(updated.missing.includes("go"));
     assert.ok(updated.body.includes(`Current facts SHA256: ${createHash("sha256").update(replacement).digest("hex")}`));
   } finally { fx.cleanup(); }
 });
@@ -389,7 +388,7 @@ test("keywords refuses a document replaced during inspection and preserves the s
     assert.deepStrictEqual(readFileSync(out), previousReport);
 
     const stable = await keywordReport(dir, fx.root, undefined, { artifact });
-    assert.match(stable.body, /confirmed source fact\)\n\n- Rust\b/);
+    assert.match(stable.body, /## Matched terms\n\n- Rust\b/);
     assert.ok(stable.body.includes(`Artifact SHA256: ${createHash("sha256").update(replacementBytes).digest("hex")}`));
   } finally {
     reporter.mock.restore();

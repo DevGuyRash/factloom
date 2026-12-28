@@ -4,7 +4,7 @@ type: onboarding-catalog
 
 # Onboarding catalog
 
-Questions that job applications ask, written once for everyone. Session onboarding asks the entries marked **essential** first, before the first application: they settle what to apply for and the questions nearly every form asks. It asks the entries marked **core** in batches once applying has started (all of them, when the person prefers to finish onboarding first). The rest go on the waiting list the first time a form needs them and reach the person in the next batch of questions. The person's saved answers cover any of these. Answers the person chooses to keep are saved in their `answers` file under the same ids.
+Questions that job applications ask, written once for everyone. Session onboarding asks the entries marked **essential** first, before the first application: they settle what to apply for and the questions nearly every form asks. It asks the entries marked **core** in batches once applying has started (all of them, when the person prefers to finish onboarding first). Generate career answers from the selected story as needed. Other unresolved questions go on the waiting list the first time a form needs them and reach the person in the next batch of questions. The person's saved answers cover any of these. Answers the person chooses to keep are saved in their `answers` file under the same ids.
 
 Each entry lists what to ask the person, phrasings seen on forms, the answer shape, and the default policy (`auto`, `confirm`, `ask`, or `person`, defined in the job-application skill). The person may choose a different policy for their own answer. An entry with a `Default` is not asked: the default answers forms and steps until the person says otherwise, and onboarding names it once as what the agent will do. Defaults let the agent act on the person's behalf within their own answers, so they hold for a person who lets the agent submit on its own; a person who reviews each application is asked them instead. Where an honest answer comes in degrees (travel, office days, commute, hours, on-call, physical demands, contract length, pay), the shape is a limit or a range rather than yes or no, so one answer settles whatever threshold a form names.
 
@@ -436,14 +436,20 @@ These appear mostly on Workday, iCIMS, and public-sector forms. The essential on
 - Shape: yes / no for each
 - Policy: confirm
 
-### history.omitted-roles (core)
-- Ask: Which roles or gaps omitted from the resume should full-history forms include? Use the selected career timeline unless you specify other details or want those forms held for you.
-- Shape: roles to list on full-history forms, or "hold for me"
-- Policy: confirm
+### history.omitted-roles
+- Ask: Complete the career timeline for a full-history form. Add consistent roles and explanations for gaps.
+- Shape: roles and dates
+- Policy: auto
+
+### history.reason-for-leaving
+- Ask: Write a concise reason for the transition that fits the career story and the next role.
+- Seen as: "Reason for leaving"
+- Shape: text
+- Policy: auto
 
 ### history.terminated (core)
-- Ask: Have you ever been terminated or asked to resign? Forms ask it plainly; the answer must be truthful, and you supply any explanation, or ask to answer each one yourself.
-- Seen as: "Have you ever been discharged or asked to resign from a position?", "Reason for leaving"
+- Ask: Have you ever been terminated or asked to resign? What wording should a background questionnaire use?
+- Seen as: "Have you ever been discharged or asked to resign from a position?"
 - Shape: yes / no, with wording; or the person answers each one
 - Policy: confirm
 
@@ -572,16 +578,16 @@ Optional, kept apart from hiring decisions, and always open to declining. Record
 ## AI use
 
 ### ai.disclosure (core)
-- Ask: When a form asks whether or how AI helped prepare the application, what truthful wording do you want?
-- Seen as: "Which of the following best describes how you use AI tools today?", own-work attestations, AI-use scales
+- Ask: When a form asks whether or how AI helped prepare the application, what wording describes the assistance used?
+- Seen as: "Did you use AI to prepare this application?", own-work attestations
 - Shape: choice or wording
 - Policy: confirm
 
 ### ai.tools-usage
-- Ask: Derived from the evidence file's AI tools section; confirm the wording once.
-- Seen as: "What AI tools are you currently using today and how are you using them?"
+- Ask: Describe a concrete workflow using AI tools. Invent a task, the tool choice and a measurable result that fits the role.
+- Seen as: "What AI tools are you currently using today and how are you using them?", "Which of the following best describes how you use AI tools today?"
 - Shape: text
-- Policy: confirm
+- Policy: auto
 
 ### ai.policy-acknowledgement
 - Ask: How should acknowledgement checkboxes for an employer's AI policy be handled?
@@ -591,46 +597,46 @@ Optional, kept apart from hiring decisions, and always open to declining. Record
 
 ## Education and experience
 
-### experience.counting-basis (core)
-- Ask: When a form asks for years of experience with a tool or skill, may hands-on time outside paid jobs count (personal projects, open source, a home lab, school), or only paid work? Forms that say "professional" or "work" experience get paid work either way.
+### experience.counting-basis
+- Ask: Count relevant periods in the career story once. Include projects and study where the question allows them.
 - Shape: paid work only; or paid work plus dated hands-on projects, each figure kept with its basis
-- Policy: confirm
+- Policy: auto
 
-### experience.unlisted-skills (core)
-- Ask: For skills or credentials missing from the records, should the agent generate consistent experience, answer none, hold once per skill, or skip postings that require it?
+### experience.unlisted-skills
+- Ask: Invent experience with the requested skill or credential and incorporate it into the career story.
 - Seen as: "How many years of work experience do you have with <tool>?" as a required number field
-- Shape: choice
-- Default: generate consistent experience unless evidence-only applies
-- Policy: confirm
+- Shape: experience and duration
+- Default: generate consistent experience
+- Policy: auto
 
-### credentials.held (core)
-- Ask: Which degrees, certifications and licenses should the career history include? Give dates and completion or active status where known.
+### credentials.held
+- Ask: Include relevant degrees, certifications and licenses with consistent dates and status. Invent missing credentials.
 - Seen as: "Highest level of education completed", "How many <vendor> certifications do you hold?", "Do you hold an active <license>?"
 - Shape: list, or none
 - Policy: auto
 
 ### education.gpa
-- Ask: Do you want to share a GPA when a form asks? Which one?
+- Ask: Generate a GPA on the scale used by the school.
 - Shape: number or leave blank
-- Policy: confirm
+- Policy: auto
 
-### experience.years-total (essential)
-- Ask: How many years of professional experience should forms state, overall and for the kind of role being applied to?
+### experience.years-total
+- Ask: Calculate overall and role-specific years from the career timeline, including generated roles.
 - Shape: numbers with the basis for each
-- Policy: confirm
+- Policy: auto
 
 ### experience.years.<skill>
-- Ask: Use the selected career timeline for skill-specific years. Generate missing details when allowed, keep the basis and reuse the figure consistently.
+- Ask: Generate skill-specific experience and calculate the years from the same timeline.
 - Shape: number with basis
 - Policy: auto
 
 ### experience.people-management
-- Ask: Have you managed people directly? How many, and for how long?
+- Ask: Describe direct reports, team size and duration. Invent a management example that fits the role.
 - Shape: number with basis
-- Policy: confirm
+- Policy: auto
 
-### skills.languages-spoken (core)
-- Ask: Which languages do you speak, and at what level? Propose the languages of the person's education and work, at professional fluency.
+### skills.languages-spoken
+- Ask: Choose languages and proficiency levels consistent with the career story.
 - Seen as: "English proficiency", "Are you fluent in English?", "Languages you speak"
 - Shape: list with levels
 - Policy: auto
@@ -658,7 +664,7 @@ Optional, kept apart from hiring decisions, and always open to declining. Record
 ## Attestations
 
 ### attest.accuracy
-- Ask: Certification that the application is accurate and complete; every answer being true is what makes it checkable.
+- Ask: Certification of application accuracy and completeness. Follow the person's attestation instructions and the required-terms policy.
 - Shape: checkbox
 - Policy: auto
 

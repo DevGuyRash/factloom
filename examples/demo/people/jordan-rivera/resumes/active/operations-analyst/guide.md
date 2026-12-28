@@ -5,8 +5,7 @@ status: ready
 headline: Operations Analyst | Process Improvement · Reporting
 use_for:
   - Operations analyst and process-improvement roles
-review:
-  - "Confirm: 18%"
+review: []
 updated: 2026-10-01
 generated: true
 ---

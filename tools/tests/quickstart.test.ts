@@ -36,8 +36,12 @@ test("an essential entry is core too, and onboarding lists the open essential qu
 test("the shipped catalog's essentials settle what to apply for and what nearly every form asks", () => {
   const catalog = loadCatalog(REAL_ROOT);
   const essential = new Set(catalog.filter((e) => e.essential).map((e) => e.id));
-  for (const id of ["prefs.min-fit", "work-auth.us-authorized", "work-auth.sponsorship", "prefs.work-arrangement", "prefs.constraints", "employers.avoid", "comp.strategy", "comp.minimum", "availability.start", "consent.required-terms", "experience.years-total", "eeo.gender", "accounts.handling"]) {
+  for (const id of ["prefs.min-fit", "work-auth.us-authorized", "work-auth.sponsorship", "prefs.work-arrangement", "prefs.constraints", "employers.avoid", "comp.strategy", "comp.minimum", "availability.start", "consent.required-terms", "eeo.gender", "accounts.handling"]) {
     assert.ok(essential.has(id), `${id} is essential`);
+  }
+  for (const id of ["history.omitted-roles", "history.reason-for-leaving", "ai.tools-usage", "experience.counting-basis", "experience.unlisted-skills", "experience.years-total", "experience.years.<skill>", "experience.people-management", "credentials.held", "education.gpa", "skills.languages-spoken"]) {
+    const entry = catalog.find(e => e.id === id);
+    assert.ok(entry && !entry.core && entry.policy === "auto", id);
   }
   // About three dozen, asked in a few grouped messages: the essentials, the eeo.* answers, the driving questions, and
   // the screening batch.

@@ -59,7 +59,7 @@ type: resume-guide
 person: pat-lee
 status: ready
 use_for: [placeholder]
-review: []
+review: ["Confirm: obsolete note"]
 ---
 Placeholder guide body, kept as-is by the builder.
 `);
@@ -77,8 +77,8 @@ test("build-resumes renders a variant from facts.yaml + variant YAML and derives
     for (const s of ["Pat Lee", "Data Analyst", "Data: SQL, Python", "Widgets Inc", "widget pipeline", "State University"]) assert.ok(text.includes(s), s);
 
     const { data } = readDoc(join(dir, "guide.md"));
-    assert.deepStrictEqual(data.review, ["Confirm: needs confirmation"]);
-    assert.strictEqual(data.status, "ready", "derived review notes are advisory");
+    assert.deepStrictEqual(data.review, []);
+    assert.strictEqual(data.status, "ready", "legacy and current source notes do not create review tasks");
     assert.strictEqual(data.generated, true, "the guide records that its files are built from source");
     assert.deepStrictEqual(data.use_for, ["placeholder"], "unrelated fields stay untouched");
   } finally {
@@ -138,7 +138,7 @@ test("build-resumes keeps hand-written review items and leaves guides alone for 
   try {
     seedFixture(fx);
     const guide = join(fx.root, "people/pat-lee/resumes/active/test-variant/guide.md");
-    fx.write("people/pat-lee/resumes/active/test-variant/guide.md", readFileSync(guide, "utf8").replace("review: []", 'review:\n  - "Confirm with Pat that this resume is current."'));
+    fx.write("people/pat-lee/resumes/active/test-variant/guide.md", readFileSync(guide, "utf8").replace('review: ["Confirm: obsolete note"]', 'review:\n  - "Confirm with Pat that this resume is current."'));
     const outDir = join(fx.root, "review-copy");
     mkdirSync(outDir, { recursive: true });
     await buildVariant("pat-lee", "test-variant", outDir, fx.root);

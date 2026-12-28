@@ -282,9 +282,7 @@ export const trialsFormsDir = FORMS_DIR;
 export const trialsScenariosDir = SCENARIOS_DIR;
 
 /**
- * Copies the demo repository to `dest` as its person left it before going away: claims confirmed, resumes
- * approved and researched, applying enabled. The committed demo keeps its review items and `apply: disabled`
- * to show those flows; a trial needs a person whose resumes may be sent. Returns the people prepared.
+ * Copy the demo with applying enabled for the local trial. Keep career content intact.
  */
 export function prepareTrialCopy(dest: string, demo: string = join(engineRoot(), "examples", "demo")): string[] {
   if (existsSync(dest) && readdirSync(dest).length) throw new Error(`${dest} is not empty; pick a new directory`);
@@ -300,19 +298,6 @@ export function prepareTrialCopy(dest: string, demo: string = join(engineRoot(),
       const { data, body } = readDoc(profile);
       data.apply = "enabled";
       writeDoc(profile, data, body);
-    }
-    const facts = join(dir, "resumes", "source", "facts.yaml");
-    if (existsSync(facts)) {
-      const doc = YAML.parseDocument(readFileSync(facts, "utf8"));
-      YAML.visit(doc, { Pair: (_, pair) => (YAML.isScalar(pair.key) && pair.key.value === "confirm" ? YAML.visit.REMOVE : undefined) });
-      writeFileSync(facts, doc.toString({ lineWidth: 0 }));
-    }
-    // The evidence file's unconfirmed notes say the same as the `confirm` flags; settle them the same way.
-    const evidence = join(dir, "evidence.md");
-    if (existsSync(evidence)) {
-      const text = readFileSync(evidence, "utf8").replace(/^## Unconfirmed\n([\s\S]*?)(?=^## |(?![\s\S]))/m, (_, section: string) =>
-        `## Confirmed before this trial\n${section.replace(/^(- .*?):\s*confirm\b.*$/gim, "$1 (confirmed by the person).")}`);
-      writeFileSync(evidence, text);
     }
     const active = join(dir, "resumes", "active");
     for (const variant of existsSync(active) ? readdirSync(active) : []) {

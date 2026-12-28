@@ -39,11 +39,11 @@ const command: Command = {
   summary: "Inspect, explicitly record review, or export a named summary channel from facts.yaml",
   usage: [
     "resumes summary inspect --person <slug> --summary <id> --channel <name> (always emits JSON)",
-    "       resumes summary show --person <slug> --summary <id> --channel <name> [--format text|json] [--allow-unreviewed] (legacy flag, already allowed)",
+    "       resumes summary show --person <slug> --summary <id> --channel <name> [--format text|json]",
     "       resumes summary review --person <slug> --summary <id> --channel <name> --expected <digest>",
   ].join("\n"),
   run(argv) {
-    const args = parseArgs(argv, ["allow-unreviewed"]);
+    const args = parseArgs(argv);
     const action = args._[0];
     const id = flag(args, "summary"), channel = flag(args, "channel");
     if (!["inspect", "show", "review"].includes(action) || !id || !channel) throw new Error(command.usage);
@@ -60,9 +60,8 @@ const command: Command = {
     if (action === "inspect") { console.log(JSON.stringify(summary, null, 2)); return 0; }
     const format = flag(args, "format") ?? "text";
     if (format !== "text" && format !== "json") throw new Error("--format must be text or json");
-    const preview = summary.review_status !== "current" || summary.holds.length > 0;
     const { evidence: _evidence, support_context: _context, ...projection } = summary;
-    console.log(format === "text" ? summary.text : JSON.stringify({ version: 1, ...projection, preview }, null, 2));
+    console.log(format === "text" ? summary.text : JSON.stringify({ version: 2, ...projection }, null, 2));
     return 0;
   },
 };

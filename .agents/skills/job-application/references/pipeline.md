@@ -101,6 +101,7 @@ own answers, and the checks on authorization and privacy, are the lines that bin
      preferred_total: 2
    ```
 
+   Count generated career details in the selected story when assessing fit.
    Leave out what the posting does not state. Count as must-haves what the posting marks as
    required and the hard gates (degree, years, license, clearance, work authorization); a list of
    tools in one line is one requirement, and "nice to have" items are preferred. `resumes score <dir> --person <p>` writes a 0-100

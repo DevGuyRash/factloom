@@ -118,7 +118,7 @@ test("subcommands and flags come from usage", () => {
 test("summary completion offers the flags for each action", () => {
   assert.deepEqual(values(["summary", ""]), ["inspect", "review", "show"]);
   assert.deepEqual(values(["summary", "inspect", "--"]), ["--channel", "--person", "--summary"]);
-  assert.deepEqual(values(["summary", "show", "--"]), ["--allow-unreviewed", "--channel", "--format", "--person", "--summary"]);
+  assert.deepEqual(values(["summary", "show", "--"]), ["--channel", "--format", "--person", "--summary"]);
   assert.deepEqual(values(["summary", "show", "--format", ""]), ["text", "json"]);
   assert.deepEqual(values(["summary", "review", "--"]), ["--channel", "--expected", "--person", "--summary"]);
 });

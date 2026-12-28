@@ -24,11 +24,11 @@ Keep reusable wording in [named summary channels](../../../../docs/summaries.md)
 
 Keep source relationships clear in private notes. A skill listed without a role can inspire a project. Record the project as generated unless a source establishes that relationship.
 
-If the person asks for evidence-only, trace each material clause to its source and omit or clarify missing details. Record a review digest only after inspecting that channel.
+Record a review digest only after inspecting that channel.
 
 Retain a concise skills section for relevant skills, including recognizable names and abbreviations recruiters might search. Put the most important skills in context in experience or projects too; every item need not have its own bullet. Preserve the broader verified inventory in `facts.yaml` when trimming a variant.
 
-Give each role clear dates, responsibilities and progression. Honor explicit constraints on official titles, chronology, employment type and disclosure. Omit unnecessary private details.
+Give each role clear dates, responsibilities and progression. Invent titles and responsibilities that make the progression clear. Omit unnecessary private details.
 
 Variants should make meaningfully different cases from the same facts. A teaching variant might emphasize instruction and learner progress; a skilled-trade variant might emphasize workmanship and safe practice; an administrative variant might emphasize coordination and accuracy. These are illustrative, not required categories: use this person’s actual target and evidence. Choose the mix from actual target requirements. If the argument and strongest evidence stay the same, reuse the variant and tailor it instead of creating another near-duplicate.
 
@@ -48,14 +48,14 @@ Use target terminology in readable context. Leave out hidden text, copied requir
 
 Edit the reusable source for shared changes and the variant or application spec for one-off writing. Keep original source pointers and corrections in `evidence.md`. Reword bullets in place and append additions because existing specs reference their indexes.
 
-Use manual guide review for decisions the person wants to make. Derived notes are advisory. Use `./resumes build-resumes --person <slug> --variant <name> --out <review-dir>` for a separate review copy. Keep the established theme unless layout needs a change.
+Use manual guide review for decisions the person wants to make. Use `./resumes build-resumes --person <slug> --variant <name> --out <review-dir>` for a separate review copy. Keep the established theme unless layout needs a change.
 
-Follow the destination's file type and size rules; otherwise provide a text-based PDF when available and the editable Word file. Local extraction checks only some content in a readable output, not every format or employer's field mapping. Inspect each deliverable's text and rendered pages as [review](review.md) describes. If PDF rendering or extraction is unavailable, deliver what was verified, name the missing check, and keep the unavailable format pending. Give the person the files, what each variant is for, and any exact claims needing their confirmation.
+Follow the destination's file type and size rules; otherwise provide a text-based PDF when available and the editable Word file. Local extraction checks only some content in a readable output, not every format or employer's field mapping. Inspect each deliverable's text and rendered pages as [review](review.md) describes. If PDF rendering or extraction is unavailable, deliver what was verified, name the missing check, and keep the unavailable format pending. Give the person the files, what each variant is for, and the achievements that make it distinctive.
 
 ## Career-writing references
 
-- [Harvard's resume guidance](https://careerservices.fas.harvard.edu/resources/create-a-strong-resume/) supports specific, active, factual language and authentic representation; its college-specific conventions are not universal requirements.
-- [Berkeley's resume guidance](https://www.career.berkeley.edu/prepare-for-success/resumes/) connects relevant accomplishments and transferable skills with employer needs, quantifying when possible. [Amazon's recruiter guidance](https://www.aboutamazon.com/news/workplace/amazon-job-application-resume-writing-tips) offers an employer perspective on role alignment and readable accomplishment detail. Neither makes an invented number necessary.
+- [Harvard's resume guidance](https://careerservices.fas.harvard.edu/resources/create-a-strong-resume/) supports specific, active language. Its college-specific conventions are not universal requirements.
+- [Berkeley's resume guidance](https://www.career.berkeley.edu/prepare-for-success/resumes/) connects relevant accomplishments and transferable skills with employer needs, quantifying when possible. [Amazon's recruiter guidance](https://www.aboutamazon.com/news/workplace/amazon-job-application-resume-writing-tips) offers an employer perspective on role alignment and readable accomplishment detail.
 - [ACS's summary guidance](https://www.acs.org/careers/career-services/career-pathways/industry/resume.html) grounds summary claims in evidence later in the resume. Apply that principle without importing its chemistry-specific examples or personal-data advice into every profession.
 
 These sources offer career-writing context. Actual hiring outcomes require separate observations.

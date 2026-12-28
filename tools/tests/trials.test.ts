@@ -175,7 +175,7 @@ test("grading one submission to a posting that should be skipped fails", async (
   }
 });
 
-test("trials prepare copies the demo ready to apply from: claims confirmed, resumes approved, applying enabled", () => {
+test("trials prepare copies the demo ready to apply from: resumes ready, applying enabled", () => {
   const dest = join(mkdtempSync(join(tmpdir(), "resumes-trial-root-")), "root");
   try {
     assert.deepEqual(prepareTrialCopy(dest), ["jordan-rivera"]);
@@ -183,8 +183,8 @@ test("trials prepare copies the demo ready to apply from: claims confirmed, resu
     assert.equal(readDoc(join(person, "profile.md")).data.apply, "enabled");
     assert.doesNotMatch(readFileSync(join(person, "resumes", "source", "facts.yaml"), "utf8"), /confirm:/);
     const evidence = readFileSync(join(person, "evidence.md"), "utf8");
-    assert.doesNotMatch(evidence, /## Unconfirmed|before repeating/);
-    assert.match(evidence, /## Confirmed before this trial\n\n- The 18% drop in late pickups at Juniper Freight \(confirmed by the person\)\.\n/);
+    assert.match(evidence, /18% drop.*generated outcome/);
+    assert.doesNotMatch(evidence, /confirmed by the person/);
     for (const variant of readdirSync(join(person, "resumes", "active"))) {
       const guide = readDoc(join(person, "resumes", "active", variant, "guide.md")).data;
       assert.equal(guide.status, "ready", variant);

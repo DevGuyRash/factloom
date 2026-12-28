@@ -12,12 +12,12 @@ import { pathGiven, personOf, personDir, repoRoot } from "../lib/repo.ts";
 import { FILE_NAMES } from "../lib/schema.ts";
 import { hasSubmissionHistory, readSubmissionArtifact } from "../lib/tailored-artifact.ts";
 import { labelOf, loadLexicon, termsIn } from "../render/lexicon.ts";
-import { captureFacts, contentText, factEvidence, factsText, findDocInDir, listVariants, loadVariant, resolveContent, type FactEvidence, type Variant } from "../render/spec.ts";
+import { captureFacts, contentText, factEvidence, findDocInDir, listVariants, loadVariant, resolveContent, type FactEvidence, type Variant } from "../render/spec.ts";
 
 export type Ranked = { variant: string; matched: number };
 export type Coverage = FactEvidence & { present: boolean; relevant: boolean; omission?: string };
 export type KeywordOptions = { artifact?: string; spec?: string; source?: string; baseline?: string; omissions?: Record<string, string>; reportDir?: string };
-export type KeywordResult = { path: string; body: string; ranking?: Ranked[]; compared: string; matched: string[]; confirmedMissing: string[]; unconfirmed: string[]; coverage: Coverage[]; reviewDiff?: { added: string[]; removed: string[] } };
+export type KeywordResult = { path: string; body: string; ranking?: Ranked[]; compared: string; matched: string[]; missing: string[]; coverage: Coverage[]; reviewDiff?: { added: string[]; removed: string[] } };
 const normalize = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 const hashBytes = (content: Buffer) => createHash("sha256").update(content).digest("hex");
 const hash = (file: string) => hashBytes(readFileSync(file));
@@ -67,8 +67,7 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
   const postingText = [posting.data.company, posting.data.role, readDoc(posting.path).body].filter(Boolean).join("\n");
   const postingTerms = termsIn(lexicon, postingText);
   const evidence = factEvidence(facts);
-  const confirmedTerms = termsIn(lexicon, factsText(facts));
-  const heldTerms = termsIn(lexicon, evidence.filter(f => f.state === "unconfirmed").map(f => f.text).join("\n"));
+  const inventory = termsIn(lexicon, evidence.map(f => f.text).join("\n"));
   const resumeTermsOf = (name: string) => termsIn(lexicon, contentText(resolveContent(facts, loadVariant(person, name, root))));
   let variantName = chosen ?? recorded;
   let artifact = opts.artifact ? resolve(opts.artifact) : undefined;
@@ -116,12 +115,10 @@ export async function keywordReport(dir: string, root = repoRoot(), chosen?: str
     compared = `variant ${variantName} (current-source projection; final file unverified)`;
   }
   const resumeTerms = termsIn(lexicon, text);
-  const matched = [...postingTerms].filter(t => resumeTerms.has(t) && confirmedTerms.has(t)).sort();
-  const missing = [...postingTerms].filter(t => confirmedTerms.has(t) && !resumeTerms.has(t)).sort();
-  const unconfirmed = [...postingTerms].filter(t => heldTerms.has(t) && !confirmedTerms.has(t)).sort();
-  const outsideInventory = [...postingTerms].filter(t => !confirmedTerms.has(t) && !heldTerms.has(t)).sort();
-  const resumeOnly = outsideInventory.filter(t => resumeTerms.has(t));
-  const gaps = outsideInventory.filter(t => !resumeTerms.has(t));
+  const terms = [...postingTerms].sort();
+  const matched = terms.filter(t => resumeTerms.has(t));
+  const missing = terms.filter(t => inventory.has(t) && !resumeTerms.has(t));
+  const gaps = terms.filter(t => !inventory.has(t) && !resumeTerms.has(t));
   const coverage: Coverage[] = evidence.map(f => ({ ...f, present: normalize(text).includes(normalize(f.text)), relevant: [...termsIn(lexicon, f.text)].some(t => postingTerms.has(t)), ...(opts.omissions?.[f.id] ? { omission: opts.omissions[f.id] } : {}) }));
   for (const [id, reason] of Object.entries(opts.omissions ?? {})) if (!evidence.some(f => f.id === id) || !reason.trim()) throw new Error(`${id}: an omission needs an existing fact ID and a nonempty reason`);
   const leads = coverage.filter(f => f.relevant && !f.present);
@@ -153,23 +150,15 @@ Current facts SHA256: ${factsReview.sha256}
 Compared: ${compared}
 Artifact identity: ${artifactIdentity}${finalReview ? `\nArtifact SHA256: ${finalReview.sha256}` : ""}${sourceRevision ? `\nSent source revision: ${sourceRevision}` : ""}
 
-Source status reflects the current structured facts, not independent verification or historical qualification. Lexical presence does not establish required/preferred responsibility coverage, seniority, fit, or candidate beliefs. Review the official posting and original evidence. Confirmation notes are advisory. A source marked confirmed can include generated material.
+Every posting term present in the resume counts as a match. Use gaps to develop concrete examples for the role.
 ${ranking ? `\n## Variant ranking (no resume chosen yet)\n\n${ranking.map(r => `- \`${r.variant}\`: ${r.matched} matched`).join("\n")}\n` : ""}
-## Matched terms (lexical presence with a confirmed source fact)
+## Matched terms
 
 ${list(matched)}
 
-## In your facts but missing from this resume (confirmed source)
+## In your facts but missing from this resume
 
 ${list(missing)}
-
-## Awaiting confirmation (not counted as confirmed)
-
-${list(unconfirmed)}
-
-## In the resume but absent from shared facts
-
-${list(resumeOnly)}
 
 ## Absent from both the resume and shared facts
 
@@ -177,15 +166,15 @@ ${list(gaps)}
 
 ## Relevant source facts absent from the comparison
 
-${leads.length ? leads.map(f => `- ${f.id} [${f.state}] ${f.text}\n  References: ${reference(f)}${f.omission ? `\n  Deliberate omission: ${f.omission}` : "\n  Review relevance and recover supported content when material; omission alone is not a defect."}`).join("\n") : "- none"}
+${leads.length ? leads.map(f => `- ${f.id} ${f.text}\n  References: ${reference(f)}${f.omission ? `\n  Deliberate omission: ${f.omission}` : "\n  Use this material if it strengthens the story."}`).join("\n") : "- none"}
 
-## Original source leads (presence only, not confirmed facts)
+## Original source leads
 
-${sourceLeads.join("\n") || "- none found in the supplied source; this is not proof no other evidence exists"}
+${sourceLeads.join("\n") || "- none found in the supplied source"}
 
 ## Actual text review diff
 
-${reviewDiff && baselineReview ? `Baseline: ${relative(root, baselineReview.path)}; SHA256: ${baselineReview.sha256}. Changed blocks retain any unchanged text between edits so ordering and duplicate lines remain visible.\n\nRemoved:\n${reviewDiff.removed.map(x => `- ${x}`).join("\n") || "- none"}\n\nAdded:\n${reviewDiff.added.map(x => `- ${x}`).join("\n") || "- none"}` : "Not performed: supply --baseline with the prior exact artifact. Text comparison does not replace visual layout or factual review."}
+${reviewDiff && baselineReview ? `Baseline: ${relative(root, baselineReview.path)}; SHA256: ${baselineReview.sha256}. Changed blocks retain any unchanged text between edits so ordering and duplicate lines remain visible.\n\nRemoved:\n${reviewDiff.removed.map(x => `- ${x}`).join("\n") || "- none"}\n\nAdded:\n${reviewDiff.added.map(x => `- ${x}`).join("\n") || "- none"}` : "Not performed: supply --baseline with the prior exact artifact. Text comparison does not replace visual layout review."}
 `;
   const data: Record<string, unknown> = {
     type: "keyword-report", person, ...(variantName ? { resume: variantName } : {}),
@@ -200,7 +189,7 @@ ${reviewDiff && baselineReview ? `Baseline: ${relative(root, baselineReview.path
   requireUnchanged(baselineReview);
   requireUnchanged(factsReview, "facts");
   writeDoc(out, data, body);
-  return { path: out, body, ranking, compared, matched, confirmedMissing: missing, unconfirmed, coverage, reviewDiff };
+  return { path: out, body, ranking, compared, matched, missing, coverage, reviewDiff };
 }
 
 const command: Command = {

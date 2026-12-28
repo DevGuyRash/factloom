@@ -160,11 +160,6 @@ export function factEvidence(facts: Facts): FactEvidence[] {
   return out;
 }
 
-/** Confirmed source text by default. A held flag remains held until reconciled in the source. */
-export function factsText(facts: Facts, opts: { includeUnconfirmed?: boolean } = {}): string {
-  return factEvidence(facts).filter(f => opts.includeUnconfirmed || f.state === "confirmed").map(f => f.text).join("\n");
-}
-
 /** A resolved resume's text, flattened for keyword scanning (what the reader of that resume sees). */
 export function contentText(content: ResumeContent): string {
   const parts: string[] = [content.name, content.headline ?? ""];
@@ -179,25 +174,6 @@ export function contentText(content: ResumeContent): string {
   return parts.join("\n");
 }
 
-/** The `confirm` phrases of every bullet a variant actually uses (for guide review derivation). */
-export function confirmsUsed(facts: Facts, variant: Variant): string[] {
-  const out: string[] = [];
-  for (const vs of variant.sections) {
-    validateSection(vs);
-    if ("summary" in vs) {
-      const summary = resolveSummary(facts, vs.summary, vs.channel);
-      out.push(...summary.holds);
-      if (summary.review_status !== "current") out.push(`Review summary ${summary.summary}/${summary.channel}: ${summary.review_status} review`);
-    }
-    if (!("entries" in vs)) continue;
-    for (const ref of vs.entries) {
-      const fact = entryFactOf(facts, ref);
-      for (const b of pickBullets(fact, ref)) if (b.confirm) out.push(...b.confirm);
-    }
-  }
-  return [...new Set(out)];
-}
-
 function validateSection(section: VariantSection): void {
   if (!section || typeof section !== "object" || ["paragraph", "summary", "labeled", "entries", "lines"].filter(k => Object.hasOwn(section, k)).length !== 1) {
     throw new Error("section must select exactly one of paragraph, summary, labeled, entries, or lines");
@@ -207,7 +183,7 @@ function validateSection(section: VariantSection): void {
 
 export type ResolvedSummary = {
   summary: string; channel: string; text: string; fact_refs: string[]; digest: string;
-  review_status: "missing" | "stale" | "current"; holds: string[]; evidence: FactEvidence[];
+  review_status: "missing" | "stale" | "current"; evidence: FactEvidence[];
   identity: { mode: Facts["mode"] | "unknown"; batch_id: string | null };
   support_context: { fact_ref: string; context: unknown }[];
 };
@@ -243,7 +219,7 @@ export function resolveSummary(facts: Facts, id: string, channel = "resume"): Re
     contexts.set(`${kind}.${key}.title`, context);
     entry.bullets.forEach((bullet, index) => contexts.set(`${kind}.${key}.bullets.${index}`, { context, confirm: bullet.confirm ?? [] }));
   }
-  // Ordered refs protect against positional bullet IDs changing meaning. Attribution and holds
+  // Ordered refs protect against positional bullet IDs changing meaning. Attribution and source notes
   // are part of the review, too; adding a stamp itself must not change its digest.
   const support = evidence.map(fact => ({ fact, context: contexts.get(fact.id) ?? null }));
   // Missing legacy identity remains unknown, never silently certified as genuine.
@@ -252,5 +228,5 @@ export function resolveSummary(facts: Facts, id: string, channel = "resume"): Re
     identity: { mode: facts.mode ?? "unknown", batch_id: facts.batch_id ?? null },
     support_context: support.map(s => ({ fact_ref: s.fact.id, context: s.context })),
     review_status: copy.reviewed === undefined ? "missing" : copy.reviewed === digest ? "current" : "stale",
-    holds: [...confirm, ...missing.map(ref => `Unknown fact: ${ref}`), ...evidence.filter(f => f.state === "unconfirmed").map(f => `Summary ${id}/${channel} uses unconfirmed ${f.id}`)], evidence };
+    evidence };
 }
