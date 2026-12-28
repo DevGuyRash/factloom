@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { verifyFixtureApplication } from "./helpers/fixture.ts";
-import { lapse, offered, PERSON, search, set, setups, start, work } from "./helpers/setups.ts";
+import { answer, find, lapse, offered, PERSON, search, set, setups, start, work } from "./helpers/setups.ts";
 
 test("agents on different sites run their own searches, and what one starts it finishes, wherever the form is", setups((ctx) => {
   const { as } = ctx;
@@ -156,4 +156,32 @@ test("a rejected action cannot transfer a draft or a submitted record to another
   assert.equal(record(), sent);
   assert.match(as("blue", ["app", "submit", dir], 1).err, /already submitted/);
   assert.equal(record(), sent);
+}));
+
+test("how often runs start and how much agents settle are asked before anyone leaves them to it, and one agent can have its own schedule", setups(({ as }) => {
+  const open = (worker: string) => as(worker, ["onboarding"]).out;
+  for (const id of ["prefs.run-schedule", "prefs.autonomy"]) assert.match(open("chrome"), new RegExp(`${id.replace(".", "\\.")}\\b`), id);
+  answer(as, "prefs.run-schedule", "Every 15 minutes, with the app's own model and effort");
+  answer(as, "prefs.autonomy", "Full");
+  set(as, "brave", "--browser", "Brave, the profile signed in as Pat", "--answer", "prefs.run-schedule=Every 30 minutes, high effort");
+  assert.match(find(as, "chrome", "prefs.run-schedule"), /Every 15 minutes/);
+  assert.match(find(as, "brave", "prefs.run-schedule"), /Every 30 minutes, high effort/);
+  assert.match(find(as, "brave", "prefs.autonomy"), /Full/, "what a setup does not change is everyone's");
+  // Both are started for the same person at once, each from its own prompt and in its own browser.
+  for (const worker of ["chrome", "brave"]) {
+    assert.match(as(null, ["template", "batch-prompt", "--set", `worker=${worker}`]).out, new RegExp(`as worker \`${worker}\`: apply only in that worker's browser`));
+    as(worker, ["run", "start"]);
+  }
+  for (const worker of ["chrome", "brave"]) assert.match(as(worker, ["run", "start"], 1).err, /a run log is still open[\s\S]*end this activation without changes/, "the next start finds this worker's batch still going");
+}));
+
+test("a worked-out answer that waits for the person holds its application until they give it, also when they agree", setups((ctx) => {
+  const { as } = ctx;
+  as(null, ["run", "start"]);
+  const dir = start(ctx, "", "Acme");
+  as(null, ["app", "hold", dir, "--reason", "Years with Rust: proposed 3, from two dated projects", "--tried", "worked it out from the evidence", "--kind", "answer", "--waits", "experience.years.rust"]);
+  assert.doesNotMatch(work(as, null), /Acme/);
+  assert.doesNotMatch(find(as, null, "experience.years.rust"), /answer: 3/, "a proposal is nobody's answer yet");
+  answer(as, "experience.years.rust", "3");
+  assert.match(work(as, null), /Acme/);
 }));

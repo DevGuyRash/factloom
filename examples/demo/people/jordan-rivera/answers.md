@@ -12,6 +12,16 @@ Answers kept across sessions, keyed by the ids in the onboarding catalog. Sessio
 - Policy: confirm
 - Confirmed: 2026-09-01
 
+### prefs.run-schedule
+- Answer: Only when asked, with the app's own model and reasoning effort
+- Policy: confirm
+- Confirmed: 2026-09-01
+
+### prefs.autonomy
+- Answer: Full
+- Policy: confirm
+- Confirmed: 2026-09-01
+
 ### prefs.schedule
 - Answer: 30 to 40 hours a week, Monday to Friday, 8 a.m. to 6 p.m. Mountain; no shifts or on-call
 - Policy: confirm

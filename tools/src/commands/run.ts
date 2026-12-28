@@ -1,7 +1,10 @@
 import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
-import { rel, resolvePerson, stamp } from "../lib/repo.ts";
-import { activationBrief, lastActivity, restUntil } from "../lib/brief.ts";
+import { peek } from "../lib/frontmatter.ts";
+import { findOne, rel, resolvePerson, stamp } from "../lib/repo.ts";
+import { answerLookup } from "../lib/holds.ts";
+import { loadAnswers, loadKeptAnswers, sessionAnswersPath } from "../lib/catalog.ts";
+import { activationBrief, clock, lastActivity, restUntil } from "../lib/brief.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { batchCounts, currentBatch } from "../lib/batch.ts";
 import { endRun, logEvent, logWorker, notePause, tryStartRun, workerOf } from "../lib/runlog.ts";
@@ -20,22 +23,34 @@ function usedFlag(value: string | undefined): number | undefined {
   return n;
 }
 
+const SCHEDULE = "prefs.run-schedule";
+const ENDED = `Their run is over until they ask for it again: record that for every worker (onboarding answer ${SCHEDULE} "Stopped at the usage limit; was <what it said>", without --worker), and remove every schedule that starts batches for them, since all of them share the allowance.`;
+
+/** Why no batch may start at all: applying is off in the person's profile, or they stopped the run or this worker's part of it. */
+function stopped(person: string, worker: string | undefined): string | null {
+  const profile = findOne(person, "profile");
+  if (profile && peek(profile)?.apply === "disabled") return "their profile turns applying off (apply: disabled)";
+  const everyone = loadAnswers(sessionAnswersPath(person)).get(SCHEDULE)?.answer || loadKeptAnswers(person).get(SCHEDULE)?.answer;
+  const said = [everyone, answerLookup(person, undefined, worker)(SCHEDULE)?.answer].find((x) => /^stop(?:ped)?\b/i.test(x?.trim() ?? ""));
+  return said ? `the run is stopped until they ask for it again (${SCHEDULE}: ${said.trim()})` : null;
+}
+
 /**
- * Tracks one batch of one worker (an agent in one browser): `start` opens its run log unless the person's usage limit
- * is reached, `log` appends a timestamped line and bumps its counts, `end` closes it and sums the batch up. Workers
+ * Tracks one batch of one worker (an agent in one browser): `start` opens its run log unless the person's answers
+ * keep it from working now, `log` appends a timestamped line and bumps its counts, `end` closes it and sums the batch up. Workers
  * applying for the same person keep separate logs.
  */
 const command: Command = {
   name: "run",
   summary: "Track a work session in a run log: start, log an event, end",
   usage: [
-    "resumes run start [--used <percent>] [--takeover] [--retry-now] [--worker w] [--person p]",
+    "resumes run start [--used <percent>] [--hours-ok] [--takeover] [--retry-now] [--worker w] [--person p]",
     'resumes run log --kind note|error|applied|held|skipped "message" [--capability <name>] [--worker w] [--person p]',
     "resumes run end [--used <percent>] [--worker w] [--person p]",
   ].join("\n       "),
   run(argv) {
     const [sub, ...rest] = argv;
-    const a = parseArgs(rest, ["takeover", "retry-now"]);
+    const a = parseArgs(rest, ["takeover", "retry-now", "hours-ok"]);
     const person = resolvePerson(flag(a, "person"));
     const worker = workerOf(flag(a, "worker"));
 
@@ -43,10 +58,21 @@ const command: Command = {
       const cfg = loadPipelineConfig();
       const minutes = cfg.run_active_minutes;
       requirePrivate(loadWorker(person, worker));
+      const off = stopped(person, worker);
+      if (off) {
+        console.error(`stopped: ${off}. Start no batch. Remove the schedule that started this one, if one did, and end quietly.`);
+        return 1;
+      }
       const usage = checkUsage(person, usedFlag(flag(a, "used")));
       if (usage.pause) {
         const first = notePause(person, usage.pause, undefined, worker);
-        console.error(`paused: ${usage.pause}. Start no batch and change nothing. ${first ? "Tell the person this once, then end." : "They were told already: end quietly."} (prefs.usage-limit)`);
+        console.error(`paused: ${usage.pause}. Start no batch${usage.spent ? `. ${ENDED}` : " and change nothing."} ${first ? `Tell the person this once${usage.spent ? ", and that asking for the run again starts it again" : ""}, then end.` : "They were told already: end quietly."} (prefs.usage-limit)`);
+        return 1;
+      }
+      // Hours are in the person's words, so the agent reads them, before anything is opened or changed.
+      const free = answerLookup(person, undefined, worker)("prefs.active-hours")?.answer;
+      if (!has(a, "hours-ok") && free && !/^(?:any(?: hour)?|none|no)\.?$/i.test(free.trim())) {
+        console.error(`not started yet: asked for hours when agents should not work, they said "${free}" (prefs.active-hours), and it is ${clock(new Date())} here. When that leaves this hour to work in, repeat this command with --hours-ok. Otherwise start no batch, change nothing, and end quietly.`);
         return 1;
       }
       let brief = "", expired: string | null = null;
@@ -106,7 +132,7 @@ const command: Command = {
     if (sub === "end") {
       const owner = logWorker(person, worker);
       const batch = currentBatch(person, owner);
-      const { allowances } = checkUsage(person, usedFlag(flag(a, "used")));
+      const { allowances, pause, spent, unchecked } = checkUsage(person, usedFlag(flag(a, "used")));
       if (batch) logEvent(person, "note", `batch ended: ${batchCounts(batch)}${allowances.length ? `; allowance used ${formatAllowances(allowances)}` : ""}`, undefined, owner);
       const path = endRun(person, undefined, owner);
       if (!path) {
@@ -122,6 +148,16 @@ const command: Command = {
         left = worklist(person, { worker: owner, all: true }).items.length;
         rest = restUntil(person, owner);
       } catch { /* the log is closed either way; an unreadable queue or record is the next start's to report */ }
+      if (pause) {
+        console.error(`${pause} (prefs.usage-limit). ${spent ? `${ENDED} Tell the person.` : "The next batch is tomorrow's."}`);
+        return 0;
+      }
+      const off = stopped(person, owner);
+      if (off) {
+        console.error(`${off}. Start no other batch, and remove the schedule that starts them, if there is one.`);
+        return 0;
+      }
+      if (unchecked) console.error(`${unchecked} If it is reached now: ${ENDED}`);
       if (left) console.error(`left for the next batch: ${left} to work. Start it in a fresh conversation (the skill's "Batches"); the run goes on until the person stops it or its bound is reached.`);
       if (rest) console.error(`nothing is left to work: the next batch is worth starting after ${stamp(rest)}`);
       return 0;
