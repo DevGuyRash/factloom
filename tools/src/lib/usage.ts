@@ -73,7 +73,8 @@ export function dayFull(person: string, root = repoRoot(), except?: string): num
   return perDay !== undefined && sentToday(person, root).filter((app) => app.name !== except).length >= perDay ? perDay : null;
 }
 
-export type UsageCheck = { allowances: Allowance[]; pause: string | null; unchecked: string | null };
+/** `spent`: the share of the allowance the person gave is used, which ends their run until they ask for it again. */
+export type UsageCheck = { allowances: Allowance[]; pause: string | null; spent: boolean; unchecked: string | null };
 
 /** Whether the person's limit leaves room for another batch. `used` is what the agent sees in its host, when it can. */
 export function checkUsage(person: string, used: number | undefined, root = repoRoot()): UsageCheck {
@@ -81,11 +82,11 @@ export function checkUsage(person: string, used: number | undefined, root = repo
   const said = answerLookup(person, root)("prefs.usage-limit")?.answer, limit = parseUsageLimit(said);
   const over = limit.percent === undefined ? undefined : allowances.filter((a) => a.used >= limit.percent!).sort((a, b) => (b.resets ?? Infinity) - (a.resets ?? Infinity))[0];
   const full = dayFull(person, root);
-  const pause = over ? `${over.used}% of the allowance is used and their limit is ${limit.percent}%; ${over.resets ? `it starts over at ${stamp(new Date(over.resets))}` : "go on when it starts over, or when they raise the limit"}`
+  const pause = over ? `${over.used}% of the allowance is used and their limit is ${limit.percent}%; ${over.resets ? `it starts over at ${stamp(new Date(over.resets))}` : "this host does not show when it starts over"}`
     : full !== null ? `their limit of ${full} applications a day is reached; go on tomorrow` : null;
   const unchecked = unclearLimit(said) ?? (limit.percent !== undefined && !allowances.length
-    ? `their usage limit of ${limit.percent}% can't be checked: this host shows commands no usage. Pass --used <percent> when you can see it; otherwise tell them once that the limit is not enforced here.` : null);
-  return { allowances, pause, unchecked };
+    ? `their usage limit of ${limit.percent}% can't be checked: this host shows commands no usage. When you can see it, pass it to every \`run start\` and \`run end\` (--used <percent>); otherwise tell them once that the limit is not enforced here.` : null);
+  return { allowances, pause, spent: over !== undefined, unchecked };
 }
 
 export const formatAllowances = (list: Allowance[]) => list.map((a) => `${a.used}%`).join(" and ");
