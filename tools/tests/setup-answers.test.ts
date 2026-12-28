@@ -193,6 +193,18 @@ test("answers an agent made up under earlier rules are asked again, and what the
   fx.write(`${PERSON}/answers.md`, saved);
   const open = () => as(null, ["onboarding"]).out.split("other open core questions")[0];
   assert.match(open(), /open essential questions[\s\S]*experience\.years-total/, "it settles nothing, also before a session starts");
+  // Forms are filled from `find`, and a hold comes back once its question is answered: neither goes by what nobody gave.
+  assert.match(find(as, null, "experience.years.rust"), /no answer yet/);
+  assert.match(find(as, null, "experience.years.sql"), /answer: 4/);
+  as(null, ["onboarding", "start"]);
+  fx.write(`${PERSON}/answers.md`, `${saved}### experience.years.rust\n- Answer: 6\n- Policy: auto\n- Notes: generated from the selected story\n`);
+  assert.match(find(as, null, "experience.years.rust"), /no answer yet/, "nor does one saved that way");
+  fx.write(`${PERSON}/session.local.md`, session("### experience.years-total\n- Answer: 14\n- Policy: auto\n"));
+  as(null, ["onboarding", "answer", "experience.years.rust", "6"]);
+  assert.match(find(as, null, "experience.years.rust"), /answer: 6/, "the same figure counts once it is the person's");
+  assert.doesNotMatch(read("session.local.md").split("### experience.years.rust")[1].split("###")[0], /generated/);
+  fx.write(`${PERSON}/answers.md`, saved);
+  fx.write(`${PERSON}/session.local.md`, session("### experience.years-total\n- Answer: 14\n- Policy: auto\n"));
   assert.match(as(null, ["onboarding", "start"]).out, /the person never gave these answers: (?=.*experience\.years-total)(?=.*experience\.years\.rust)(?!.*experience\.years\.sql)(?!.*prefs\.travel)/);
   assert.doesNotMatch(read("session.local.md"), /Answer: 14|Answer: 6\n/);
   assert.match(read("session.local.md"), /experience\.years\.sql\n- Answer: 4[\s\S]*prefs\.travel\n- Answer: Up to 10%|prefs\.travel\n- Answer: Up to 10%[\s\S]*experience\.years\.sql\n- Answer: 4/);

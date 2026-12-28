@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { CATALOG_ID, DEFAULT_SOURCE, addCustomEntry, answerPolicy, catalogEntry, defaultsInEffect, formatAnswer, loadAnswers, loadCatalog, loadKeptAnswers, loadPrivateAnswers, madeUp, openCoreQuestions, privateAnswerApplies, privateAnswersPath, savedAnswersPath, sessionAnswersPath, sessionHeader, type Answer, type CatalogEntry, type Policy } from "../lib/catalog.ts";
+import { CATALOG_ID, DEFAULT_SOURCE, addCustomEntry, answerPolicy, asGiven, catalogEntry, defaultsInEffect, formatAnswer, loadAnswers, loadCatalog, loadKeptAnswers, loadPrivateAnswers, loadSessionAnswers, openCoreQuestions, privateAnswerApplies, privateAnswersPath, savedAnswersPath, sessionAnswersPath, sessionHeader, type Answer, type CatalogEntry, type Policy } from "../lib/catalog.ts";
 import type { Command } from "../lib/command.ts";
 import { findCredentials } from "./credentials.ts";
 import { peek } from "../lib/frontmatter.ts";
@@ -55,19 +55,18 @@ export function writeSessionAnswers(person: string, fresh = false): { count: num
     const saved = loadKeptAnswers(person);
     // The last session's answers carry over: the person gave them, and they stand until changed. A saved
     // answer confirmed after that session is newer and wins. --fresh starts from the saved answers alone.
-    const previous = fresh || !existsSync(sessionPath) ? new Map<string, Answer>() : loadAnswers(sessionPath);
+    const previous = fresh || !existsSync(sessionPath) ? new Map<string, Answer>() : loadSessionAnswers(person);
     const previousDate = existsSync(sessionPath) ? String(peek(sessionPath)?.session ?? "") : "";
-    const merged = new Map<string, Answer>(), reopened = new Set<string>();
-    const stands = (x: Answer, kept?: Answer) => !madeUp(x, answerPolicy(catalog, x.id), kept) || (reopened.add(x.id), false);
+    const merged = new Map<string, Answer>();
     // Notes (per-employer exceptions, wording for free-text fields) travel with their answers.
-    for (const x of saved.values()) if (x.answer && stands(x)) merged.set(x.id, { id: x.id, answer: x.answer, grants: x.grants, local: x.local, policy: x.policy, notes: x.notes, source: x.source, phrasings: x.phrasings });
+    for (const x of saved.values()) if (x.answer) merged.set(x.id, { id: x.id, answer: x.answer, grants: x.grants, local: x.local, policy: x.policy, notes: x.notes, source: x.source, phrasings: x.phrasings });
     let carried = 0;
     for (const x of previous.values()) {
       // A default is the catalog's, not the person's: it is written fresh below, so a changed default takes effect.
       if (!x.answer || x.source === DEFAULT_SOURCE) continue;
       const s = saved.get(x.id);
       const newerSaved = s?.confirmed && previousDate && s.confirmed > previousDate;
-      if (newerSaved || !stands(x, s)) continue;
+      if (newerSaved) continue;
       if (s?.answer !== x.answer) carried++;
       merged.set(x.id, { id: x.id, answer: x.answer, grants: x.grants, local: x.local ?? s?.local, policy: x.policy, notes: x.notes ?? (s?.answer === x.answer ? s.notes : undefined), source: x.source, phrasings: unionPhrasings(x.phrasings, s?.phrasings) });
     }
@@ -79,17 +78,17 @@ export function writeSessionAnswers(person: string, fresh = false): { count: num
     }
     const entries = [...merged.values()].map(formatAnswer);
     writeFileSync(sessionPath, `${sessionHeader(person)}\n${entries.join("\n\n")}${entries.length ? "\n" : ""}`);
-    const unconfirmed = [...saved.values()].filter((x) => x.answer && !x.confirmed).length;
+    const unconfirmed = [...saved.values()].filter((x) => x.madeUp || (x.answer && !x.confirmed)).length;
     const noted = [...merged.values()].filter((x) => x.notes).map((x) => x.id);
-    return { count: entries.length, carried, unconfirmed, reopened: [...reopened].filter((id) => !merged.has(id) || merged.get(id)!.source === DEFAULT_SOURCE), noted, defaulted };
+    return { count: entries.length, carried, unconfirmed, reopened: [...new Set([...saved.values(), ...previous.values()].filter((x) => x.madeUp).map((x) => x.id))].filter((id) => !merged.has(id) || merged.get(id)!.source === DEFAULT_SOURCE), noted, defaulted };
   });
 }
 
 /** Keeps how a form worded a question with the answer already there, so the next form's wording finds it; the answer stays as it is. */
 function keepWording(person: string, id: string, seen: string): number {
   return withAnswersLock(person, () => {
-    const path = sessionAnswersPath(person), current = loadAnswers(path).get(id) ?? loadKeptAnswers(person).get(id);
-    if (!current?.answer) {
+    const path = sessionAnswersPath(person), current = [loadSessionAnswers(person).get(id), loadKeptAnswers(person).get(id)].find((x) => x?.answer);
+    if (!current) {
       console.error(`${id} has no answer to keep this wording with: onboarding answer ${id} "<answer>" --seen "${seen}"`);
       return 1;
     }
@@ -137,7 +136,7 @@ const command: Command = {
       const given = a._.slice(1), questions = given.length > 1 && (given.some((q) => /\s/.test(q.trim())) || given.every((q) => /^\p{Lu}/u.test(q))) ? given : [given.join(" ")];
       if (!questions[0]) throw new Error('onboarding find needs "<question as asked>"');
       const worker = workerOf(flag(a, "worker")), own = loadWorker(person, worker), hidden = own?.data.private ?? [];
-      const session = sessionAnswers(person, undefined, worker), saved = loadAnswers(savedPath), { answers: kept, privateIds } = privateState;
+      const session = sessionAnswers(person, undefined, worker), saved = loadAnswers(savedPath), { answers: kept, privateIds } = privateState, inKeeping = loadKeptAnswers(person);
       const words = (s: string) => s.replace(/[._<>-]/g, " ");
       // Every wording a form used that an answer already settled counts, so the next form's wording finds the same answer.
       const phrasings = (id: string) => [session.get(id), saved.get(id), kept.get(id)?.record].flatMap((record) => record?.phrasings ?? []);
@@ -166,10 +165,10 @@ const command: Command = {
         for (const { e, s } of exact.length ? exact : clear ?? ranked) {
           const current = session.get(e.id), ordinary = saved.get(e.id), local = kept.get(e.id);
           const usePrivate = privateAnswerApplies(local, ordinary);
-          const record = current ?? (usePrivate ? local.record : ordinary), answer = record?.answer;
+          const record = current?.answer ? current : inKeeping.get(e.id), answer = record?.answer;
           // A carried private answer remains private even if the catalog or its original file changes.
           const shown = answer && (e.local || record?.local || privateIds.has(e.id))
-            ? `answered (private; read it from ${rel(own && hidden.includes(e.id) ? own.privatePath : current ? sessionPath : usePrivate ? local.path : savedPath)})`
+            ? `answered (private; read it from ${rel(own && hidden.includes(e.id) ? own.privatePath : current?.answer ? sessionPath : usePrivate ? local.path : savedPath)})`
             : answer ? `answer: ${answer}` : e.default ? `no answer yet; the default applies: ${e.default}` : "no answer yet";
           console.log(`${e.id} (${e.policy}, match ${s.toFixed(2)}): ${shown}\n  ask: ${e.ask}`);
         }
@@ -232,8 +231,8 @@ const command: Command = {
       const { notes, keepPrivate } = withAnswersLock(person, () => {
         // Notes stay with an answer until replaced (--notes "<text>") or cleared (--notes "").
         const kept = loadPrivateAnswers(person), local = kept.answers.get(id), saved = loadAnswers(savedPath), ordinary = saved.get(id);
-        const privatePrev = privateAnswerApplies(local, ordinary) ? local.record : undefined;
-        const sessionPrev = loadAnswers(sessionPath).get(id), savedPrev = privatePrev ?? ordinary;
+        const privatePrev = privateAnswerApplies(local, ordinary) ? asGiven(catalog, local.record) : undefined;
+        const sessionPrev = loadSessionAnswers(person).get(id), savedPrev = privatePrev ?? (ordinary && asGiven(catalog, ordinary));
         const keepPrivate = !!(entry?.local || kept.privateIds.has(id) || sessionPrev?.local || savedPrev?.local);
         if (keepPrivate && has(a, "save") && !existsSync(privatePath)) {
           // Creating the canonical store changes which legacy entries can supply an answer. Never let

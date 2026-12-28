@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { answerPolicy, catalogEntry, loadAnswers, loadCatalog, loadKeptAnswers, sessionAnswersPath, type Answer } from "./catalog.ts";
+import { answerPolicy, catalogEntry, loadCatalog, loadKeptAnswers, loadSessionAnswers, type Answer } from "./catalog.ts";
 import { readDoc, writeDoc } from "./frontmatter.ts";
 import { personDir, rel, repoRoot, today } from "./repo.ts";
 import { hostOf } from "./scam.ts";
@@ -72,7 +72,7 @@ export function setWorker(person: string, worker: string, change: WorkerChange, 
   const active = activeVariants(person, root), unknown = (change.resumes ?? []).filter((v) => !active.includes(v));
   if (unknown.length) throw new Error(`no active resume ${unknown.join(", ")} (active: ${active.join(", ") || "none"})`);
   const catalog = new Map(loadCatalog(root).map((e) => [e.id, e]));
-  const session = loadAnswers(sessionAnswersPath(person, root)), kept = loadKeptAnswers(person, root);
+  const session = loadSessionAnswers(person, root), kept = loadKeptAnswers(person, root);
   const before = loadWorker(person, worker, root);
   const own: Own = { answers: { ...before?.own.answers }, also: { ...before?.own.also } }, secret = new Set(before?.data.private);
   for (const { id, text, adds } of change.answers ?? []) {
@@ -233,7 +233,7 @@ export function removeWorker(person: string, worker: string, root = repoRoot()):
 
 /** This session's answers as they hold for a worker: its own ones ahead of the shared ones, or beside them. `whole`: not without its private ones. */
 export function sessionAnswers(person: string, root = repoRoot(), worker: string | undefined = workerOf(), whole = true): Map<string, Answer> {
-  const answers = loadAnswers(sessionAnswersPath(person, root)), w = loadWorker(person, worker, root);
+  const answers = loadSessionAnswers(person, root), w = loadWorker(person, worker, root);
   if (!w) return answers;
   if (whole) requirePrivate(w);
   const catalog = new Map(loadCatalog(root).map((e) => [e.id, e]));

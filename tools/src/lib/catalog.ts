@@ -16,7 +16,7 @@ export type Policy = (typeof POLICIES)[number];
 export type CatalogEntry = { id: string; core: boolean; essential: boolean; section: string; ask: string; seenAs?: string; shape?: string; policy: Policy; local: boolean; default?: string };
 /** `phrasings`: the questions as forms worded them that this answer settled, so `onboarding find` matches the next one. */
 /** `grants`: for a question that asks for leave (`holds.ts` lists them), whether the answer lets the agent go ahead. */
-export type Answer = { id: string; local?: true; grants?: boolean; answer: string; policy: Policy; confirmed?: string; notes?: string; source?: string; phrasings?: string[] };
+export type Answer = { id: string; local?: true; grants?: boolean; answer: string; policy: Policy; confirmed?: string; notes?: string; source?: string; phrasings?: string[]; /** Read as blank: what was on file came from an agent, not the person. Never written. */ madeUp?: true };
 
 const field = (block: string, name: string) => block.match(new RegExp(`^- ${name}:[ \\t]*(.*)$`, "m"))?.[1].trim();
 
@@ -47,9 +47,18 @@ export const answerPolicy = (catalog: ReadonlyMap<string, CatalogEntry>, id: str
  * An answer the person never gave: one marked as generated, or a career answer let through as automatic where its
  * question is one to confirm. Earlier rules had agents write such answers, and they must not outlive those rules.
  */
-export const madeUp = (x: Answer, policy: Policy, kept?: Answer): boolean =>
+const madeUp = (x: Answer, policy: Policy, kept?: Answer): boolean =>
   !(x.confirmed || (kept?.confirmed && kept.answer === x.answer)) &&
   (/\bgenerated\b/i.test(`${x.source ?? ""} ${x.notes ?? ""}`) || (x.policy === "auto" && policy !== "auto" && isCareerQuestion(x.id)));
+
+/** An answer as the person gave it. One they never gave reads as blank, so its question is open again; its wordings and its privacy stay. */
+export const asGiven = (catalog: ReadonlyMap<string, CatalogEntry>, x: Answer, kept?: Answer): Answer =>
+  x.answer && madeUp(x, answerPolicy(catalog, x.id), kept) ? { id: x.id, answer: "", policy: answerPolicy(catalog, x.id), local: x.local, phrasings: x.phrasings, madeUp: true } : x;
+
+function allAsGiven(answers: Map<string, Answer>, root: string, kept = answers): Map<string, Answer> {
+  const catalog = new Map(loadCatalog(root).map((e) => [e.id, e]));
+  return new Map([...answers].map(([id, x]) => [id, asGiven(catalog, x, kept.get(id))]));
+}
 
 /**
  * Adds a question met during a run to this repository's catalog additions, worded for any employer, so later forms
@@ -205,8 +214,7 @@ export function loadPrivateAnswers(person: string, root = repoRoot()) {
   return { answers, privateIds, firstSaveReview };
 }
 
-/** Answers the person chose to keep: the committed answers file, plus the private ones kept out of git. */
-export function loadKeptAnswers(person: string, root = repoRoot()): Map<string, Answer> {
+function keptAnswers(person: string, root = repoRoot()): Map<string, Answer> {
   const kept = loadPrivateAnswers(person, root), answers = loadAnswers(savedAnswersPath(person, root));
   for (const [id, local] of kept.answers) if (privateAnswerApplies(local, answers.get(id))) answers.set(id, local.record);
   for (const id of kept.privateIds) {
@@ -216,18 +224,23 @@ export function loadKeptAnswers(person: string, root = repoRoot()): Map<string, 
   return answers;
 }
 
+/** Answers the person chose to keep: the committed answers file, plus the private ones kept out of git. */
+export const loadKeptAnswers = (person: string, root = repoRoot()): Map<string, Answer> => allAsGiven(keptAnswers(person, root), root);
+/** This session's answers, shared by every worker (`sessionAnswers` in workers.ts adds a worker's own). */
+export const loadSessionAnswers = (person: string, root = repoRoot()): Map<string, Answer> => allAsGiven(loadAnswers(sessionAnswersPath(person, root)), root, keptAnswers(person, root));
+
 export function loadAnswers(path: string): Map<string, Answer> {
   return existsSync(path) ? parseAnswers(parse(readFileSync(path, "utf8")).body) : new Map();
 }
 
 /** Whether the person has given an answer of their own: this session's (a default carried there is not one), or a confirmed saved one. */
-function answeredByPerson({ id, policy }: CatalogEntry, session: Map<string, Answer>, saved: Map<string, Answer>): boolean {
+function answeredByPerson({ id }: CatalogEntry, session: Map<string, Answer>, saved: Map<string, Answer>): boolean {
   const s = session.get(id), kept = saved.get(id);
-  return !!(s?.answer && s.source !== DEFAULT_SOURCE && !madeUp(s, policy, kept)) || !!(kept?.answer && kept.confirmed);
+  return !!(s?.answer && s.source !== DEFAULT_SOURCE) || !!(kept?.answer && kept.confirmed);
 }
 
 /** Core catalog questions (essential ones included) that neither the saved answers nor this session's (or a worker's, when given) settle; an entry with a default is settled by it. */
-export function openCoreQuestions(person: string, root = repoRoot(), session = loadAnswers(sessionAnswersPath(person, root))): CatalogEntry[] {
+export function openCoreQuestions(person: string, root = repoRoot(), session = loadSessionAnswers(person, root)): CatalogEntry[] {
   const saved = loadKeptAnswers(person, root);
   return loadCatalog(root).filter((e) => e.core && !e.default && !answeredByPerson(e, session, saved));
 }
@@ -236,7 +249,7 @@ export function openCoreQuestions(person: string, root = repoRoot(), session = l
 export const DEFAULT_SOURCE = "catalog default";
 
 /** Entries whose default is in effect: the person has not answered them, so their default answers forms and steps. */
-export function defaultsInEffect(person: string, root = repoRoot(), session = loadAnswers(sessionAnswersPath(person, root))): CatalogEntry[] {
+export function defaultsInEffect(person: string, root = repoRoot(), session = loadSessionAnswers(person, root)): CatalogEntry[] {
   const saved = loadKeptAnswers(person, root);
   return loadCatalog(root).filter((e) => e.default && !answeredByPerson(e, session, saved));
 }
