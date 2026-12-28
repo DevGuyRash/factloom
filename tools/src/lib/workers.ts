@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { catalogEntry, loadAnswers, loadCatalog, loadKeptAnswers, sessionAnswersPath, type Answer } from "./catalog.ts";
+import { answerPolicy, catalogEntry, loadAnswers, loadCatalog, loadKeptAnswers, sessionAnswersPath, type Answer } from "./catalog.ts";
 import { readDoc, writeDoc } from "./frontmatter.ts";
 import { personDir, rel, repoRoot, today } from "./repo.ts";
 import { hostOf } from "./scam.ts";
@@ -236,13 +236,14 @@ export function sessionAnswers(person: string, root = repoRoot(), worker: string
   const answers = loadAnswers(sessionAnswersPath(person, root)), w = loadWorker(person, worker, root);
   if (!w) return answers;
   if (whole) requirePrivate(w);
+  const catalog = new Map(loadCatalog(root).map((e) => [e.id, e]));
   const put = (id: string, answer: string, base: Answer | undefined) =>
-    answers.set(id, { ...(base ?? { id, policy: "confirm" }), answer, source: `worker ${worker}`, ...(w.data.private?.includes(id) ? { local: true } : {}) } as Answer);
+    answers.set(id, { ...(base ?? { id, policy: answerPolicy(catalog, id) }), answer, source: `worker ${worker}`, ...(w.data.private?.includes(id) ? { local: true } : {}) });
   for (const [id, answer] of Object.entries(w.own.answers)) put(id, String(answer), answers.get(id));
   if (Object.keys(w.own.also).length) {
-    const kept = loadKeptAnswers(person, root), catalog = new Map(loadCatalog(root).map((e) => [e.id, e.default]));
+    const kept = loadKeptAnswers(person, root);
     for (const [id, more] of Object.entries(w.own.also)) {
-      const base = [answers.get(id), kept.get(id)].find((a) => a?.answer), shared = base?.answer ?? catalog.get(id);
+      const base = [answers.get(id), kept.get(id)].find((a) => a?.answer), shared = base?.answer ?? catalogEntry(catalog, id)?.default;
       put(id, shared ? `${shared}; and for this worker: ${more}` : String(more), base);
     }
   }

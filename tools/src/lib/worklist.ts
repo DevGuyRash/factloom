@@ -133,7 +133,7 @@ export const takeOver = (dir: string) => `it was ruled out for another worker's 
  * Puts a skipped or held application back to drafted, with the reason; one that was sent goes back to submitted. With
  * `keepHold`, what it was held for and its deadline stay until its next outcome, so nothing is lost if the work stops.
  */
-export function reopenApplication(app: Application, reason: string, by?: { person: string; worker: string | undefined }): void {
+export function reopenApplication(app: Application, reason: string, by?: { person: string; worker: string | undefined; handoff?: { for: string } }): void {
   const { data, body } = loadRecord(app);
   requireScamClear(data, "Reopening an application");
   if (data.status !== "skipped" && data.status !== "blocked") throw new Error(`${rel(app.dir)} is ${data.status}; only skipped or held applications reopen`);
@@ -141,6 +141,7 @@ export function reopenApplication(app: Application, reason: string, by?: { perso
   for (const key of ["skip_rule", "hold_unsettled", "hold_refused", ...(by ? ["hold_kind", "waits_on", "due", "retry_when"] : [])]) delete data[key];
   // What another worker's part ruled out is judged afresh for this one's, with a resume of its own.
   if (by?.worker && ruledOutForAnother(by.person, data, by.worker)) Object.assign(data, { for: finder(by.person, by.worker), resume: undefined });
+  else if (by?.handoff) Object.assign(data, by.handoff);
   data.status = status;
   data.updated = today();
   appendEvent(data, { kind: "reopened", on: today(), note: `reopened — ${reason}`, status });

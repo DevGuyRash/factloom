@@ -132,3 +132,28 @@ test("a setup with only resumes leaves the search history as everyone sees it", 
     assert.match(as(worker, ["searches", "list"]).out, /untyped .*last_run=\d{4}-/);
   }
 }));
+
+test("a rejected action cannot transfer a draft or a submitted record to another worker", setups((ctx) => {
+  const { as } = ctx;
+  set(as, "blue", "--resumes", "accounts");
+  set(as, "red", "--resumes", "engineer");
+  const dir = start(ctx, "blue", "Lunar");
+  const record = () => ctx.read(dir.slice(PERSON.length + 1) + "/record.md");
+  as("blue", ["score", dir, "--resume", "engineer", "--fit", "must_haves=3/4"]);
+  const draft = record();
+  assert.match(draft, /^for: blue$/m);
+  as("red", ["app", "hold", dir, "--reason", "unavailable"], 1);
+  assert.equal(record(), draft);
+  const click = ["app", "submitting", dir, "--no-resume", "no upload", "--no-letter", "no letter field"];
+  as("red", click);
+  assert.match(record(), /^for: red$/m);
+  as("red", ["app", "submit", dir, "--confirmation", "Recorded"]);
+  set(as, "red", "--resumes", "accounts");
+  set(as, "blue", "--resumes", "engineer");
+  const sent = record();
+  assert.match(sent, /^for: red$/m);
+  assert.match(as("blue", click, 1).err, /already has sent history/);
+  assert.equal(record(), sent);
+  assert.match(as("blue", ["app", "submit", dir], 1).err, /already submitted/);
+  assert.equal(record(), sent);
+}));

@@ -1,9 +1,13 @@
-import { existsSync, lstatSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
-import { parse, peek } from "./frontmatter.ts";
+import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { withFileLock } from "./lock.ts";
+import { parse, peek, writeText } from "./frontmatter.ts";
 import { dataLayers, engineRoot } from "./layers.ts";
 import { findOne, personDir, rel, repoRoot, today, walkMarkdown } from "./repo.ts";
 import { FILE_NAMES, LEAVE_QUESTIONS, POLICIES, isSensitiveAnswer } from "./schema.ts";
+
+/** An onboarding-catalog id: lowercase dotted words, such as company.relatives or prefs.schedule.weekends. */
+export const CATALOG_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/;
 
 export type Policy = (typeof POLICIES)[number];
 /** `essential` entries are core entries asked before the first application; `core` covers both. */
@@ -30,6 +34,42 @@ export function loadCatalog(root = repoRoot()): CatalogEntry[] {
 /** Concrete years-of-experience IDs inherit the one existing skill template; other IDs match literally. */
 export function catalogEntry(catalog: ReadonlyMap<string, CatalogEntry>, id: string): CatalogEntry | undefined {
   return catalog.get(id) ?? (/^experience\.years\./.test(id) ? catalog.get("experience.years.<skill>") : undefined);
+}
+
+export const isCareerQuestion = (id: string): boolean =>
+  /^(experience|skills|tools|credentials|education|career)\./.test(id) || ["ai.tools-usage", "history.omitted-roles", "history.reason-for-leaving"].includes(id);
+
+/** New career questions follow the catalog's unlisted-skills policy. Explicit entries and skill templates take precedence. */
+export function answerPolicy(catalog: ReadonlyMap<string, CatalogEntry>, id: string): Policy {
+  const entry = catalogEntry(catalog, id);
+  if (entry) return entry.policy;
+  if (isCareerQuestion(id)) return catalog.get("experience.unlisted-skills")?.policy ?? "auto";
+  return "confirm";
+}
+
+/**
+ * Adds a question met during a run to this repository's catalog additions, worded for any employer, so later forms
+ * and onboarding find it. It is marked for the person's review; the engine's catalog stays as it is.
+ */
+export function addCustomEntry(id: string, ask: string, seen: string | undefined, policy: Policy, saveWorker?: () => void): void {
+  const root = repoRoot();
+  const path = join(root, "custom", "onboarding.md");
+  withFileLock(join(root, "custom", ".catalog.local.lock"), (lock) => `the catalog additions are busy: ${lock}; retry`, () => {
+    if (catalogEntries(path).some(e => e.id === id)) return saveWorker?.();
+    const previous = existsSync(path) ? readFileSync(path, "utf8") : undefined;
+    const text = previous ?? "---\ntype: onboarding-catalog\n---\n\n# Onboarding catalog additions\n\nQuestions this repository adds to the engine's catalog (shared/onboarding.md).\n";
+    const section = /^## Added during runs$/m.test(text) ? "" : "\n## Added during runs\n";
+    const entry = [`### ${id}`, `- Ask: ${ask}`, ...(seen ? [`- Seen as: "${seen.replace(/"/g, "'")}"`] : []), `- Shape: the value forms take`, `- Policy: ${policy}`, `- Added: ${today()}, during a run; for the person's review`].join("\n");
+    mkdirSync(dirname(path), { recursive: true });
+    writeText(path, `${text.replace(/\s*$/, "")}\n${section}\n${entry}\n`);
+    // Keep the catalog lock until the worker accepts the question. Restore exactly what preceded a rejected setup.
+    try { saveWorker?.(); }
+    catch (error) {
+      if (previous === undefined) unlinkSync(path);
+      else writeText(path, previous);
+      throw error;
+    }
+  });
 }
 
 function catalogEntries(path: string): CatalogEntry[] {
