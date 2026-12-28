@@ -41,7 +41,7 @@ Later: “don’t ask per resume. Just submit”. Asked "Do you approve each one
 
   const dir = cli(["app", "new", "--company", "Acme", "--role", "Analyst", "--url", "https://acme.example/jobs/1"]).out.trim();
   verifyFixtureApplication(fx.root, dir);
-  const submitting = ["app", "submitting", dir, "--no-tailor", "no upload", "--no-letter", "no place for one"];
+  const submitting = ["app", "submitting", dir, "--no-resume", "no upload", "--no-letter", "no place for one"];
   assert.match(cli(submitting, 1).err, /consent\.standing-approval/, "words found are not a yes");
   cli(["onboarding", "answer", "consent.standing-approval", "You are now approved for autonomous applications indefinitely.", "--free-text", "--grants", "yes", "--save"]);
   assert.doesNotMatch(cli(["onboarding"]).out, /may have answered this already/);

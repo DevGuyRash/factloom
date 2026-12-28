@@ -61,7 +61,7 @@ test(
 
     verifyFixtureApplication(fx.root, dir);
     // A short reference finds the application.
-    await app.run(["submitting", "acme_senior", "--no-tailor", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"]);
+    await app.run(["submitting", "acme_senior", "--no-resume", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"]);
     assert.match(await output(() => status.run(["--person", "pat-lee"])), /SUBMIT CLICKED, NOT RECORDED: .*Acme — Senior Analyst.*never send it again/);
 
     writeFileSync(`${fx.root}/confirm.png`, "png");

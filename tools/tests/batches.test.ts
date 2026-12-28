@@ -42,7 +42,7 @@ test("a full batch hands out nothing more, and the next one goes on with what is
 
   const sent = capture(cli, "acme");
   verifyFixtureApplication(fx.root, sent);
-  cli(["app", "submitting", sent, "--no-tailor", "no resume here", "--no-letter", "no field for it", "--worker", "chrome"]);
+  cli(["app", "submitting", sent, "--no-resume", "no resume here", "--no-letter", "no field for it", "--worker", "chrome"]);
   cli(["app", "submit", sent, "--confirmation", "Thank you", "--worker", "chrome"]);
   cli(["queue", "skip", "--url", "https://jobs.example/delta", "--reason", "contract only", "--worker", "chrome"]);
   assert.match(cli(["queue", "next", "--worker", "chrome"]).out, /beta|gamma/, "a skipped posting does not count toward the batch");
@@ -120,7 +120,7 @@ test("on a host that keeps its usage in files the limit is read there, with the 
   cli(["run", "start", "--worker", "chrome"], 0, env);
 }));
 
-const submitting = (cli: Cli, dir: string, expected = 0) => cli(["app", "submitting", dir, "--no-tailor", "no resume here", "--no-letter", "no field for it", "--worker", "chrome"], expected);
+const submitting = (cli: Cli, dir: string, expected = 0) => cli(["app", "submitting", dir, "--no-resume", "no resume here", "--no-letter", "no field for it", "--worker", "chrome"], expected);
 
 test("a limit of applications a day stops the batch it is reached in, and every worker, on every host", fixture((fx, cli) => {
   answer(cli, "prefs.usage-limit", "no more than 1 job per day");
@@ -251,9 +251,9 @@ test("a worker with its own part of the search gets only that, answers with its 
   const dir = created.out.trim();
   verifyFixtureApplication(fx.root, dir);
   cli(["score", dir, "--fit", "must_haves=3/4", "--resume", "engineer"]);
-  assert.match(cli(["app", "submitting", dir, "--no-tailor", "x", "--no-letter", "x", "--worker", "brave"], 1).err, /the resume engineer is not worker brave's to send/);
+  assert.match(cli(["app", "submitting", dir, "--no-resume", "x", "--no-letter", "x", "--worker", "brave"], 1).err, /the resume engineer is not worker brave's to send/);
   cli(["score", dir, "--resume", "accounts"]);
-  cli(["app", "submitting", dir, "--no-tailor", "no resume field", "--no-letter", "no field for it", "--worker", "brave"]);
+  cli(["app", "submitting", dir, "--no-resume", "no resume field", "--no-letter", "no field for it", "--worker", "brave"]);
   cli(["app", "submit", dir, "--confirmation", "Thank you", "--worker", "brave"]);
 
   // It works both ways, for postings and for applications ruled out before they were sent.
