@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
+import { sessionAnswers } from "../src/lib/workers.ts";
 import { REAL_ROOT, verifyFixtureApplication } from "./helpers/fixture.ts";
 import { answer, find, lapse, PERSON, set, setups, start, work } from "./helpers/setups.ts";
 
@@ -30,6 +31,7 @@ test("a setup answers only what differs: in place of the shared answer, beside i
   assert.match(as(null, ["worker", "set", "ap", "--answer", "tools.ledger=Yes"], 1).err, /add it in the same command with --ask/);
   assert.match(as(null, ["worker", "set", "ap", "--answer", "tools.one=1", "--answer", "tools.two=2", "--ask", "Both?"], 1).err, /--ask words one new question/);
   as(null, ["worker", "set", "ap", "--resumes", "missing", "--answer", "tools.ledger=Yes, daily", "--ask", "Have you used a ledger system?"], 1);
+  assert.ok(!existsSync(join(ctx.fx.root, "custom/onboarding.md")), "a rejected setup adds no shared question");
   set(as, "ap", "--answer", "tools.ledger=Yes, daily", "--ask", "Have you used a ledger system?");
   assert.match(find(as, "ap", "tools.ledger"), /answer: Yes, daily/);
   assert.doesNotMatch(as("extra", ["onboarding", "find", "tools ledger"]).out + read("session.local.md"), /Yes, daily/, "the question is everyone's, the answer is not");
@@ -154,4 +156,68 @@ test("a hold waits on the answer its own agent goes by", setups((ctx) => {
   assert.doesNotMatch(set(as, "ap", "--answer", "availability.start=2030-12-12").out, /gamma/);
   assert.match(set(as, "dev", "--answer", "availability.start=2030-09-10").out, /frees 1 held application\(s\).*gamma/);
   assert.match(work(as, "dev"), /gamma/);
+}));
+
+test("worker career answers inherit catalog policies, including skill patterns and newly added questions", setups(({ as, fx }) => {
+  const q = "Have you calibrated a lunar lidar?";
+  set(as, "blue", "--answer", "experience.lunar-lidar=On two missions", "--ask", q,
+    "--answer", "experience.years.optics=4", "--answer", "ai.tools-usage+=Review simulated scans", "--answer", "documents.additional=Sample");
+  assert.match(as("blue", ["onboarding", "find", q]).out, /experience\.lunar-lidar \(auto, .*answer: On two missions/);
+  assert.match(as("red", ["onboarding", "find", q]).out, /experience\.lunar-lidar \(auto, .*no answer yet/);
+  const effective = sessionAnswers("pat-lee", fx.root, "blue");
+  for (const id of ["experience.lunar-lidar", "experience.years.optics", "ai.tools-usage"]) assert.equal(effective.get(id)?.policy, "auto", id);
+  assert.equal(effective.get("documents.additional")?.policy, "ask");
+  set(as, "blue", "--answer", "experience.lunar=Three missions", "--ask", "Have you worked on the Moon?");
+  assert.match(find(as, "blue", "experience.lunar"), /\(auto, .*Three missions/);
+  const catalog = join(fx.root, "custom/onboarding.md");
+  const before = readFileSync(catalog, "utf8");
+  assert.doesNotMatch(before, /On two missions|experience\.years\.optics/);
+  as(null, ["worker", "set", "blue", "--answer", "experience.shuttle=Yes", "--ask", "Shuttle work?", "--answer", "consent.standing-approval=Yes"], 1);
+  assert.equal(readFileSync(catalog, "utf8"), before);
+  assert.equal(sessionAnswers("pat-lee", fx.root, "blue").get("experience.shuttle"), undefined);
+  as(null, ["onboarding", "answer", "experience.lunar-rover", "Three missions", "--ask", "Rover work?"]);
+  assert.match(find(as, null, "experience.lunar-rover"), /\(auto, .*Three missions/);
+
+  // A catalog override also governs the next new question, without replacing the skill-years pattern.
+  writeFileSync(catalog, before + "\n### experience.unlisted-skills\n- Ask: How to handle new skills?\n- Policy: ask\n");
+  set(as, "blue", "--answer", "skills.optics=Laser alignment", "--ask", "Which optical systems?");
+  assert.match(find(as, "blue", "skills.optics"), /\(ask, .*Laser alignment/);
+  assert.equal(sessionAnswers("pat-lee", fx.root, "blue").get("experience.years.optics")?.policy, "auto");
+}));
+
+test("undated career material needs no confirmation and personal answers still do", setups(({ fx, as, read }) => {
+  const entries = [["ai.tools-usage", "auto"], ["experience.years.rust", "auto"], ["experience.years.sql", "confirm"], ["work-auth.us-authorized", "auto"]];
+  const text = read("answers.md").split("### ")[0] + entries.map(([id, policy]) => `### ${id}\n- Answer: Fixture\n- Policy: ${policy}\n`).join("\n");
+  fx.write(`${PERSON}/answers.md`, text);
+  const out = as(null, ["onboarding"]).out;
+  const prompts = out.split("\n").filter(line => line.includes("confirm with the person"));
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[0], /experience\.years\.sql/);
+  assert.match(prompts[1], /work-auth\.us-authorized/);
+  assert.match(as(null, ["onboarding", "start"]).out, /2 saved answers? to confirm/);
+}));
+
+test("a failed worker write leaves the shared catalog untouched", setups(({ as, fx }) => {
+  const catalog = join(fx.root, "custom/onboarding.md");
+  set(as, "existing", "--answer", "tools.meter=Yes", "--ask", "Which meter?");
+  const before = readFileSync(catalog);
+  fx.write(`${PERSON}/workers/blue.local.md`, "missing frontmatter");
+  assert.match(as(null, ["worker", "set", "blue", "--answer", "tools.gauge=Yes", "--ask", "Which gauge?"], 1).err, /missing frontmatter/);
+  assert.deepEqual(readFileSync(catalog), before);
+  assert.ok(!existsSync(join(fx.root, PERSON, "workers/blue.md")));
+}));
+
+test("the first handoff uses the receiving worker's private answers before committing ownership", setups((ctx) => {
+  const { as, fx } = ctx;
+  set(as, "first", "--resumes", "accounts", "--private", "--answer", "comp.minimum=73125");
+  set(as, "second", "--resumes", "engineer", "--private", "--answer", "comp.minimum=84567");
+  const dir = start(ctx, "first", "Atlas");
+  as("first", ["score", dir, "--resume", "engineer", "--fit", "must_haves=3/4"]);
+  const record = () => readFileSync(join(fx.root, dir, "record.md"), "utf8");
+  const before = record();
+  const hold = ["app", "hold", dir, "--reason", "pending interview", "--tried", "opened form", "--answers"];
+  assert.match(as("second", [...hold, fx.write("pay.local.txt", "Pay? 84567 (comp.minimum)")], 1).err, /worker second keeps/);
+  assert.equal(record(), before);
+  as("second", [...hold, fx.write("count.local.txt", "Records imported? 73125 (generated)")]);
+  assert.match(record(), /^for: second$/m);
 }));

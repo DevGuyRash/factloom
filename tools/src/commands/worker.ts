@@ -1,13 +1,12 @@
 import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
-import { catalogEntry, loadCatalog } from "../lib/catalog.ts";
+import { CATALOG_ID, addCustomEntry, answerPolicy, catalogEntry, loadCatalog } from "../lib/catalog.ts";
 import { answerLookup } from "../lib/holds.ts";
 import { locked } from "../lib/queue.ts";
 import { rel, resolvePerson } from "../lib/repo.ts";
 import { searchesToSettle } from "../lib/searches.ts";
 import { belongs, describeWorker, listWorkers, loadWorker, ownership, partsToSettle, removeWorker, setWorker, type WorkerChange } from "../lib/workers.ts";
 import { freeWaiting } from "../lib/worklist.ts";
-import { addCustomEntry, CATALOG_ID } from "./onboarding.ts";
 
 /** `--answer id=value`, or `id+=value` to add to the shared answer, as often as needed; an empty value takes the worker's own away. */
 function answerFlags(argv: string[]): NonNullable<WorkerChange["answers"]> {
@@ -65,16 +64,19 @@ const command: Command = {
         ...(answers.length ? { answers } : {}), ...(has(a, "private") ? { keepPrivate: true } : {}),
       };
       if (!name || !Object.values(change).some((v) => v !== undefined)) throw new Error("worker set needs a name and what it applies for (--browser, --sites, --resumes, --answer, or --words)");
-      const ask = flag(a, "ask")?.trim();
-      if (has(a, "ask")) {
-        // Only the question goes to the shared catalog, where it may be already: the answer is this worker's.
-        const catalog = new Map(loadCatalog().map((e) => [e.id, e])), fresh = answers.filter((x) => !catalogEntry(catalog, x.id));
-        if (!ask || !answers.length || fresh.length > 1 || !fresh.every((x) => CATALOG_ID.test(x.id))) throw new Error('--ask words one new question for any employer: give it with one --answer <new lowercase dotted id>="..." that the catalog lacks');
-        for (const { id } of fresh) addCustomEntry(id, ask, undefined, "confirm");
-      }
       const said = !!loadWorker(person, name)?.body.match(/^- \d{4}/m);
       let path = "";
-      const freed = changing(person, name, () => { path = setWorker(person, name, change); });
+      const save = () => { path = setWorker(person, name, change); };
+      const freed = changing(person, name, () => {
+        if (!has(a, "ask")) return save();
+        // Only a new question goes into the shared catalog. Reuse existing entries and skill templates.
+        const ask = flag(a, "ask")?.trim();
+        const catalog = new Map(loadCatalog().map((e) => [e.id, e])), fresh = answers.filter((x) => !catalogEntry(catalog, x.id));
+        if (!ask || !answers.length || fresh.length > 1 || !fresh.every((x) => CATALOG_ID.test(x.id))) throw new Error('--ask words one new question for any employer: give it with one --answer <new lowercase dotted id>="..." that the catalog lacks');
+        if (!fresh.length) return save();
+        const { id } = fresh[0];
+        addCustomEntry(id, ask, undefined, answerPolicy(catalog, id), save);
+      });
       console.log(rel(path));
       const now = loadWorker(person, name)!;
       for (const line of describeWorker(now)) console.log(`  ${line}`);

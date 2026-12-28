@@ -27,9 +27,18 @@ import { calendarDate, normalizeAt, parseWhen } from "../lib/when.ts";
 import { associateSubmissionArtifact, freezeSubmissionArtifact, tailoredDocuments, validateApplication, withArtifactLock } from "../lib/tailored-artifact.ts";
 import { dayFull } from "../lib/usage.ts";
 
+/** A handoff is part of the successful record update. Checking ownership never writes. */
+type Step = Application & { handoff?: { for: string } };
+
+function stepRecord(app: Step) {
+  const record = loadRecord(app);
+  if (app.handoff) Object.assign(record.data, app.handoff);
+  return record;
+}
+
 /** Appends a dated line to Notes, applying a frontmatter patch (a key set to undefined is removed). */
-function note(app: Application, line: string, patch: Record<string, unknown> = {}, event: Partial<ApplicationEvent> = {}, answersFile?: string) {
-  const { data, body } = loadRecord(app);
+function note(app: Step, line: string, patch: Record<string, unknown> = {}, event: Partial<ApplicationEvent> = {}, answersFile?: string) {
+  const { data, body } = stepRecord(app);
   const answeredBody = withAnswers(body, answersFile, data);
   const next = Object.fromEntries(Object.entries({ ...data, ...patch, updated: today() }).filter(([, v]) => v !== undefined));
   appendEvent(data, { kind: "note", on: today(), note: line, ...event });
@@ -107,15 +116,12 @@ const command: Command = {
       if (!has(a, "no-log")) afterQueueLock(() => logEvent(person, kind, message, undefined, worker));
     };
     /** The application a step is for, once it is this worker's to work. */
-    const mine = (dir: string) => {
+    const mine = (dir: string): Step => {
       const app = findApplication(person, dir);
       if (!app.record) return app;
       requireMine(person, worker, belongs(app.record), rel(app.dir));
-      // Passed on by its resume, it is from here on the one's that works it: its answers fill the form, and a hold waits on them.
       if (worker && app.record.for !== worker && ownership(person).owners(belongs(app.record)).includes(worker)) {
-        const { data, body } = loadRecord(app);
-        writeDoc(app.recordPath!, { ...data, for: worker }, body);
-        app.record.for = worker;
+        return { ...app, handoff: { for: worker } };
       }
       return app;
     };
@@ -243,7 +249,7 @@ const command: Command = {
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app submitting needs <dir>");
       const app = mine(dirArg);
-      const { data, body } = loadRecord(app);
+      const { data, body } = stepRecord(app);
       validateApplication(app.dir, person, repoRoot());
       if (data.person !== person) throw new Error("application record owner does not match this person");
       requireScamClear(data, "Marking a submit click");
@@ -320,7 +326,7 @@ const command: Command = {
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app submit needs <dir>");
       const app = mine(dirArg);
-      const { data, body } = loadRecord(app);
+      const { data, body } = stepRecord(app);
       validateApplication(app.dir, person, repoRoot());
       if (data.person !== person) throw new Error("application record owner does not match this person");
       requireScamClear(data, "Recording a submission");
@@ -450,8 +456,8 @@ const command: Command = {
       if (!dirArg || !reason) throw new Error("app reopen needs <dir> --reason TEXT");
       const app = findApplication(person, dirArg);
       // One ruled out for another worker's setup is there to take over.
-      if (!ruledOutForAnother(person, app.record, worker)) mine(dirArg);
-      reopenApplication(app, reason, { person, worker });
+      const handoff = ruledOutForAnother(person, app.record, worker) ? undefined : mine(dirArg).handoff;
+      reopenApplication(app, reason, { person, worker, handoff });
       console.log(`reopened ${rel(app.dir)}: ${reason}`);
       return 0;
     }

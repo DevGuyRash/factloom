@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { DEFAULT_SOURCE, catalogEntry, defaultsInEffect, formatAnswer, loadAnswers, loadCatalog, loadKeptAnswers, loadPrivateAnswers, openCoreQuestions, privateAnswerApplies, privateAnswersPath, savedAnswersPath, sessionAnswersPath, sessionHeader, type Answer, type CatalogEntry, type Policy } from "../lib/catalog.ts";
+import { CATALOG_ID, DEFAULT_SOURCE, addCustomEntry, answerPolicy, catalogEntry, defaultsInEffect, formatAnswer, isCareerQuestion, loadAnswers, loadCatalog, loadKeptAnswers, loadPrivateAnswers, openCoreQuestions, privateAnswerApplies, privateAnswersPath, savedAnswersPath, sessionAnswersPath, sessionHeader, type Answer, type CatalogEntry, type Policy } from "../lib/catalog.ts";
 import type { Command } from "../lib/command.ts";
 import { findCredentials } from "./credentials.ts";
 import { peek } from "../lib/frontmatter.ts";
@@ -30,29 +30,14 @@ function upsert(path: string, header: string, entry: string, id: string) {
 
 /** Longer than this, an "answer" is usually an explanation; the value goes in the answer and the rest in --notes. */
 const MAX_ANSWER = 200;
-/** An onboarding-catalog id: lowercase dotted words, such as company.relatives or prefs.schedule.weekends. */
-export const CATALOG_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/;
+
+const needsConfirmation = (x: Answer): boolean =>
+  !x.confirmed && !(x.policy === "auto" && isCareerQuestion(x.id));
 
 /** The wordings an answer settled, earlier ones first, without repeats, keeping the most recent dozen. */
 function unionPhrasings(...lists: (string[] | undefined)[]): string[] | undefined {
   const all = [...new Set(lists.flatMap((l) => l ?? []).map((p) => p.trim()).filter(Boolean))];
   return all.length ? all.slice(-12) : undefined;
-}
-
-/**
- * Adds a question met during a run to this repository's catalog additions, worded for any employer, so later forms
- * and onboarding find it. It is marked for the person's review; the engine's catalog stays as it is.
- */
-export function addCustomEntry(id: string, ask: string, seen: string | undefined, policy: Policy): void {
-  const path = join(repoRoot(), "custom", "onboarding.md");
-  withFileLock(join(repoRoot(), "custom", ".catalog.local.lock"), (lock) => `the catalog additions are busy: ${lock}; retry`, () => {
-    const text = existsSync(path) ? readFileSync(path, "utf8") : "---\ntype: onboarding-catalog\n---\n\n# Onboarding catalog additions\n\nQuestions this repository adds to the engine's catalog (shared/onboarding.md).\n";
-    if (new RegExp(`^### ${id.replace(/\./g, "\\.")}\\b`, "m").test(text)) return;
-    const section = /^## Added during runs$/m.test(text) ? "" : "\n## Added during runs\n";
-    const entry = [`### ${id}`, `- Ask: ${ask}`, ...(seen ? [`- Seen as: "${seen.replace(/"/g, "'")}"`] : []), `- Shape: the value forms take`, `- Policy: ${policy}`, `- Added: ${today()}, during a run; for the person's review`].join("\n");
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, `${text.replace(/\s*$/, "")}\n${section}\n${entry}\n`);
-  });
 }
 
 /** Every worker applying for one person reads and writes the same answer files: their writes take turns. */
@@ -96,7 +81,7 @@ export function writeSessionAnswers(person: string, fresh = false): { count: num
     }
     const entries = [...merged.values()].map(formatAnswer);
     writeFileSync(sessionPath, `${sessionHeader(person)}\n${entries.join("\n\n")}${entries.length ? "\n" : ""}`);
-    const unconfirmed = [...saved.values()].filter((x) => x.answer && !x.confirmed).length;
+    const unconfirmed = [...saved.values()].filter((x) => x.answer && needsConfirmation(x)).length;
     const noted = [...merged.values()].filter((x) => x.notes).map((x) => x.id);
     return { count: entries.length, carried, unconfirmed, noted, defaulted };
   });
@@ -142,7 +127,7 @@ const command: Command = {
         return 1;
       }
       const r = writeSessionAnswers(person, has(a, "fresh"));
-      console.log(`wrote ${rel(sessionPath)} with ${r.count} answers (${r.carried} carried over from the last session)${r.unconfirmed ? `; ${r.unconfirmed} saved answers have no Confirmed date and came from notes or the profile` : ""}`);
+      console.log(`wrote ${rel(sessionPath)} with ${r.count} answers (${r.carried} carried over from the last session)${r.unconfirmed ? `; ${r.unconfirmed} saved answer${r.unconfirmed === 1 ? "" : "s"} to confirm` : ""}`);
       if (r.noted.length) console.log(`answers with notes (exceptions or wording that change how they apply): ${r.noted.join(", ")}`);
       if (r.defaulted.length) console.log(`defaults in effect (${r.defaulted.length}), named to the person once as what you will do, until they say otherwise: ${r.defaulted.join(", ")}`);
       return 0;
@@ -198,7 +183,7 @@ const command: Command = {
       if (!id || !words.length) { console.error(command.usage); return 2; }
       // One skill's years (experience.years.python) follow the catalog's experience.years.<skill> entry.
       const entry = catalogEntry(catalog, id);
-      const policy = (flag(a, "policy") ?? entry?.policy ?? "confirm") as Policy;
+      const policy = (flag(a, "policy") ?? answerPolicy(catalog, id)) as Policy;
       if (!POLICIES.includes(policy)) { console.error(`policy must be one of ${POLICIES.join(", ")}`); return 2; }
       const seen = flag(a, "seen")?.trim();
       const worker = workerOf(flag(a, "worker"));
@@ -312,7 +297,8 @@ const command: Command = {
     for (const x of saved.values()) {
       const entry = catalogEntry(catalog, x.id);
       const shown = !x.answer ? "(blank)" : x.local || session.get(x.id)?.local || privateIds.has(x.id) || entry?.local ? "(private; value hidden)" : x.answer;
-      console.log(`  ${x.confirmed ? "✓" : "?"} ${x.id}: ${shown}${x.confirmed ? "" : "  ← confirm with the person"}`);
+      const check = needsConfirmation(x);
+      console.log(`  ${x.confirmed ? "✓" : check ? "?" : "-"} ${x.id}: ${shown}${check ? "  ← confirm with the person" : ""}`);
     }
     // Name private answers under the files that actually supplied them; never print their content.
     const byPath = new Map<string, string[]>();
