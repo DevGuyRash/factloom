@@ -4,10 +4,11 @@ import { resolvePerson, today } from "../lib/repo.ts";
 import { calendarDate } from "../lib/when.ts";
 import {
   addSearch, closeSite, closures, dueSearches, loadSearches, loadSearchesDoc, markSearch, passStatus, pauseSearch, removeSearch, rotation,
-  searchScope, stamp, timeOf, type SearchItem, type SearchesDoc, type SearchScope,
+  searchScope, searchWork, stamp, timeOf, type SearchItem, type SearchesDoc, type SearchScope,
 } from "../lib/searches.ts";
 import { batchOver } from "../lib/batch.ts";
 import { workerOf } from "../lib/runlog.ts";
+import { finder, requireMine } from "../lib/workers.ts";
 import { worklist } from "../lib/worklist.ts";
 import { locked } from "../lib/queue.ts";
 
@@ -15,7 +16,7 @@ function fmt(s: SearchItem): string {
   const yieldNote = s.last_found !== undefined || s.last_new !== undefined
     ? ` last_found=${s.last_found ?? "?"} last_new=${s.last_new ?? "?"}${s.runs ? ` new_per_run=${((s.new_total ?? 0) / s.runs).toFixed(1)}` : ""}`
     : "";
-  return `${s.id.padEnd(24)} variant=${s.variant ?? "?"} site=${s.site ?? "?"} every_days=${s.every_days} last_run=${s.last_run ?? "never"}${yieldNote}`;
+  return `${s.id.padEnd(24)} variant=${s.variant ?? "?"}${s.for ? ` for=${s.for}` : ""} site=${s.site ?? "?"} every_days=${s.every_days} last_run=${s.last_run ?? "never"}${yieldNote}`;
 }
 
 /** The pass, closed sites, and paused searches, in a few lines. */
@@ -53,15 +54,15 @@ const command: Command = {
   usage: [
     "resumes searches list|due [--person p]",
     'resumes searches next [--count N] [--anyway "<why>"] [--worker w] [--person p]',
-    "resumes searches add <id> --url <url> [--variant v] [--site s] [--query q] [--filters f] [--every-days N] [--person p]",
+    "resumes searches add <id> --url <url> [--variant v] [--site s] [--query q] [--filters f] [--every-days N] [--own --worker w] [--person p]",
     "resumes searches mark <search-id> [--found N] [--new N] [--worker w] [--person p]",
-    "resumes searches pause <search-id> [--until YYYY-MM-DD] [--reason TEXT] [--clear] [--person p]",
+    "resumes searches pause <search-id> [--until YYYY-MM-DD] [--reason TEXT] [--clear] [--worker w] [--person p]",
     "resumes searches close-site <site> [--until <date or date and time>] [--reason TEXT] [--clear] [--person p]",
-    "resumes searches remove <search-id> [--person p]",
+    "resumes searches remove <search-id> [--worker w] [--person p]",
   ].join("\n       "),
   run(argv) {
     const [sub, ...rest] = argv;
-    const a = parseArgs(rest, ["clear"]);
+    const a = parseArgs(rest, ["clear", "own"]);
     const person = resolvePerson(flag(a, "person"));
     const worker = workerOf(flag(a, "worker")), scope = searchScope(person, worker);
     const count = (name: string) => {
@@ -70,6 +71,11 @@ const command: Command = {
       if (!/^\d+$/.test(v)) throw new Error(`--${name} takes a whole number`);
       return Number(v);
     };
+
+    if (worker && ["mark", "pause", "remove"].includes(sub)) {
+      const s = loadSearches(person).items.find((x) => x.id === a._[0]);
+      if (s) requireMine(person, worker, searchWork(person, s), `search ${s.id}`);
+    }
 
     if (sub === "list") {
       for (const s of loadSearches(person).items) console.log(fmt(s));
@@ -121,9 +127,10 @@ const command: Command = {
       const id = a._[0];
       const url = flag(a, "url");
       if (!id || !url) throw new Error("searches add needs <id> and --url");
+      if (has(a, "own") && !finder(person, worker)) throw new Error("--own gives a search to one worker with a setup: name it with --worker <name>, and record its setup first (worker set)");
       const item = addSearch(person, {
         id, variant: flag(a, "variant"), site: flag(a, "site"), url, query: flag(a, "query"), filters: flag(a, "filters"),
-        every_days: count("every-days") ?? 1,
+        every_days: count("every-days") ?? 1, ...(has(a, "own") ? { for: worker } : {}),
       });
       console.log(`added ${fmt(item)}`);
       return 0;

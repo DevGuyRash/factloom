@@ -24,7 +24,7 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 
 ### browser.choice (core)
 - Ask: Which browsers may agents apply in for you (for example Chrome, Brave, or the host's built-in browser), and how many agents in each? Every agent shares your answers and records; each works one of these browsers.
-- Use: the browsers a worker may take. An agent works the browser the person named to it, otherwise one from this list that no running worker has (`run start` lists the workers' run logs), and names its worker for it (`chrome`, or `brave-codex` when several agents share Brave). When the person wants one of them to do something else than the others (another signed-in profile, kind of role, or pay floor), `./resumes worker set` records it.
+- Use: the browsers a worker may take. An agent works the browser the person named to it, otherwise one from this list that no running worker has (`run start` lists the workers' run logs), and names its worker for it (`chrome`, or `chrome-2` for a second profile or agent there). When the person wants one of them to differ (its own signed-in profile, sites, kind of role, or goals), `./resumes worker set` records only that.
 - Shape: browsers, each with how many agents
 - Policy: confirm
 

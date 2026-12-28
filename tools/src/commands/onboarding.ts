@@ -5,19 +5,19 @@ import { DEFAULT_SOURCE, catalogEntry, defaultsInEffect, formatAnswer, loadAnswe
 import type { Command } from "../lib/command.ts";
 import { findCredentials } from "./credentials.ts";
 import { peek } from "../lib/frontmatter.ts";
-import { listApplications } from "../lib/applications.ts";
+import type { Record_ } from "../lib/applications.ts";
 import { withFileLock } from "../lib/lock.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { skipsByRule } from "../lib/queue.ts";
 import { personDir, rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
-import { answerLookup, grantsLeave, LEAVE_QUESTIONS, settles, waitsOn } from "../lib/holds.ts";
+import { answerLookup, grantsLeave, LEAVE_QUESTIONS } from "../lib/holds.ts";
 import { addInboxEntry } from "../lib/inbox.ts";
 import { anyActiveRun, workerOf } from "../lib/runlog.ts";
 import { approvalPassages } from "../lib/standing.ts";
 import { similarity } from "../lib/text.ts";
 import { unclearLimit } from "../lib/usage.ts";
-import { loadWorker, sessionAnswers } from "../lib/workers.ts";
-import { freeHold } from "../lib/worklist.ts";
+import { belongs, describeWorker, listWorkers, loadWorker, ownership, sessionAnswers } from "../lib/workers.ts";
+import { freeWaiting } from "../lib/worklist.ts";
 import { POLICIES } from "../lib/schema.ts";
 
 function upsert(path: string, header: string, entry: string, id: string) {
@@ -31,7 +31,7 @@ function upsert(path: string, header: string, entry: string, id: string) {
 /** Longer than this, an "answer" is usually an explanation; the value goes in the answer and the rest in --notes. */
 const MAX_ANSWER = 200;
 /** An onboarding-catalog id: lowercase dotted words, such as company.relatives or prefs.schedule.weekends. */
-const CATALOG_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/;
+export const CATALOG_ID = /^[a-z][a-z0-9-]*(?:\.[a-z0-9-]+)+$/;
 
 /** The wordings an answer settled, earlier ones first, without repeats, keeping the most recent dozen. */
 function unionPhrasings(...lists: (string[] | undefined)[]): string[] | undefined {
@@ -43,7 +43,7 @@ function unionPhrasings(...lists: (string[] | undefined)[]): string[] | undefine
  * Adds a question met during a run to this repository's catalog additions, worded for any employer, so later forms
  * and onboarding find it. It is marked for the person's review; the engine's catalog stays as it is.
  */
-function addCustomEntry(id: string, ask: string, seen: string | undefined, policy: Policy): void {
+export function addCustomEntry(id: string, ask: string, seen: string | undefined, policy: Policy): void {
   const path = join(repoRoot(), "custom", "onboarding.md");
   withFileLock(join(repoRoot(), "custom", ".catalog.local.lock"), (lock) => `the catalog additions are busy: ${lock}; retry`, () => {
     const text = existsSync(path) ? readFileSync(path, "utf8") : "---\ntype: onboarding-catalog\n---\n\n# Onboarding catalog additions\n\nQuestions this repository adds to the engine's catalog (shared/onboarding.md).\n";
@@ -125,7 +125,7 @@ function keepWording(person: string, id: string, seen: string): number {
 const command: Command = {
   name: "onboarding",
   summary: "Show open core questions, start the session-answers file, record answers",
-  usage: 'resumes onboarding [--person p] | onboarding start [--fresh] [--person p] | onboarding find "<question as asked>" ["<another>" ...] [--worker w] [--person p] | onboarding answer <catalog-id> --seen "<question as asked>" [--person p] | onboarding answer <catalog-id> <answer> [--seen "<question as asked>"] [--ask "<question for any employer>"] [--notes <text>] [--policy auto|confirm|ask|person] [--grants yes|no] [--free-text] [--save] [--person p]',
+  usage: 'resumes onboarding [--worker w] [--person p] | onboarding start [--fresh] [--person p] | onboarding find "<question as asked>" ["<another>" ...] [--worker w] [--person p] | onboarding answer <catalog-id> --seen "<question as asked>" [--person p] | onboarding answer <catalog-id> <answer> [--seen "<question as asked>"] [--ask "<question for any employer>"] [--notes <text>] [--policy auto|confirm|ask|person] [--grants yes|no] [--free-text] [--save] [--person p]',
   run(argv) {
     const a = parseArgs(argv, ["save", "fresh", "free-text"]);
     const person = resolvePerson(flag(a, "person"));
@@ -152,7 +152,8 @@ const command: Command = {
       // Several quoted questions are looked up together, one-word labels among them; words without quotes are one question.
       const given = a._.slice(1), questions = given.length > 1 && (given.some((q) => /\s/.test(q.trim())) || given.every((q) => /^\p{Lu}/u.test(q))) ? given : [given.join(" ")];
       if (!questions[0]) throw new Error('onboarding find needs "<question as asked>"');
-      const session = sessionAnswers(person, undefined, workerOf(flag(a, "worker"))), saved = loadAnswers(savedPath), { answers: kept, privateIds } = privateState;
+      const worker = workerOf(flag(a, "worker")), own = loadWorker(person, worker), hidden = own?.data.private ?? [];
+      const session = sessionAnswers(person, undefined, worker), saved = loadAnswers(savedPath), { answers: kept, privateIds } = privateState;
       const words = (s: string) => s.replace(/[._<>-]/g, " ");
       // Every wording a form used that an answer already settled counts, so the next form's wording finds the same answer.
       const phrasings = (id: string) => [session.get(id), saved.get(id), kept.get(id)?.record].flatMap((record) => record?.phrasings ?? []);
@@ -184,7 +185,7 @@ const command: Command = {
           const record = current ?? (usePrivate ? local.record : ordinary), answer = record?.answer;
           // A carried private answer remains private even if the catalog or its original file changes.
           const shown = answer && (e.local || record?.local || privateIds.has(e.id))
-            ? `answered (private; read it from ${rel(current ? sessionPath : usePrivate ? local.path : savedPath)})`
+            ? `answered (private; read it from ${rel(own && hidden.includes(e.id) ? own.privatePath : current ? sessionPath : usePrivate ? local.path : savedPath)})`
             : answer ? `answer: ${answer}` : e.default ? `no answer yet; the default applies: ${e.default}` : "no answer yet";
           console.log(`${e.id} (${e.policy}, match ${s.toFixed(2)}): ${shown}\n  ask: ${e.ask}`);
         }
@@ -201,7 +202,8 @@ const command: Command = {
       if (!POLICIES.includes(policy)) { console.error(`policy must be one of ${POLICIES.join(", ")}`); return 2; }
       const seen = flag(a, "seen")?.trim();
       const worker = workerOf(flag(a, "worker"));
-      if (loadWorker(person, worker)?.data.answers?.[id] !== undefined) {
+      const own = loadWorker(person, worker), adds = own?.own.also[id] !== undefined;
+      if (own && !adds && (own.own.answers[id] !== undefined || own.missing.includes(id))) {
         console.error(`worker ${worker} has its own answer to ${id}, and this would change every other worker's: change its own with worker set ${worker} --answer ${id}="...", or keep a form's wording with onboarding answer ${id} --seen "..."`);
         return 2;
       }
@@ -289,16 +291,12 @@ const command: Command = {
         else if (/session password/i.test(answer) && !findCredentials(person, repoRoot())) console.log("note: no session password is saved: have the person run `./resumes credentials set` in a terminal (open one for them when you can), before the run starts");
       }
       if (id === "accounts.handling" && grants && !answerLookup(person)("accounts.email")) console.log("note: ask now which email new accounts use, and record it as accounts.email: without it no account can be made");
-      // Held applications waiting on this answer come back through `queue next`. One that weighed the earlier answer
-      // (`app hold --unsettled`, `--refused`) is freed only when the answer changed.
-      const apps = listApplications(person);
-      const waiting = apps.filter((x) => x.record?.status === "blocked" && waitsOn(x.record) === id);
-      if (changed && settles(id, given)) for (const x of waiting) if (x.record!.hold_unsettled || x.record!.hold_refused) freeHold(person, x, id);
-      const freed = settles(id, given) ? waiting.filter((x) => changed || !(x.record!.hold_unsettled || x.record!.hold_refused)) : [];
-      if (freed.length) console.log(`frees ${freed.length} held application(s) waiting on ${id}; queue next hands them out: ${freed.slice(0, 5).map((x) => x.name).join(", ")}${freed.length > 5 ? `, and ${freed.length - 5} more` : ""}`);
-      const pendingOn = settles(id, given) ? apps.filter((x) => x.record?.status === "submitted" && x.record.pending && x.record.pending_waits_on === id && (changed || !(x.record.pending_unsettled || x.record.pending_refused))) : [];
-      for (const x of pendingOn) if (x.record!.pending_unsettled || x.record!.pending_refused) freeHold(person, x, id);
-      if (pendingOn.length) console.log(`sent applications with a step waiting on ${id}: ${pendingOn.map((x) => x.name).join(", ")} (queue next hands them out too)`);
+      if (adds) console.log(`note: this is every worker's answer; ${worker} still adds its own to it (worker set changes that)`);
+      // Held applications waiting on this answer come back through `queue next`, but not those of a worker with its own.
+      const elsewhere = new Set(listWorkers(person).filter((w) => w.answers?.[id] !== undefined || (w.private?.includes(id) && loadWorker(person, w.worker)!.own.also[id] === undefined)).map((w) => w.worker));
+      const { owners } = ownership(person);
+      const goesByIt = (r: Record_) => { const whose = owners(belongs(r)); return !whose.length || whose.some((w) => !elsewhere.has(w)); };
+      for (const line of freeWaiting(person, id, given, changed, goesByIt)) console.log(line);
       // What the earlier answer ruled out, to screen again when the new one widens it.
       const ruledOut = skipsByRule(person).get(id);
       const n = ruledOut ? ruledOut.queue.length + ruledOut.apps.length : 0;
@@ -324,7 +322,10 @@ const command: Command = {
       byPath.get(path)!.push(id);
     }
     for (const [path, ids] of byPath) console.log(`kept privately (${rel(path)}, ignored by git): ${ids.join(", ")}`);
-    const open = openCoreQuestions(person);
+    // A worker's setup answers only what differs; the rest is asked once, for every worker.
+    const worker = workerOf(flag(a, "worker")), own = loadWorker(person, worker);
+    if (own) for (const line of describeWorker(own)) console.log(line);
+    const inEffect = sessionAnswers(person, undefined, worker), open = openCoreQuestions(person, undefined, inEffect);
     const groups: [string, CatalogEntry[]][] = [
       [`open essential questions (${open.filter((q) => q.essential).length}): forms ask these most; settle them before applying while the person is here, otherwise the applications that need one wait on it`, open.filter((q) => q.essential)],
       [`other open core questions (${open.filter((q) => !q.essential).length}): ask in batches while the person is here, or all before a run they will not attend`, open.filter((q) => !q.essential)],
@@ -339,7 +340,7 @@ const command: Command = {
         if (q.id === "consent.standing-approval") for (const line of approvalPassages(person)) console.log(`      ${line}`);
       }
     }
-    const defaults = defaultsInEffect(person);
+    const defaults = defaultsInEffect(person, undefined, inEffect);
     if (defaults.length) {
       console.log(`\ndefaults in effect (${defaults.length}): not asked; name them once as what you will do, and the person can opt out of any. A person who reviews each application is asked these instead.`);
       for (const d of defaults) console.log(`  ${d.id}: ${d.default}`);

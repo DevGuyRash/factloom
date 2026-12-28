@@ -2,17 +2,17 @@ import { statSync } from "node:fs";
 import { listApplications, loadRecord, wasSent, type Application, type Record_ } from "./applications.ts";
 import { appendEvent, writeApplicationNote } from "./application-history.ts";
 import { writeDoc } from "./frontmatter.ts";
-import { addDays, answerLookup, deadlineOf, followUpState, holdPlan, pendingPlan, waitsOn } from "./holds.ts";
+import { addDays, answerLookup, deadlineOf, followUpState, holdPlan, pendingPlan, settles, waitsOn, type Given } from "./holds.ts";
 import { loadPipelineConfig } from "./pipeline-config.ts";
 import { trimInbox } from "./inbox.ts";
-import { claimApplication, CLEARED, CLOSED_OUT, EXPIRED, heldClaim, inHand, loadQueue, rankQueue, saveQueue, updateFor, withQueueLock, type Claim, type QueueItem, type Ranked } from "./queue.ts";
+import { claimApplication, CLEARED, CLOSED_OUT, EXPIRED, heldClaim, inHand, loadQueue, rankQueue, saveQueue, updateFor, withQueueLock, workOf, type Claim, type QueueItem, type Ranked } from "./queue.ts";
 import { rel, repoRoot, today } from "./repo.ts";
 import { DATE, TERMINAL_APPLICATION_STATUS } from "./schema.ts";
 import { requireScamClear, scamBlocked } from "./scam.ts";
 import { approvalOpen } from "./standing.ts";
 import { heldReason } from "./stats.ts";
 import { postingLinkKeys } from "./text.ts";
-import { finder, partOf } from "./workers.ts";
+import { belongs, finder, partOf } from "./workers.ts";
 
 /**
  * One thing to work next: a queued posting, or an application that is not finished. `share` marks the ones that
@@ -56,10 +56,10 @@ export function worklist(person: string, opts: { worker?: string; all?: boolean 
   const near = addDays(todayStr, cfg.closing_soon_days);
   const open = loadQueue(person, root).items.filter((i) => i.status !== "done");
   const queued = new Map(open.flatMap((i) => [...postingLinkKeys(i), ...(i.application ? [`name ${i.application}`] : [])].map((k) => [k, i])));
-  // Once an application has its resume, that says whose it is, whoever found the posting.
-  const chosen = new Map(apps.flatMap((app) => (app.record?.resume ? [`name ${app.name}`, ...postingLinkKeys(app.record)].map((key) => [key, app.record!.resume!] as const) : [])));
-  const resumeOf = (item: QueueItem) => [`name ${item.application}`, ...postingLinkKeys(item)].map((key) => chosen.get(key)).find(Boolean);
-  const items: Work[] = rankQueue(person, root, opts.worker, apps).filter(({ item }) => mine({ resume: resumeOf(item), for: item.for }) || inHand(item, opts.worker)).map((posting, n) => ({
+  // Once there is an application, its record says whose it is.
+  const records = new Map(apps.flatMap((app) => (app.record ? [`name ${app.name}`, ...postingLinkKeys(app.record)].map((key) => [key, app.record!] as const) : [])));
+  const recordOf = (item: QueueItem) => [`name ${item.application}`, ...postingLinkKeys(item)].map((key) => records.get(key)).find(Boolean);
+  const items: Work[] = rankQueue(person, root, opts.worker, apps).filter(({ item }) => mine(workOf(item, recordOf(item))) || inHand(item, opts.worker)).map((posting, n) => ({
     kind: "posting", posting, share: false, order: String(n).padStart(6, "0"), line: "", why: posting.why, act: "",
     rank: posting.tier === 0 ? RANK.inProgress : posting.tier === 1 ? RANK.pick : posting.closing ? RANK.deadline : posting.stale ? RANK.stale : RANK.fresh,
   }));
@@ -68,7 +68,7 @@ export function worklist(person: string, opts: { worker?: string; all?: boolean 
   for (const app of apps) {
     const r = app.record;
     if (!r || app.recordError) continue;
-    if (!mine({ resume: r.resume, for: r.for as string | undefined })) continue;
+    if (!mine(belongs(r))) continue;
     const dir = rel(app.dir, root);
     const start = `queue start ${dir}`;
     const unverified = scamBlocked(r);
@@ -124,8 +124,9 @@ export function worklist(person: string, opts: { worker?: string; all?: boolean 
   return { items: kept, deferred };
 }
 
-/** Whether an application never sent was ruled out for another worker's part than the one named (undefined: the workers without a part). */
-export const ruledOutForAnother = (r: Record_ | null, part: string | undefined): boolean => r?.status === "skipped" && r.for !== part && !wasSent(r) && !r.submit_clicked;
+/** Whether an application never sent was ruled out for another worker's setup, so this one may still want it. */
+export const ruledOutForAnother = (person: string, r: Record_ | null, worker: string | undefined): boolean =>
+  r?.status === "skipped" && !wasSent(r) && !r.submit_clicked && r.for !== finder(person, worker);
 export const takeOver = (dir: string) => `it was ruled out for another worker's part and never sent, so if it fits this one's, app reopen ${dir} --reason "<why it fits>"`;
 
 /**
@@ -139,7 +140,7 @@ export function reopenApplication(app: Application, reason: string, by?: { perso
   const status = wasSent(data) ? "submitted" : "drafted";
   for (const key of ["skip_rule", "hold_unsettled", "hold_refused", ...(by ? ["hold_kind", "waits_on", "due", "retry_when"] : [])]) delete data[key];
   // What another worker's part ruled out is judged afresh for this one's, with a resume of its own.
-  if (by?.worker && ruledOutForAnother(data, finder(by.person, by.worker))) Object.assign(data, { for: finder(by.person, by.worker), resume: undefined });
+  if (by?.worker && ruledOutForAnother(by.person, data, by.worker)) Object.assign(data, { for: finder(by.person, by.worker), resume: undefined });
   data.status = status;
   data.updated = today();
   appendEvent(data, { kind: "reopened", on: today(), note: `reopened — ${reason}`, status });
@@ -171,8 +172,26 @@ export function startApplication(person: string, app: Application, worker: strin
   });
 }
 
+/**
+ * Lets go on what waited on an answer that was just given, and says so. An application that weighed the earlier answer
+ * (`app hold --unsettled`, `--refused`) is freed only when the answer changed. `whose` leaves out the applications of
+ * workers that go by another answer.
+ */
+export function freeWaiting(person: string, id: string, given: Given | undefined, changed: boolean, whose: (r: Record_) => boolean, root = repoRoot()): string[] {
+  if (!settles(id, given)) return [];
+  const apps = listApplications(person, root).filter((x) => x.record && whose(x.record));
+  const names = (list: Application[]) => `${list.slice(0, 5).map((x) => x.name).join(", ")}${list.length > 5 ? `, and ${list.length - 5} more` : ""}`;
+  const waiting = apps.filter(({ record: r }) => r!.status === "blocked" && waitsOn(r!) === id && (changed || !(r!.hold_unsettled || r!.hold_refused)));
+  const pending = apps.filter(({ record: r }) => r!.status === "submitted" && r!.pending && r!.pending_waits_on === id && (changed || !(r!.pending_unsettled || r!.pending_refused)));
+  if (changed) for (const x of [...waiting, ...pending]) freeHold(person, x, id, root);
+  return [
+    ...(waiting.length ? [`frees ${waiting.length} held application(s) waiting on ${id}; queue next hands them out: ${names(waiting)}`] : []),
+    ...(pending.length ? [`sent applications with a step waiting on ${id}: ${names(pending)} (queue next hands them out too)`] : []),
+  ];
+}
+
 /** Clears what a hold said its answer left open, once that answer has changed, so the application is tried with it. */
-export function freeHold(person: string, app: Application, id: string, root = repoRoot()): void {
+function freeHold(person: string, app: Application, id: string, root = repoRoot()): void {
   withQueueLock(person, root, () => {
     // Another worker may have sent it, or held it for something else, since it was read.
     const { data, body } = loadRecord(app);

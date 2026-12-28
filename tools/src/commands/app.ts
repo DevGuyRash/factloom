@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { createApplication, describeApplication, findApplication, findDuplicate, listApplications, loadRecord, requireUnambiguousApplication, thinPosting, wasSent, type Application, type DuplicateMatch } from "../lib/applications.ts";
+import { createApplication, describeApplication, findApplication, findDuplicate, listApplications, loadRecord, requireUnambiguousApplication, thinPosting, wasSent, type Application, type Record_, type DuplicateMatch } from "../lib/applications.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
 import { readDoc, writeDoc } from "../lib/frontmatter.ts";
@@ -15,7 +15,7 @@ import { listVariants } from "../render/spec.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { applicationNotePlacement, appendEvent, DETAILS_USAGE, detailsFromArgs, eventDate, onFromArgs, writeApplicationNote } from "../lib/application-history.ts";
 import { openCoreQuestions, sessionAnswersPath } from "../lib/catalog.ts";
-import { finder, partOf, sessionAnswers } from "../lib/workers.ts";
+import { belongs, finder, keepOutOfRecords, loadWorker, ownership, partOf, requireMine, requirePrivate, sessionAnswers } from "../lib/workers.ts";
 import { agentDirected, quotedForRecord } from "../lib/page-content.ts";
 import { assessScam, requireScamClear } from "../lib/scam.ts";
 import { writeSessionAnswers } from "./onboarding.ts";
@@ -30,7 +30,7 @@ import { dayFull } from "../lib/usage.ts";
 /** Appends a dated line to Notes, applying a frontmatter patch (a key set to undefined is removed). */
 function note(app: Application, line: string, patch: Record<string, unknown> = {}, event: Partial<ApplicationEvent> = {}, answersFile?: string) {
   const { data, body } = loadRecord(app);
-  const answeredBody = withAnswers(body, answersFile);
+  const answeredBody = withAnswers(body, answersFile, data);
   const next = Object.fromEntries(Object.entries({ ...data, ...patch, updated: today() }).filter(([, v]) => v !== undefined));
   appendEvent(data, { kind: "note", on: today(), note: line, ...event });
   writeApplicationNote(app.recordPath!, { ...next, events: data.events }, answeredBody, `- ${event.on ?? today()}: ${line}`);
@@ -38,12 +38,15 @@ function note(app: Application, line: string, patch: Record<string, unknown> = {
 
 /**
  * Adds the answers given on the form (one line each: the question, the answer, its source) under the record's
- * "Answers given" heading, so they are written once, by the command, not edited into the record by hand.
+ * "Answers given" heading, so they are written once, by the command, not edited into the record by hand. An answer the
+ * agent's setup keeps private is refused.
  */
-function withAnswers(body: string, file: string | undefined): string {
+function withAnswers(body: string, file: string | undefined, record: Record_): string {
   if (file === undefined) return body;
   const lines = readFileSync(file === "-" ? 0 : file, "utf8").split("\n").map((l) => l.trim()).filter(Boolean).map((l) => (l.startsWith("- ") ? l : `- ${l}`));
   if (!lines.length) return body;
+  const person = String(record.person);
+  for (const w of new Set([record.for as string | undefined, ...ownership(person).owners(belongs(record))])) keepOutOfRecords(loadWorker(person, w), lines);
   const heading = /^## Answers given\s*$/m;
   return heading.test(body)
     ? body.replace(/(^## Answers given\s*\n(?:(?!^## ).*\n?)*)/m, (section) => `${section.trimEnd()}\n${lines.join("\n")}\n\n`)
@@ -84,10 +87,10 @@ const command: Command = {
     "resumes app submitting <dir> [--artifact <uploaded-docx-or-pdf|unknown>] [--saved-resume TEXT] [--no-resume TEXT] [--no-letter TEXT] [--not-asked <catalog-id,...>] [--not-sent TEXT] [--approved TEXT] [--worker w] [--person p]",
     "resumes app submit <dir> [--confirmation TEXT] [--proof <file>] [--answers <file|->] [--follow-up <days|YYYY-MM-DD>] [--on <date>] [--no-log] [--worker w] [--person p]",
     "resumes app hold <dir> --reason TEXT --tried TEXT [--refused TEXT] [--unsettled TEXT] [--retry TEXT] [--kind answer|person-step|account|captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <YYYY-MM-DD|datetime with offset>] [--answers <file|->] [--no-log] [--worker w] [--person p]",
-    "resumes app resolve <dir> [--note TEXT] [--no-log] [--person p]",
+    "resumes app resolve <dir> [--note TEXT] [--no-log] [--worker w] [--person p]",
     "resumes app skip <dir> --reason TEXT [--rule <catalog-id>] [--no-log] [--worker w] [--person p]",
     "resumes app follow-up <dir> [--sent TEXT] [--drafted] [--none TEXT] [--next <days|YYYY-MM-DD>] [--last] [--no-log] [--worker w] [--person p]",
-    "resumes app reopen <dir> --reason TEXT [--person p]",
+    "resumes app reopen <dir> --reason TEXT [--worker w] [--person p]",
     'resumes app note <dir> "<text>" [--on <date|datetime>] [--person p]',
     "resumes app details <dir> [--posting-file <file|-> [--distinct-from <dir> --because TEXT]] " + DETAILS_USAGE + " [--note TEXT] [--person p]",
     "resumes app event <dir> <kind> [--on <date|datetime>] [--at <datetime>] [--round TEXT] [--contact-method TEXT] [--note TEXT] [--person p]",
@@ -99,9 +102,22 @@ const command: Command = {
     const person = resolvePerson(flag(a, "person"));
     const worker = workerOf(flag(a, "worker"));
     // Settle whose run log the outcome goes to before any record changes, so a refusal never leaves a half-recorded step.
-    if (!has(a, "no-log") && ["new", "submitting", "submit", "hold", "skip", "follow-up"].includes(sub ?? "")) logWorker(person, worker);
+    if (!has(a, "no-log") && ["new", "submitting", "submit", "hold", "skip", "follow-up", "resolve"].includes(sub ?? "")) logWorker(person, worker);
     const log = (kind: "applied" | "held" | "skipped" | "note", message: string) => {
       if (!has(a, "no-log")) afterQueueLock(() => logEvent(person, kind, message, undefined, worker));
+    };
+    /** The application a step is for, once it is this worker's to work. */
+    const mine = (dir: string) => {
+      const app = findApplication(person, dir);
+      if (!app.record) return app;
+      requireMine(person, worker, belongs(app.record), rel(app.dir));
+      // Passed on by its resume, it is from here on the one's that works it: its answers fill the form, and a hold waits on them.
+      if (worker && app.record.for !== worker && ownership(person).owners(belongs(app.record)).includes(worker)) {
+        const { data, body } = loadRecord(app);
+        writeDoc(app.recordPath!, { ...data, for: worker }, body);
+        app.record.for = worker;
+      }
+      return app;
     };
     const number = (name: string) => {
       if (!has(a, name)) return undefined;
@@ -124,6 +140,7 @@ const command: Command = {
     };
 
     if (sub === "new") {
+      requirePrivate(loadWorker(person, worker));
       const company = flag(a, "company");
       const role = flag(a, "role");
       if (!company || !role) throw new Error("app new needs --company and --role");
@@ -141,7 +158,7 @@ const command: Command = {
       const known = listApplications(person), dup = findDuplicate(person, { ...job, description }, undefined, known);
       const because = dup && toldApart(dup);
       if (dup && (dup.by === "link" || dup.by === "requisition")) {
-        console.error(`already applied for: ${rel(dup.app.dir)} has the same ${dup.by} (${describeApplication(dup.app)})${ruledOutForAnother(dup.app.record, finder(person, worker)) ? `; ${takeOver(rel(dup.app.dir))}` : ""}`);
+        console.error(`already applied for: ${rel(dup.app.dir)} has the same ${dup.by} (${describeApplication(dup.app)})${ruledOutForAnother(person, dup.app.record, worker) ? `; ${takeOver(rel(dup.app.dir))}` : ""}`);
         return 1;
       }
       if (dup) {
@@ -214,7 +231,7 @@ const command: Command = {
         console.error(`no session answers yet: started ${rel(sessionAnswersPath(person))} from the saved answers (${started.count})`);
       }
       const session = sessionAnswers(person, undefined, worker);
-      const shown = SCREENING_ANSWERS.flatMap((id) => (session.get(id)?.answer ? [`  ${id}: ${clip(session.get(id)!.answer)}`] : [`  ${id}: (no answer: settle it before applying)`]));
+      const shown = SCREENING_ANSWERS.flatMap((id) => (session.get(id)?.answer ? [`  ${id}: ${session.get(id)!.local ? "(private: onboarding find says where to read it)" : clip(session.get(id)!.answer)}`] : [`  ${id}: (no answer: settle it before applying)`]));
       console.error(`the person's answers for screening this posting (all of them: ${rel(sessionAnswersPath(person))}; onboarding find "<question>" for any form question):\n${shown.join("\n")}`);
       console.log(rel(app.dir));
       return 0;
@@ -225,14 +242,14 @@ const command: Command = {
       // context compaction), `status` says to check the site for a confirmation instead of sending it again.
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app submitting needs <dir>");
-      const app = findApplication(person, dirArg);
+      const app = mine(dirArg);
       const { data, body } = loadRecord(app);
       validateApplication(app.dir, person, repoRoot());
       if (data.person !== person) throw new Error("application record owner does not match this person");
       requireScamClear(data, "Marking a submit click");
       if (wasSent(data)) throw new Error("this application already has sent history; never record another submit click");
       if (data.status !== "drafted" && data.status !== "blocked") throw new Error(`${rel(app.dir)} is ${data.status}: app reopen it before sending`);
-      if (data.resume && !partOf(person, worker)({ resume: data.resume })) throw new Error(`the resume ${data.resume} is not ${worker ? `worker ${worker}` : "this worker"}'s to send (resumes worker lists who applies with what): leave the application to its worker, or change the assignment on the person's word (worker set)`);
+      if (data.resume && !partOf(person, worker)(belongs(data))) throw new Error(`the resume ${data.resume} is not ${worker ? `worker ${worker}` : "this worker"}'s to send (resumes worker lists who applies with what): leave the application to its worker, or change the assignment on the person's word (worker set)`);
       // What the person said since this application was started holds for it too.
       const avoid = findEmployer(person, data.company);
       if (avoid?.blocked) throw new Error(`${data.company} is on the person's block list now${avoid.reason ? ` (${avoid.reason})` : ""}: app skip it`);
@@ -255,7 +272,7 @@ const command: Command = {
       const missing: string[] = [];
       // An open question stops the forms that ask it, not every form; the standing approval covers them all.
       const notAsked = new Set((flag(a, "not-asked") ?? "").split(",").map((id) => id.trim()).filter((id) => id && id !== "consent.standing-approval"));
-      const openEssentials = openCoreQuestions(person).filter((q) => q.essential).map((q) => q.id);
+      const openEssentials = openCoreQuestions(person, undefined, sessionAnswers(person, undefined, worker)).filter((q) => q.essential).map((q) => q.id);
       const essentials = openEssentials.filter((id) => !notAsked.has(id)), waived = openEssentials.filter((id) => notAsked.has(id));
       if (essentials.length) missing.push(`the person's essential onboarding answers are open (${essentials.join(", ")}): settle them (onboarding answer); for the ones this form does not ask, pass --not-asked <id,...>; when it asks one, hold it with --kind answer --waits <id>`);
       // An approval that keeps a say in each application is asked for each one.
@@ -302,7 +319,7 @@ const command: Command = {
     if (sub === "submit") {
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app submit needs <dir>");
-      const app = findApplication(person, dirArg);
+      const app = mine(dirArg);
       const { data, body } = loadRecord(app);
       validateApplication(app.dir, person, repoRoot());
       if (data.person !== person) throw new Error("application record owner does not match this person");
@@ -315,7 +332,7 @@ const command: Command = {
       for (const field of ["answers", "proof", "follow-up", "confirmation"]) {
         if (has(a, field) && flag(a, field) === undefined) throw new Error(`--${field} needs a value`);
       }
-      const answeredBody = withAnswers(body, flag(a, "answers"));
+      const answeredBody = withAnswers(body, flag(a, "answers"), data);
       const cfg = loadPipelineConfig();
       // The pipeline's follow_up_days is the default; a posting that states its own timeline can set another.
       const followUp = flag(a, "follow-up");
@@ -361,7 +378,7 @@ const command: Command = {
       const dueArg = flag(a, "due");
       const due = dueArg === undefined ? undefined : parseWhen(dueArg)?.text;
       if (dueArg !== undefined && !due) throw new Error("--due takes YYYY-MM-DD, or a date and time with its UTC offset such as 2026-10-12T14:00-07:00");
-      const app = findApplication(person, dirArg);
+      const app = mine(dirArg);
       if (has(a, "answers") && flag(a, "answers") === undefined) throw new Error("--answers needs a file or -");
       const answersFile = flag(a, "answers");
       const record = loadRecord(app).data;
@@ -416,7 +433,7 @@ const command: Command = {
       const dirArg = a._[0];
       const reason = flag(a, "reason");
       if (!dirArg || !reason) throw new Error("app skip needs <dir> --reason TEXT");
-      const app = findApplication(person, dirArg);
+      const app = mine(dirArg);
       const rule = flag(a, "rule");
       note(app, `skipped — ${reason}`, { status: "skipped", skip_rule: rule }, { kind: "skipped", status: "skipped" });
       updateFor(person, loadRecord(app).data, { status: "done", outcome: "skipped", note: reason, application: app.name, ...(rule ? { rule } : {}) });
@@ -432,6 +449,8 @@ const command: Command = {
       const reason = flag(a, "reason");
       if (!dirArg || !reason) throw new Error("app reopen needs <dir> --reason TEXT");
       const app = findApplication(person, dirArg);
+      // One ruled out for another worker's setup is there to take over.
+      if (!ruledOutForAnother(person, app.record, worker)) mine(dirArg);
       reopenApplication(app, reason, { person, worker });
       console.log(`reopened ${rel(app.dir)}: ${reason}`);
       return 0;
@@ -444,7 +463,7 @@ const command: Command = {
       if (!dirArg || [sent, none, drafted].filter(Boolean).length !== 1) throw new Error('app follow-up needs <dir> and one of --sent "<to whom, how>", --drafted, or --none "<why>"');
       const next = flag(a, "next");
       if (has(a, "next") && !(next && (calendarDate(next) || /^\d+$/.test(next)))) throw new Error("--next takes a number of days or a YYYY-MM-DD date");
-      const app = findApplication(person, dirArg);
+      const app = mine(dirArg);
       const { data } = loadRecord(app);
       if (data.status !== "submitted") throw new Error(`${rel(app.dir)} is ${data.status}; only a sent application without an answer is followed up`);
       if (!none) requireScamClear(data, "Following up");
@@ -476,7 +495,7 @@ const command: Command = {
       // The pending step of a sent application (an assessment, an account at the employer) is done.
       const dirArg = a._[0];
       if (!dirArg) throw new Error("app resolve needs <dir>");
-      const app = findApplication(person, dirArg);
+      const app = mine(dirArg);
       const { data } = loadRecord(app);
       if (!wasSent(data) || !data.pending) throw new Error(`${rel(app.dir)} has no pending step to resolve (a held application is finished with app reopen or app submit)`);
       const done = String(data.pending);

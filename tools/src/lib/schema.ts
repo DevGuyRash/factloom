@@ -15,6 +15,7 @@ export const DOC_TYPES = {
   queue: ["person"],
   searches: ["person"],
   worker: ["person", "worker"],
+  "worker-private": ["person", "worker"],
   employers: ["person"],
   "run-log": ["person", "started"],
   dashboard: ["person"],
@@ -94,7 +95,8 @@ export const ENUMS: ReadonlyArray<{ type: DocType; field: string; values: readon
 ];
 
 /** Answers whose values stay out of committed records (records name the id only). */
-export const SENSITIVE_ANSWER_PREFIXES = ["eeo.", "background.criminal-history", "background.drug-screen", "history.terminated", "background.health-screening", "eligibility.essential-functions", "accommodations.", "contact.address", "documents.references"] as const;
+const SENSITIVE_ANSWER_PREFIXES = ["eeo.", "background.criminal-history", "background.drug-screen", "history.terminated", "background.health-screening", "eligibility.essential-functions", "accommodations.", "contact.address", "documents.references"] as const;
+export const isSensitiveAnswer = (id: string): boolean => SENSITIVE_ANSWER_PREFIXES.some((prefix) => (prefix.endsWith(".") ? id.startsWith(prefix) : id === prefix));
 
 export const RESUME_EXTENSIONS = [".pdf", ".docx"] as const;
 /** Text that marks a draft or sample; it never belongs in a sendable resume or letter. */

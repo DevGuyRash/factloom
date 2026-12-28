@@ -34,17 +34,26 @@ own answers, and the checks on authorization and privacy, are the lines that bin
    holds it says how many can be worked again now and which of the person's answers would free the most;
    long groups show their first few (`--all` shows every one). A batch starts from the shorter brief
    `run start` prints, and needs this only for the daily steps.
-4. `resumes worker [list]` / `resumes worker set <name> [--browser "..."] [--resumes <variant,...>]
-   [--answer <catalog-id>=<answer> ...] [--words "..."]` — what one worker applies for, when the person's
-   browsers differ. A worker is one agent in one browser; `--worker` (or `RESUMES_WORKER`) names it on
-   every `run`, `queue`, `searches`, `app`, `score`, and `onboarding find` command. Workers applying for one person keep
-   separate run logs while sharing the queue, records, and answers. One with its own part is handed only
-   the searches and unfinished applications for its resumes, keeps its own search passes, uses its own
-   answers ahead of the shared ones, and the postings it finds are left to it. The rest, postings and
-   searches that name no resume included, is for the workers without one (for everyone, once every active
-   resume has a worker of its own). `queue skip` leaves alone what is another's to judge, and nobody can
-   mark a resume as sent that is another worker's.
-   `worker remove <name>` takes the part away again. Resumes change later, so
+4. `resumes worker [list]` / `resumes worker set <name> [--browser "..."] [--sites <site,...>]
+   [--resumes <variant,...>] [--answer <catalog-id>=<answer> ...] [--answer <catalog-id>+=<addition> ...]
+   [--ask "<a new question>"] [--private] [--words "..."]` — one worker's setup, when the person's agents
+   differ. A worker is one agent in one signed-in browser profile; `--worker` (or `RESUMES_WORKER`) names it
+   on every `run`, `queue`, `searches`, `app`, `score`, and `onboarding find` command. Workers applying for
+   one person keep separate run logs while sharing the queue, records, and answers. With a setup:
+   - What the worker finds or starts is its own until it is done, wherever the form is, and the commands
+     refuse it to the others. Only a resume that other workers were given passes an application on, to them.
+   - It runs the searches for its resumes, on its sites (by name, or by address such as `linkedin.com`), and
+     those added for it with `searches add --own`, which no other worker gets. The rest, searches that name
+     no resume included, is for the workers without a part (for everyone, once every active resume has a
+     worker of its own).
+   - Its own answers go ahead of the shared ones, or beside them with `+=`. `--ask` adds a question the
+     catalog lacks, and only the question is shared.
+   - What one worker rules out, a worker with another setup may still add.
+   - Private answers, and those given with `--private`, are kept with the person's words for it in the
+     git-ignored `workers/<name>.local.md`; the commands name them without showing them, and a form's
+     answers go in the record with the id alone. Where that file is missing, the worker's commands stop
+     rather than use the shared answers.
+   `worker remove <name>` takes the setup away again, and its work is anyone's. Resumes change later, so
    `run start` also names the ones no worker was given and any that is gone: when the person's words put
    one with a worker that has a part, give that worker its whole list again.
 5. `resumes run start --worker <w> [--used <percent>] --person <p>` — opens a batch in the worker's run
@@ -115,7 +124,7 @@ own answers, and the checks on authorization and privacy, are the lines that bin
 4. `resumes queue start <url|#> --worker <w> --person <p>` when you begin working an item already queued: it
    claims the item for your worker, and refuses one another worker claimed within `queue_lease_minutes`.
    `queue next` leaves those out, and `app new` claims its posting the same way; a lapsed claim is open to
-   any worker, which continues the application already started. `queue start <application>` takes up a held or
+   any worker the posting may go to, which continues the application already started. `queue start <application>` takes up a held or
    unfinished one the same way: it reopens it and puts it in the queue as your work in progress, so it comes
    back if you stop. On a sent application it claims the follow-up that is due.
 5. `resumes app new --company X --role Y [--url U] [--source S] [--site Z] [--requisition R]

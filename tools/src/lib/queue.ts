@@ -12,7 +12,7 @@ import { findOne, personDir, repoRoot, resolvePerson, today } from "./repo.ts";
 import { FILE_NAMES, QUEUE_STATUS } from "./schema.ts";
 import { scamBlocked } from "./scam.ts";
 import { normalizeUrl, postingLinkKeys } from "./text.ts";
-import { finder, partOf } from "./workers.ts";
+import { belongs, finder, ownership, requireMine, type Belongs } from "./workers.ts";
 
 export type QueueStatus = (typeof QUEUE_STATUS)[number];
 export type QueueItem = {
@@ -25,9 +25,12 @@ export type QueueItem = {
   /** The worker working the posting (absent for the unnamed worker), and when it claimed it (an ISO time). */
   worker?: string;
   claimed?: string;
-  /** The worker that found it while applying for its own part of the search (`resumes worker`); others leave it alone. */
+  /** The worker with a setup of its own (`resumes worker`) that found it; others leave it alone. */
   for?: string;
 };
+/** What a posting says about whose it is: its application's record once there is one; until then who found it, and where it is. */
+export const workOf = (item: QueueItem, record?: Record_ | null): Belongs =>
+  record ? belongs(record) : { for: item.for, ...(item.application ? {} : { url: item.url, source: item.source }) };
 type QueueDoc = { type: "queue"; person: string; items: QueueItem[] };
 
 /** The person's queue file (found by type; created at the conventional path when absent). */
@@ -189,6 +192,7 @@ export function claimFor(person: string, record: Pick<Record_, "url" | "source">
     for (const i of hits) {
       const by = heldClaim(items[i], worker, lease);
       if (by) return by;
+      requireMine(person, worker, workOf(items[i]), items[i].url, root);
     }
     for (const i of hits) items[i] = withoutUndefined({ ...items[i], ...patch, ...claimPatch(worker) });
     if (hits.length) saveQueue(person, items, root);
@@ -225,7 +229,7 @@ export type AddResult = { added: boolean; reason?: "queued" | "applied"; item?: 
 /**
  * Adds a posting unless it is already queued or already applied for (the same link, or the same requisition).
  * A posting whose company and title only resemble an earlier application is added, with `match` naming it. One that was
- * ruled out was judged for one worker's part of the search, so a worker with another part may still add it.
+ * ruled out was judged for one worker's setup, so a worker with another may still add it.
  */
 export function enqueue(person: string, item: Omit<QueueItem, "found" | "status"> & Partial<Pick<QueueItem, "found" | "status">>, root = repoRoot(), apps = listApplications(person, root)): AddResult {
   return withQueueLock(person, root, () => enqueueUnlocked(person, item, root, apps));
@@ -257,13 +261,14 @@ export function skipPostings(person: string, skips: Skip[], worker: string | und
     const { items } = loadQueue(person, root), byLink = new Map<string, QueueItem>();
     const known = (item: QueueItem) => postingLinkKeys(item).forEach((key) => byLink.set(key, item));
     [...loadFinished(person, root), ...items].forEach(known);
-    const lease = loadPipelineConfig(root).queue_lease_minutes, mine = partOf(person, worker, root), found = finder(person, worker, root);
+    const lease = loadPipelineConfig(root).queue_lease_minutes, { owners, takes } = ownership(person, root), found = finder(person, worker, root);
     const left = skips.map((s) => {
       const item = postingLinkKeys(s).map((key) => byLink.get(key)).find(Boolean);
       if (item?.status === "done") return `already ${item.outcome ?? "done"}`;
       const claim = item && heldClaim(item, worker, lease);
       if (claim) return `${claim.worker ? `worker ${claim.worker}` : "the unnamed worker"} is working it`;
-      if (item && !mine(item) && !inHand(item, worker)) return item.for ? `it is worker ${item.for}'s to judge` : "it is for the workers without a part of their own";
+      const work = item && workOf(item, apps.find((x) => x.name === item.application)?.record);
+      if (work && !takes(worker, work) && !inHand(item, worker)) return owners(work).length ? `it is worker ${owners(work).join(" or ")}'s to judge` : "it is for the workers without a part of their own";
       const match = item ? null : findDuplicate(person, { company: s.company, role: s.role, url: s.url, source: s.source }, root, apps);
       if (match && match.by !== "title") return `already applied for, same ${match.by}: ${match.app.name}`;
       const next = withoutUndefined({ found: today(), url: s.url, company: s.company, role: s.role, source: s.source, for: found, ...item, status: "done", outcome: "skipped", note: s.reason, rule: s.rule ?? item?.rule });

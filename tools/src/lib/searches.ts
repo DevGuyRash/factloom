@@ -5,13 +5,15 @@ import { findOne, personDir, repoRoot, stamp, today } from "./repo.ts";
 
 export { stamp };
 import { FILE_NAMES } from "./schema.ts";
-import { finder, partOf } from "./workers.ts";
+import { listWorkers, loadWorker, ownership, type Belongs } from "./workers.ts";
 
 export type SearchItem = {
   id: string; variant?: string; site?: string; url: string; query?: string; filters?: string;
   every_days: number; last_run?: string | null;
   /** What the last run turned up, and every run's new postings added up: how productive the search is. */
   last_found?: number; last_new?: number; runs?: number; new_total?: number;
+  /** The one worker that runs it, when it was added for that worker's own goals. */
+  for?: string;
   /** A search set aside (nothing new for a while, a broken page) until this date. */
   paused_until?: string; paused_reason?: string;
 };
@@ -27,12 +29,33 @@ export type SearchesDoc = {
 } & Pass;
 type Pass = { pass_started?: string; pass_ran?: string[]; pass_new?: number; last_pass?: LastPass };
 
-/** One worker's view of the saved searches: the ones for the resumes it applies with, and the pass it is on. */
+/** One worker's view of the saved searches: the ones it runs, and the pass it is on. */
 export type SearchScope = { takes: (s: SearchItem) => boolean; pass: (doc: SearchesDoc) => Pass };
 const EVERYONE: SearchScope = { takes: () => true, pass: (doc) => doc };
+/** A search as work that is somebody's: one added for a worker is that worker's alone, whatever its setup says now. */
+export const searchWork = (person: string, s: SearchItem, root = repoRoot()): Belongs => (loadWorker(person, s.for, root) ? { for: s.for } : { resume: s.variant, site: s.site, url: s.url });
 export function searchScope(person: string, worker: string | undefined, root = repoRoot()): SearchScope {
-  const mine = partOf(person, worker, root), own = finder(person, worker, root);
-  return { takes: (s) => mine({ resume: s.variant }), pass: own ? (doc) => ((doc.worker_passes ??= {})[own] ??= {}) : (doc) => doc };
+  const { owners, takes } = ownership(person, root), own = listWorkers(person, root).find((w) => w.worker === worker);
+  // A worker with sites or searches of its own leaves the shared ones to the others.
+  const apart = !!own && (!!own.sites?.length || loadSearches(person, root).items.some((s) => s.for === worker));
+  return {
+    takes: (s) => {
+      const work = searchWork(person, s, root);
+      return takes(worker, work) && (!apart || owners(work).length > 0);
+    },
+    pass: own && (apart || own.resumes?.length) ? (doc) => ((doc.worker_passes ??= {})[own.worker] ??= {}) : (doc) => doc,
+  };
+}
+
+/** The saved searches no worker with a setup runs, and the workers whose setup leaves them none, to settle when a setup changes. */
+export function searchesToSettle(person: string, root = repoRoot()): string[] {
+  const { items } = loadSearches(person, root), setups = listWorkers(person, root).map((w) => ({ name: w.worker, scope: searchScope(person, w.worker, root) }));
+  const left = setups.length ? items.filter((s) => !setups.some((w) => w.scope.takes(s))).map((s) => s.id) : [];
+  const idle = setups.filter((w) => !items.some(w.scope.takes)).map((w) => w.name);
+  return [
+    ...(left.length ? [`${left.length} saved search(es) are only for a worker without a setup: ${left.slice(0, 5).join(", ")}${left.length > 5 ? ", ..." : ""}`] : []),
+    ...(items.length && idle.length ? [`no saved search is for ${idle.join(", ")}: add its own (searches add ... --own --worker <name>)`] : []),
+  ];
 }
 
 const BODY = "\n# Saved searches\n\nOne for each target title on each job site. `resumes searches next` suggests the next ones, the ones run longest ago first; `searches mark` records each run and counts the pass; `every_days` says when one is due again between sessions. Managed by `resumes searches`.\n";
@@ -148,13 +171,13 @@ export function passStatus(doc: SearchesDoc, now = Date.now(), scope: SearchScop
 /**
  * Saves a new search. Refuses an id already taken, a search another one already runs (the same URL, query, and
  * filters would find the same postings twice; sites that keep the query out of the URL share one URL), and a
- * variant that is not an active resume.
+ * variant that is not an active resume. One worker's own search may repeat another's.
  */
 export function addSearch(person: string, item: SearchItem, root = repoRoot()): SearchItem {
   const { items } = loadSearches(person, root);
   if (!/^[a-z0-9][a-z0-9._-]*$/.test(item.id)) throw new Error(`search id ${item.id}: use lowercase letters, digits, and - . _`);
   if (items.some((s) => s.id === item.id)) throw new Error(`a search ${item.id} exists already`);
-  const key = (s: SearchItem) => [s.url, s.query ?? "", s.filters ?? ""].map((v) => String(v).trim().toLowerCase()).join("\n");
+  const key = (s: SearchItem) => [s.url, s.query ?? "", s.filters ?? "", s.for ?? ""].map((v) => String(v).trim().toLowerCase()).join("\n");
   const same = items.find((s) => key(s) === key(item));
   if (same) throw new Error(`search ${same.id} already runs ${item.url}${item.query ? ` for "${item.query}"` : ""}`);
   if (item.variant) {

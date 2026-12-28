@@ -319,11 +319,11 @@ test("a worker with its own part of the search gets only that, answers with its 
   assert.match(cli(["queue", "next", "--count", "9", "--worker", "chrome"]).out, /Billing Clerk/, "without its worker, that work is anyone's");
 }));
 
-test("a worker's part holds no private answer, is removed by its name only, and never becomes everyone's", fixture((fx, cli) => {
+test("a worker's part keeps a private answer out of Git, is removed by its name only, and never becomes everyone's", fixture((fx, cli) => {
   fx.write(`${PERSON}/private.local.md`, "---\ntype: private\nperson: pat-lee\n---\n\n### comp.minimum\n- Answer: a private figure\n- Policy: confirm\n");
-  const refused = cli(["worker", "set", "brave", "--answer", "comp.minimum=another private figure"], 1);
-  assert.match(refused.err, /comp\.minimum is the same for every worker/);
-  assert.doesNotMatch(refused.out + refused.err, /private figure/);
+  const kept = cli(["worker", "set", "brave", "--answer", "comp.minimum=another private figure"]);
+  assert.doesNotMatch(kept.out + kept.err + readFileSync(join(fx.root, PERSON, "workers/brave.md"), "utf8"), /private figure/);
+  assert.match(readFileSync(join(fx.root, PERSON, "workers/brave.local.md"), "utf8"), /another private figure/);
   assert.match(cli(["worker", "set", "brave", "--answer", "prefs.usage-limit=10%"], 1).err, /the same for every worker/);
 
   const profile = readFileSync(join(fx.root, PERSON, "profile.md"), "utf8");
