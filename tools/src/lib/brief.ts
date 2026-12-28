@@ -8,7 +8,7 @@ import { listRuns, logLines, summarySent, workerRuns } from "./runlog.ts";
 import { pendingSnapshot } from "./stats.ts";
 import { addDays, answerLookup, unclearLeave } from "./holds.ts";
 import { approvalAdvice, approvalOpen } from "./standing.ts";
-import { describeWorker, listWorkers, loadWorker } from "./workers.ts";
+import { describeWorker, listWorkers, loadWorker, partsToSettle } from "./workers.ts";
 import { worklist } from "./worklist.ts";
 
 const clock = (d: Date) => d.toLocaleString("en-CA", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -42,6 +42,7 @@ export function activationBrief(person: string, since: number | null, root = rep
   const own = loadWorker(person, worker, root), others = listWorkers(person, root).filter((w) => w.worker !== worker && w.resumes);
   if (own) lines.push(...describeWorker(own));
   if (others.length && !own?.data.resumes) lines.push(`${others.map((w) => `${w.worker} applies with ${w.resumes!.join(", ")}`).join("; ")}: that part is not yours`);
+  lines.push(...partsToSettle(person, root));
   const kinds = [...new Set(s.held.map((h) => h.kind ?? "unsorted"))].map((k) => `${k} ${s.held.filter((h) => (h.kind ?? "unsorted") === k).length}`);
   if (approvalOpen(person, root)) lines.push(`first: nothing can be sent until consent.standing-approval is answered; ${approvalAdvice(person, root)}`);
   const unclear = unclearLeave(answerLookup(person, root, worker));

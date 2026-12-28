@@ -2,7 +2,7 @@ import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { locked } from "../lib/queue.ts";
 import { rel, resolvePerson } from "../lib/repo.ts";
-import { describeWorker, listWorkers, loadWorker, removeWorker, setWorker } from "../lib/workers.ts";
+import { describeWorker, listWorkers, loadWorker, partsToSettle, removeWorker, setWorker } from "../lib/workers.ts";
 
 /** `--answer id=value`, as often as needed; an empty value takes the worker's own answer away. */
 function answerFlags(argv: string[]): Record<string, string> {
@@ -34,6 +34,7 @@ const command: Command = {
       const all = listWorkers(person);
       if (!all.length) console.log("every worker shares the whole search; give one its own part with `resumes worker set`");
       for (const w of all) for (const [i, line] of describeWorker(loadWorker(person, w.worker)!).entries()) console.log(`${i ? "  " : ""}${line}`);
+      for (const line of partsToSettle(person)) console.log(line);
       return 0;
     }
     if (sub === "set") {

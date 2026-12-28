@@ -82,6 +82,19 @@ export function describeWorker(w: { data: WorkerDoc; body: string }): string[] {
   ];
 }
 
+/**
+ * Where the workers' resumes and the active ones have come apart, since resumes change after a worker is given some:
+ * one that is gone, and the ones no worker was given, which nobody takes when every running worker has a part.
+ */
+export function partsToSettle(person: string, root = repoRoot()): string[] {
+  const active = activeVariants(person, root), given = listWorkers(person, root).filter((w) => w.resumes?.length);
+  const left = given.length ? active.filter((v) => !given.some((w) => w.resumes!.includes(v))) : [];
+  return [
+    ...given.flatMap((w) => w.resumes!.filter((v) => !active.includes(v)).map((v) => `first: ${w.worker} was given ${v}, which is no longer an active resume: give it its whole list again (worker set ${w.worker} --resumes <variant,...>)`)),
+    ...(left.length ? [`no worker was given ${left.join(", ")}: those are for the workers without a part. When the person's words put one with a worker that has a part, add it to that worker's list (worker set <name> --resumes <its whole list>)`] : []),
+  ];
+}
+
 /** What a posting, an application, or a search says about whose it is: the resume it goes out with, or who found it. */
 export type Belongs = { resume?: string; for?: string };
 

@@ -205,6 +205,37 @@ test("an employer the person blocks while an application is being filled is not 
 
 const guide = (variant: string) => `---\ntype: resume-guide\nperson: pat-lee\nvariant: ${variant}\nstatus: approved\n---\n\n# ${variant}\n`;
 
+test("every batch says which resumes no browser was given and which are gone, as resumes change and for each person", fixture((fx, cli) => {
+  for (const v of ["accounts", "engineer"]) fx.write(`${PERSON}/resumes/active/${v}/guide.md`, guide(v));
+  answerEssentials(fx.root);
+  cli(["onboarding", "start"]);
+  const brief = (worker: string) => { const out = cli(["run", "start", "--worker", worker]).err; cli(["run", "end", "--worker", worker]); return out; };
+  assert.doesNotMatch(brief("brave"), /no worker was given/, "nothing to say while every browser shares the whole search");
+  cli(["worker", "set", "brave", "--resumes", "accounts", "--words", "This one does accounts payable and the like."]);
+  cli(["worker", "set", "chrome", "--resumes", "engineer"]);
+  assert.doesNotMatch(brief("brave"), /no worker was given|no longer an active/);
+
+  // With a part each, neither browser takes a resume added later, so both say so until it is placed.
+  for (const v of ["billing", "designer"]) fx.write(`${PERSON}/resumes/active/${v}/guide.md`, guide(v));
+  for (const worker of ["brave", "chrome"]) assert.match(brief(worker), /no worker was given billing, designer: /);
+  assert.match(cli(["worker"]).out, /no worker was given billing, designer: /);
+  cli(["worker", "set", "brave", "--resumes", "accounts,billing"]);
+  assert.match(brief("chrome"), /no worker was given designer: /, "placing one resume says nothing about another");
+
+  renameSync(join(fx.root, PERSON, "resumes/active/accounts"), join(fx.root, PERSON, "resumes/active/payables"));
+  const renamed = brief("brave");
+  assert.match(renamed, /first: brave was given accounts, which is no longer an active resume/);
+  assert.match(renamed, /no worker was given designer, payables: /);
+  cli(["worker", "set", "brave", "--resumes", "payables,billing"]);
+  assert.doesNotMatch(brief("brave"), /no longer an active|payables: those/);
+
+  // What a browser is for is one person's setting: for somebody else the same browser applies with everything.
+  fx.write("people/jordan-rivera/profile.md", "---\ntype: profile\nperson: jordan-rivera\nname: Jordan Rivera\napply: enabled\n---\n");
+  fx.write("people/jordan-rivera/resumes/active/nurse/guide.md", guide("nurse").replace("pat-lee", "jordan-rivera"));
+  const other = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), "worker", "--person", "jordan-rivera"], { cwd: fx.root, env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8" });
+  assert.match(other.stdout, /every worker shares the whole search/);
+}));
+
 test("a worker with its own part of the search gets only that, answers with its own answers, and sends no other resume", fixture((fx, cli) => {
   for (const v of ["accounts", "engineer"]) fx.write(`${PERSON}/resumes/active/${v}/guide.md`, guide(v));
   answerEssentials(fx.root);
