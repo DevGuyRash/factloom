@@ -103,6 +103,7 @@ export const DRAFT_MARKERS = /placeholder|lorem ipsum|\bTODO\b|\bTBD\b|xx\/xx/i;
 export const APPLICATION_DIR = /^\d{4}-\d{2}-\d{2}_[a-z0-9]+(?:-[a-z0-9]+)*_[a-z0-9]+(?:-[a-z0-9]+)*$/;
 export const DATE = /^\d{4}-\d{2}-\d{2}$/;
 export const MAX_TRACKED_BYTES = 20 * 1024 * 1024;
+export const COVER_LETTER_SUFFIX = "_Cover_Letter";
 
 /** Conventional file names for new documents; readers still locate files by `type`. */
 export const FILE_NAMES = {

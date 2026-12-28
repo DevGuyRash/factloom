@@ -46,8 +46,8 @@ function tailorSection(facts: Facts, lexicon: Lexicon, postingTerms: Set<string>
       return { ref: newRef, score: entryScore };
     });
     // Jobs keep the variant's order, newest first: a history out of date order reads as a mistake. Projects move by relevance.
-    const projects = byScoreDesc(ranked.filter((r) => !r.ref.job), (r) => r.score);
-    return { ...vs, entries: ranked.map((r) => (r.ref.job ? r : projects.shift()!).ref) };
+    const projects = byScoreDesc(ranked.filter((r) => r.ref.project), (r) => r.score);
+    return { ...vs, entries: ranked.map((r) => (r.ref.project ? projects.shift()! : r).ref) };
   }
   return vs;
 }

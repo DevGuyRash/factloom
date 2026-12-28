@@ -69,7 +69,10 @@ test("the CLI ranks inline and shared claims and records the rendered upload and
     const spec = YAML.parse(readFileSync(variant, "utf8"));
     spec.sections.push(
       { title: "Skills", labeled: [{ label: "Design", items: "Figma" }, { label: "Models", items: "Python" }] },
-      { title: "Experience", entries: [{ job: "new", title: "Research Lead", dates: "2024", bullets: ["Led two teams.", "Built Python models."] }] },
+      { title: "Experience", entries: [
+        { title: "Program Director", dates: "2025", bullets: ["Opened a new observatory."] },
+        { title: "Research Lead", dates: "2024", bullets: ["Led two teams.", "Built Python models."] },
+      ] },
       { title: "Education", lines: [{ left: "Hill College", rest: " | Applied Statistics" }] },
     );
     writeFileSync(variant, YAML.stringify(spec));
@@ -81,7 +84,8 @@ test("the CLI ranks inline and shared claims and records the rendered upload and
     const path = join(dir, "resume-tailored.yaml");
     const tailored = YAML.parse(readFileSync(path, "utf8"));
     assert.equal(tailored.sections[1].labeled[0].label, "Models");
-    assert.deepEqual(tailored.sections[2].entries[0].bullets, ["Built Python models.", "Led two teams."]);
+    assert.equal(tailored.sections[2].entries[0].title, "Program Director");
+    assert.deepEqual(tailored.sections[2].entries[1].bullets, ["Built Python models.", "Led two teams."]);
     tailored.headline = "Senior Python Architect";
     tailored.sections.unshift({ title: "Summary", paragraph: "I build climate forecasts." });
     tailored.sections[1].entries[0].bullets = ["0", { text: "Raised coverage by 38% using Rust." }];
@@ -95,6 +99,11 @@ test("the CLI ranks inline and shared claims and records the rendered upload and
     const letter = join(dir, "cover-letter.md");
     writeFileSync(letter, "---\ntype: cover-letter\nperson: pat-lee\n---\nDear Acme team, this fictional candidate needs confirmation.\n");
     cli("letter", letter);
+    const wrong = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), "app", "submitting", dir, "--artifact", join(dir, "Pat_Lee_Cover_Letter.docx")],
+      { cwd: fx.root, env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8" });
+    assert.equal(wrong.status, 1);
+    assert.match(wrong.stderr, /names a cover letter/);
+    assert.equal(readDoc(join(dir, "record.md")).data.submit_clicked, undefined);
     cli("app", "submitting", dir, "--artifact", file);
     cli("app", "submit", dir, "--confirmation", "Fixture receipt");
     const record = readDoc(join(dir, "record.md")).data;

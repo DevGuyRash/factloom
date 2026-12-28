@@ -8,6 +8,7 @@ import YAML from "yaml";
 import type { Variant } from "../render/spec.ts";
 import { personDir, stamp } from "./repo.ts";
 import type { Record_ } from "./applications.ts";
+import { COVER_LETTER_SUFFIX, FILE_NAMES } from "./schema.ts";
 import { wasSent } from "./applications.ts";
 
 export type ArtifactIdentity = { mode: "genuine_career" | "synthetic_research" | "unknown"; batch_id?: string };
@@ -16,7 +17,7 @@ type Build = { version: 1; person: string; application: string; identity: Artifa
 type Association = { state: "pending" | "submitted" | "unknown"; snapshot: string | null; sha256?: string; submitted_on?: string; reason?: string };
 export type FrozenArtifact = { state: Association["state"]; identity: ArtifactIdentity; spec: Variant | null; source_revision: string | null; files: string[]; selected_file: string | null; reason?: string };
 const BUILD = "tailored-artifact.json";
-const SPEC = "resume-tailored.yaml";
+const SPEC = FILE_NAMES.tailoredResume;
 const hash = (bytes: string | Buffer) => createHash("sha256").update(bytes).digest("hex");
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 
@@ -245,6 +246,9 @@ export function freezeSubmissionArtifact(dir: string, record: Record<string, unk
   const build = existsSync(specPath) ? readBuild(dir, record, from) : null;
   const candidates = tailoredDocuments(from);
   const names = selected_file ? [selected_file] : candidates;
+  if (names.some(name => name.replace(/\.(docx|pdf)$/i, "").toLowerCase().endsWith(COVER_LETTER_SUFFIX.toLowerCase()))) {
+    throw new Error("--artifact names a cover letter; select the resume instead");
+  }
   const files = names.map(name => ({ name, sha256: hash(readFileSync(safeArtifactPath(dir, join(from, name)))) }));
   if (!files.length) return unknownAssociation("no exact document bytes were recorded before this submit click");
 

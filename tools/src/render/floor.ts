@@ -28,7 +28,7 @@ export function belowFloor(content: ResumeContent, facts: Facts, variant: Varian
   for (const s of variant.sections) {
     if (!("entries" in s)) continue;
     for (const ref of s.entries) {
-      if (!ref.job) continue;
+      if (ref.project) continue;
       const job = entryFactOf(facts, ref);
       if (!job.dates) out.push(`job "${clip(job.title)}" has no dates`);
     }
