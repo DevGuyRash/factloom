@@ -97,7 +97,7 @@ test("the person's usage limit pauses the run between batches, says so once, and
   assert.match(cli(["run", "end", "--used", "58", "--worker", "chrome"]).out, /this batch: 0 submitted, 1 held, 0 skipped in \d+ min; allowance used 58%/);
 
   const paused = cli(["run", "start", "--used", "61%", "--worker", "chrome"], 1).err;
-  assert.match(paused, /paused: 61% of the allowance is used and their limit is 60%[\s\S]*Tell the person this once/);
+  assert.match(paused, /paused: 61% of the allowance is used and their limit is 60%[\s\S]*run is over until they ask for it again: record that for every worker[\s\S]*remove every schedule[\s\S]*Tell the person this once, and that asking for the run again starts it again/);
   assert.match(cli(["run", "start", "--used", "62", "--worker", "chrome"], 1).err, /They were told already: end quietly/);
   assert.match(cli(["run", "start", "--used", "4", "--worker", "chrome"]).err, /queue 1 open/, "the work waited");
   assert.match(cli(["queue", "next", "--worker", "chrome"]).out, /beta/);
@@ -120,6 +120,52 @@ test("on a host that keeps its usage in files the limit is read there, with the 
   cli(["run", "start", "--worker", "chrome"], 0, env);
 }));
 
+test("the limit is noticed at the end of the batch that reaches it, and a stop holds for whoever starts next until the person asks again", fixture((fx, cli) => {
+  queue(cli, ["acme", "beta"]);
+  answer(cli, "prefs.run-schedule", "Every 15 minutes");
+  answer(cli, "prefs.usage-limit", "60%");
+  assert.match(cli(["run", "start", "--worker", "chrome"]).err, /pass it to every `run start` and `run end`/, "an unchecked start opens one batch, not two");
+  const end = cli(["run", "end", "--used", "61", "--worker", "chrome"]).err;
+  assert.match(end, /61% of the allowance is used and their limit is 60%[\s\S]*run is over until they ask for it again[\s\S]*remove every schedule/);
+  assert.doesNotMatch(end, /left for the next batch/);
+  answer(cli, "prefs.run-schedule", "Stopped at the usage limit; was every 15 minutes");
+  // A schedule nobody could remove starts one more after the allowance has started over.
+  for (const worker of ["chrome", "brave"]) assert.match(cli(["run", "start", "--used", "2", "--worker", worker], 1).err, /^stopped: the run is stopped until they ask for it again[\s\S]*Start no batch\. Remove the schedule/);
+  answer(cli, "prefs.run-schedule", "Every 15 minutes");
+  // An end that cannot see the share says so, and one after a stop sends nobody on to another batch.
+  cli(["run", "start", "--used", "59", "--worker", "chrome"]);
+  assert.match(cli(["run", "end", "--worker", "chrome"]).err, /can't be checked[\s\S]*If it is reached now: Their run is over/);
+  cli(["run", "start", "--used", "59", "--worker", "chrome"]);
+  answer(cli, "prefs.run-schedule", "Stopped; was every 15 minutes");
+  const halted = cli(["run", "end", "--used", "59", "--worker", "chrome"]).err;
+  assert.match(halted, /the run is stopped until they ask for it again[^\n]*Start no other batch/);
+  assert.doesNotMatch(halted, /left for the next batch/);
+  answer(cli, "prefs.run-schedule", "Every 15 minutes");
+  cli(["worker", "set", "brave", "--answer", "prefs.run-schedule=Stopped; was every 30 minutes"]);
+  assert.match(cli(["run", "start", "--used", "2", "--worker", "brave"], 1).err, /^stopped: /);
+  assert.match(cli(["run", "start", "--used", "2", "--worker", "chrome"]).err, /queue 2 open/, "stopping one leaves the other at work");
+  cli(["run", "end", "--worker", "chrome"]);
+  cli(["worker", "set", "brave", "--answer", "prefs.run-schedule=every 30 minutes"]);
+  answer(cli, "prefs.run-schedule", "Stopped; was every 15 minutes");
+  assert.match(cli(["run", "start", "--used", "2", "--worker", "brave"], 1).err, /^stopped: /, "a stop for everyone reaches a worker with its own schedule");
+
+  const profile = join(fx.root, PERSON, "profile.md");
+  writeFileSync(profile, readFileSync(profile, "utf8").replace("apply: enabled", "apply: disabled"));
+  assert.match(cli(["run", "start", "--worker", "chrome"], 1).err, /^stopped: their profile turns applying off/);
+}));
+
+test("hours the person keeps free are read before a batch opens or changes anything", fixture((fx, cli) => {
+  const logs = () => readdirSync(join(fx.root, PERSON, "runs")).length;
+  cli(["run", "start", "--worker", "chrome"]);
+  cli(["run", "end", "--worker", "chrome"]);
+  answer(cli, "prefs.active-hours", "Weekdays 9 to 17, Phoenix time");
+  queue(cli, ["acme"]);
+  const before = [logs(), readFileSync(join(fx.root, PERSON, "queue.md"), "utf8")];
+  assert.match(cli(["run", "start", "--worker", "chrome"], 1).err, /^not started yet: [^\n]*"Weekdays 9 to 17, Phoenix time"[^\n]*it is \w[^\n]*--hours-ok[^\n]*start no batch, change nothing/);
+  assert.deepEqual([logs(), readFileSync(join(fx.root, PERSON, "queue.md"), "utf8")], before);
+  assert.match(cli(["run", "start", "--hours-ok", "--worker", "chrome"]).err, /queue 1 open/);
+}));
+
 const submitting = (cli: Cli, dir: string, expected = 0) => cli(["app", "submitting", dir, "--no-resume", "no resume here", "--no-letter", "no field for it", "--worker", "chrome"], expected);
 
 test("a limit of applications a day stops the batch it is reached in, and every worker, on every host", fixture((fx, cli) => {
@@ -134,7 +180,11 @@ test("a limit of applications a day stops the batch it is reached in, and every 
   cli(["app", "submit", sent, "--confirmation", "Thank you", "--worker", "chrome"]);
   assert.match(cli(["queue", "next", "--worker", "chrome"]).out, /their limit of 1 applications a day is reached/);
   cli(["run", "end", "--worker", "chrome"]);
-  for (const worker of ["chrome", "brave"]) assert.match(cli(["run", "start", "--worker", worker], 1).err, /limit of 1 applications a day is reached; go on tomorrow/, "it is the person's, whichever worker applied");
+  for (const worker of ["chrome", "brave"]) {
+    const { err } = cli(["run", "start", "--worker", worker], 1);
+    assert.match(err, /limit of 1 applications a day is reached; go on tomorrow/, "it is the person's, whichever worker applied");
+    assert.doesNotMatch(err, /schedule/, "tomorrow's batches still need it");
+  }
 }));
 
 test("a usage limit nothing can check is said, not passed over", fixture((_fx, cli) => {
@@ -344,6 +394,9 @@ test("the batch prompt starts a fresh agent, and the schedule's prompt has its c
   const batch = cli(["template", "batch-prompt", "--set", "worker=chrome", "--set", "bound=40 submissions"]).out;
   assert.match(batch, /^Work one batch of Pat Lee's job applications in [^\n]*, as worker `chrome`[^\n]* Pass `--person pat-lee --worker chrome` to every [^\n]*The skills and the commands are in [^\n]*`RESUMES_ROOT=/, "this fixture's records are apart from them");
   assert.match(batch, /until Pat Lee says stop or it reaches its bound: 40 submissions\./);
+  assert.match(batch, /When `run start` refuses, do what it says, tidy up as the last lines here say, and stop/, "a spent allowance has it remove the schedule");
+  assert.ok(batch.indexOf("run start") < batch.indexOf("SKILL.md"), "a start that is turned away reads nothing else");
+  assert.match(batch, /When a schedule opened this conversation and this host lets you archive it, do that last, and archive no other/);
   assert.doesNotMatch(batch, /<!--|\{\{/);
   const schedule = cli(["template", "automation-prompt", "--set", "worker=chrome", "--set", "bound=40 submissions"]).out;
   assert.match(schedule, /Start a new agent for the next batch, one that gets none of this conversation, and have it follow `\S+ template batch-prompt --person pat-lee --set worker=chrome --set bound="40 submissions"`/);

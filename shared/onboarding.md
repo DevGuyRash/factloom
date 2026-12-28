@@ -18,14 +18,26 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 
 ### prefs.usage-limit (core)
 - Ask: Applying uses your AI plan's allowance, which everything else you do with it shares. How much may it take before the run pauses: a share of the allowance (for example "stop at 60%"), a number of applications a day (for example "25 a day"), both, or no limit?
-- Use: `./resumes run start` checks it before every batch and refuses once it is reached, with when work resumes
-- Shape: a percentage of the allowance; a number of applications a day; or none
+- Use: `./resumes run start` checks it before every batch and refuses once it is reached. A share of the allowance ends the run until the person asks for it again; after a number a day, work resumes the next day
+- Shape: a percentage of the allowance; a number of applications a day; or none, which is also the answer of someone who would rather not set one
+- Policy: confirm
+
+### prefs.run-schedule (core)
+- Ask: Once you are set up, applying goes on by itself: at each interval a new conversation opens in your app, works about three applications in your browser, closes its tabs, and ends. How often should one start, and should it use a particular model or reasoning effort? Unless you say otherwise: every 15 minutes, with whatever your app uses now. A start that finds the last one still at work ends at once.
+- Use: one schedule for each worker (the job-application skill's coordinating reference, "Keeping the run going"). `run start` checks it for a stop. One worker can have its own: `./resumes worker set <name> --answer prefs.run-schedule="…"`
+- Shape: an interval, or only when asked; a model and reasoning effort, or the app's own. "Stopped" at its start keeps every batch from starting
+- Policy: confirm
+
+### prefs.autonomy (core)
+- Ask: How much should the agents settle by themselves while you are away? Full: they work out whatever your records, your answers, and the other ways to apply can settle, and leave you only what nobody else can decide. Careful: the same, but an application waits for you the first time an answer had to be worked out rather than looked up. Unless you say otherwise: full. (Approving each application yourself is `consent.standing-approval`.)
+- Use: the job-application skill's "Working on your own"
+- Shape: full or careful
 - Policy: confirm
 
 ### browser.choice (core)
-- Ask: Which browsers may agents apply in for you (for example Chrome, Brave, or the host's built-in browser), and how many agents in each? Every agent shares your answers and records; each works one of these browsers.
+- Ask: Which browsers may agents apply in for you (for example Chrome, Brave, or the host's built-in browser), in which signed-in profile and account, and how many agents in each? Every agent shares your answers and records; each works one of these browsers.
 - Use: the browsers a worker may take. An agent works the browser the person named to it, otherwise one from this list that no running worker has (`run start` lists the workers' run logs), and names its worker for it (`chrome`, or `chrome-2` for a second profile or agent there). When the person wants one of them to differ (its own signed-in profile, sites, kind of role, or goals), `./resumes worker set` records only that.
-- Shape: browsers, each with how many agents
+- Shape: browsers, each with its profile, the account it is signed in with, and how many agents
 - Policy: confirm
 
 ### prefs.min-fit (essential)

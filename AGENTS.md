@@ -60,7 +60,7 @@ New resume batches default to the resume-builder's [research mode](.agents/skill
 
 ## Applying to jobs
 
-**Start a new subagent for each batch of applications.** An agent's whole conversation is sent to the model again at every step, so one conversation that works through many applications costs several times what fresh ones do. The conversation that talks with the person only coordinates: it starts one agent per batch without its own history, waits for it, and starts the next. The job-application skill says how, and what to do on a host that cannot start agents.
+**Give each batch of applications a fresh conversation.** An agent's whole conversation is sent to the model again at every step, so one conversation that works through many applications costs several times what fresh ones do. The conversation that talks with the person sets up a schedule that opens a new one for every batch. On a host without such a schedule it only coordinates: it starts one subagent per batch without its own history, waits for it, and starts the next. The job-application skill says how, and what to do on a host that can do neither.
 
 The job-application skill under `.agents/skills/` holds the procedure: session onboarding, finding postings, filling and submitting applications, cover letters, records, and the inbox. The resume-builder skill builds or improves resumes from the full sourced record; resume-reconciliation compares preserved submitted material and outcomes in a bounded review. A generic rejection establishes no cause. Skills live only in `.agents/skills/`; `.claude/skills` and `.codex/skills` are links to it, so every skill added there reaches both hosts. Hosts without skill support read a skill's `SKILL.md` and its references directly.
 

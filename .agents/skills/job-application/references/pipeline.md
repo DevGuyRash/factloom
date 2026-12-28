@@ -56,14 +56,19 @@ own answers, and the checks on truthfulness and privacy, are the lines that bind
    `worker remove <name>` takes the setup away again, and its work is anyone's. Resumes change later, so
    `run start` also names the ones no worker was given and any that is gone: when the person's words put
    one with a worker that has a part, give that worker its whole list again.
-5. `resumes run start --worker <w> [--used <percent>] --person <p>` — opens a batch in the worker's run
+5. `resumes run start --worker <w> [--used <percent>] [--hours-ok] --person <p>` — opens a batch in the worker's run
    log for the day, `people/<p>/runs/<timestamp>_<w>.md`, and prints what stands since the last one.
    `queue next` and `searches next` hand out nothing more once `batch_applications` were submitted or
    held in it, or `batch_minutes` have passed (0 turns a limit off); skipped postings do not count. They
    stop too at the person's applications a day, which `app submitting` checks again, and after `run end`
-   until the next `run start`. It refuses, and changes nothing, in three cases:
-   - The person's `prefs.usage-limit` is reached: it says when work resumes. The share of the plan used
-     comes from the host where it shows it to commands, otherwise from `--used`.
+   until the next `run start`. It refuses, and changes nothing, in these cases:
+   - The profile says `apply: disabled`, or `prefs.run-schedule` says that the person stopped the run or this
+     worker's part of it.
+   - `prefs.active-hours` keeps hours free: read them against the time it prints, and repeat it with
+     `--hours-ok` when this hour is one to work in.
+   - The person's `prefs.usage-limit` is reached: a number of applications a day clears the next day, a
+     share of the allowance ends the run until they ask for it again, which `run end` says too. The share used comes from the host where it
+     shows it to commands, otherwise from `--used`.
    - The worker's open run log was written within `run_active_minutes`: another agent of that worker may
      be at work, since every command of a batch marks its log. When that log is your own, from an earlier
      turn of the same conversation, `--takeover` goes on in the same batch. One left open longer than that

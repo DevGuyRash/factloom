@@ -11,7 +11,7 @@ import { approvalAdvice, approvalOpen } from "./standing.ts";
 import { describeWorker, listWorkers, loadWorker, othersParts, partOf, partsToSettle } from "./workers.ts";
 import { worklist } from "./worklist.ts";
 
-const clock = (d: Date) => d.toLocaleString("en-CA", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+export const clock = (d: Date) => d.toLocaleString("en-CA", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 
 /** When a worker's latest run log was last written, or null before its first activation. */
 export function lastActivity(person: string, worker: string | undefined, root = repoRoot()): number | null {
@@ -41,13 +41,14 @@ export function activationBrief(person: string, since: number | null, root = rep
   const lines: string[] = [];
   const own = loadWorker(person, worker, root), setups = listWorkers(person, root), others = othersParts(person, worker, root);
   const mine = partOf(person, worker, root);
+  const given = answerLookup(person, root, worker);
   if (own) lines.push(...describeWorker(own, root));
   else if (setups.length) lines.push(`${worker ?? "this worker"} has no setup: when the person meant ${setups.map((w) => (w.browser ? `${w.worker} (${w.browser})` : w.worker)).join(" or ")}, run end and start under that name`);
   if (others) lines.push(others);
   lines.push(...partsToSettle(person, root));
   const kinds = [...new Set(s.held.map((h) => h.kind ?? "unsorted"))].map((k) => `${k} ${s.held.filter((h) => (h.kind ?? "unsorted") === k).length}`);
   if (approvalOpen(person, root)) lines.push(`first: nothing can be sent until consent.standing-approval is answered; ${approvalAdvice(person, root)}`);
-  const unclear = unclearLeave(answerLookup(person, root, worker));
+  const unclear = unclearLeave(given);
   if (unclear.length) lines.push(`first: record whether these answers let you go ahead (onboarding answer <id> "<their words>" --grants yes|no): ${unclear.join(", ")}`);
   for (const c of s.submitClicked.filter((c) => mine(c.work)).slice(0, 3)) lines.push(`first: ${c.company} — ${c.role} was clicked but never recorded; check the site, never resend`);
   for (const i of s.interviews.filter((i) => i.ms > Date.now()).slice(0, 3)) lines.push(`${i.ms - Date.now() < 86400000 ? "first: " : ""}interview ${i.when}: ${i.company} — ${i.role}`);
