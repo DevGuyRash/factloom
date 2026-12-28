@@ -2,11 +2,13 @@
 
 ## When
 
-Write a letter when the form requires one, or when it accepts one and the session's `documents.cover-letter` answer calls for it. A required free-text "why this role" field gets the same treatment, sized to the field.
+Write a letter when the form requires one, or when it has a place for one and the session's `documents.cover-letter` answer calls for it. Look for the place on the whole form before calling it absent: a letter field or upload, a second or "other documents" upload, a message to the hiring team or recruiter, an "additional information" or "anything else" box, or the email when the application goes by mail. Find the place first, since it sets the length: for a box or a message, write the letter at the length it holds (the opening and the best proof, 80–150 words when it gives no limit), so that the letter kept here is the one that was sent. Never send a pointer to the resume instead. A required free-text "why this role" field gets the same treatment, sized to the field.
+
+Every letter is written for its posting. Start from the template, not from an earlier letter: a paragraph that would suit another employer unchanged is not about this one.
 
 ## Content
 
-- Length: 250–400 words in three or four paragraphs; shorter when a text box limits it.
+- Length: 250–400 words in three or four paragraphs for a letter field, an upload, or an email; a box or a message gets the shorter one above.
 - Opening: the role by its posted title and one specific reason this employer or problem fits the person, drawn from the posting or the company's own site.
 - Middle: two or three of the posting's top requirements, each met with a concrete fact from the person's evidence file or active resume (project, system, number, or outcome), echoing the posting's own terms where they are true.
 - Close: what the person would take on first, or why the timing fits, and a plain request for a conversation.
@@ -30,7 +32,7 @@ Write a letter when the form requires one, or when it accepts one and the sessio
 
    Line breaks inside a paragraph are kept as written, which is what keeps the sign-off on two lines.
 
-2. Render it with `resumes letter <letter.md>` from the repository root. It writes `<Name>_Cover_Letter.docx`, plus a PDF when LibreOffice is available, using the person's profile and the resume theme (`shared/templates/themes/`) for the header. To change the letter's look, edit the theme file, not the command. It refuses a letter that `resumes check` would reject (no application record beside it, company not mentioned, draft markers, or a phrase the person has not confirmed) and names each problem.
+2. Render it with `resumes letter <letter.md>` from the repository root. It writes `<Name>_Cover_Letter.docx`, plus a PDF when LibreOffice is available, using the person's profile and the resume theme (`shared/templates/themes/`) for the header. To change the letter's look, edit the theme file, not the command. It refuses a letter that `resumes check` would reject (no application record beside it, company not mentioned, draft markers, or a phrase the person has not confirmed) and names each problem. After rendering it names a paragraph that another of the person's letters has word for word: write that one for this posting.
 3. Upload what the site asks for; otherwise the PDF when the build made one, else the Word file. For a text box, paste the body paragraphs without the header.
 
 When the builder cannot run, paste the text into the form where it takes text; otherwise hold the application for the person to attach the letter, and note that in the record.

@@ -273,14 +273,14 @@ const command: Command = {
       const said = saved ? `the site sends the resume saved with it (${saved}); its exact bytes are not recorded` : noTailor;
       const untailored = artifact ? undefined : said ?? (prepared.length ? undefined : (data.untailored_reason as string | undefined));
       const noLetter = flag(a, "no-letter") ?? (data.no_letter_reason as string | undefined);
-      if (prepared.length && !artifact && !untailored) missing.push(`which resume goes out is not said: pass --artifact <the uploaded file> (${prepared.join(" or ")}, or --artifact unknown when one of them was uploaded and you cannot tell which), or --saved-resume "<its name and date on the site, or that they are unknown>" when the site sends one saved with it`);
-      if (!prepared.length && !untailored && !artifact) missing.push(`no tailored resume${existsSync(join(app.dir, "resume-tailored.yaml")) ? " file (resume-tailored.yaml is there, its DOCX or PDF is not)" : ""}: run tailor for this posting, or pass --saved-resume "<its name and date on the site>" when the site sends one saved there, or --no-tailor "<why>" when the form takes no resume`);
+      if (prepared.length && !artifact && !untailored) missing.push(`which resume goes out is not said: pass --artifact <the uploaded file> (${prepared.join(" or ")}, or --artifact unknown when one of them was uploaded and you cannot tell which), or --saved-resume "<its name and date on the site, or that they are unknown>" when the site sends one saved with it and takes no other`);
+      if (!prepared.length && !untailored && !artifact) missing.push(`no tailored resume${existsSync(join(app.dir, "resume-tailored.yaml")) ? " file (resume-tailored.yaml is there, its DOCX or PDF is not)" : ""}: run tailor for this posting, or pass --saved-resume "<its name and date on the site>" when the site sends one saved there and takes no other, or --no-tailor "<why>" when the form takes no resume`);
       // A letter goes out finished: the same problems `letter` refuses to render (draft markers, the wrong employer).
       for (const path of noLetter ? [] : findByType(app.dir, "cover-letter")) {
         const letter = readDoc(path);
         missing.push(...letterProblems({ rel: rel(path), body: letter.body, data: letter.data, record: data, person, root: repoRoot() }).map((p) => `cover letter not finished: ${p}`));
       }
-      if (!findByType(app.dir, "cover-letter").length && !noLetter) missing.push(`no cover letter: write one (letter), or pass --no-letter "<why>" (the form has no place for one, or documents.cover-letter leaves it out for this posting)`);
+      if (!findByType(app.dir, "cover-letter").length && !noLetter) missing.push(`no cover letter: write one (letter). A letter field, a second upload, a message to the hiring team, or an "additional information" box is a place for it. Pass --no-letter "<why>" when the form has none, or when documents.cover-letter leaves it out for this posting`);
       if (missing.length) {
         console.error(`not ready to submit ${rel(app.dir)}:\n${missing.map((m) => `  - ${m}`).join("\n")}`);
         return 1;

@@ -1,12 +1,14 @@
 // tailor: reorders an existing variant's bullets/entries/skills by posting-keyword overlap, and
 // refuses when the variant still carries unconfirmed claims.
 import assert from "node:assert";
-import { readFileSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { join } from "node:path";
 import YAML from "yaml";
 import { rebuildTailored, tailorApplication } from "../src/commands/tailor.ts";
-import { makeFixture, REAL_ROOT } from "./helpers/fixture.ts";
+import { readDoc } from "../src/lib/frontmatter.ts";
+import { answerEssentials, makeFixture, REAL_ROOT, verifyFixtureApplication } from "./helpers/fixture.ts";
 
 function seed(fx: ReturnType<typeof makeFixture>, confirm = false): string {
   fx.write("shared/lexicon.yaml", readFileSync(join(REAL_ROOT, "shared", "lexicon.yaml"), "utf8"));
@@ -89,6 +91,30 @@ test("tailor --spec renders the agent's own choice of the person's facts, and re
     spec.sections[0].entries = [{ job: "nowhere" }];
     writeFileSync(specPath, YAML.stringify(spec));
     await assert.rejects(rebuildTailored(dir, {}, fx.root), /no job named nowhere/);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test("a quick apply sends this application's own copy, named for the role so the site never shows another employer's name", () => {
+  const fx = makeFixture();
+  try {
+    const dir = seed(fx);
+    verifyFixtureApplication(fx.root, dir);
+    answerEssentials(fx.root);
+    const cli = (...args: string[]) => {
+      const r = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), ...args], { cwd: fx.root, env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8" });
+      assert.equal(r.status, 0, r.stderr);
+      return r.stdout;
+    };
+    cli("tailor", dir, "--neutral");
+    const files = readdirSync(dir).filter((f) => /\.(?:docx|pdf)$/.test(f));
+    assert.ok(files.length);
+    for (const file of files) assert.match(file, /^Pat_Lee_Resume_python-role\.(?:docx|pdf)$/);
+    cli("app", "submitting", dir, "--artifact", join(dir, files[0]), "--no-letter", "the quick apply has no place for a letter");
+    const { data } = readDoc<{ submission_artifact: { snapshot: string }; untailored_reason?: string }>(join(dir, "record.md"));
+    assert.equal(JSON.parse(readFileSync(join(dir, data.submission_artifact.snapshot), "utf8")).selected_file, files[0], "the copy that was uploaded is the one kept as sent");
+    assert.equal(data.untailored_reason, undefined);
   } finally {
     fx.cleanup();
   }

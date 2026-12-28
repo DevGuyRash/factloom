@@ -90,11 +90,11 @@ export async function tailorApplication(dir: string, opts: { variant?: string; a
     const postingTerms = termsIn(lexicon, String(postingText));
 
     const sections = variant.sections.map((vs) => tailorSection(facts, lexicon, postingTerms, vs));
-    // The employer's name in the file name tells uploads apart on boards that list them by name. A file that will
-    // stay saved in a site's profile, and go out to later employers too, is built --neutral, without it. A build with
-    // unconfirmed claims is a preview, and its name says so, so it is never uploaded by mistake.
-    const company = opts.neutral ? "" : slugify(String(posting.data.company ?? record?.data.company ?? "")).split("-").slice(0, 3).join("-");
-    const output = `${variant.output}${company ? `_${company}` : ""}${artifactIdentitySuffix(identity)}${confirms.length ? "_PREVIEW_unconfirmed" : ""}`;
+    // The employer's name in the file name tells uploads apart on boards that list them by name. A site that keeps the
+    // file gets one built --neutral, with the role in that place: no employer reads another's name, and it is not taken
+    // for the active resume. A build with unconfirmed claims is a preview, and its name says so, so it is never uploaded by mistake.
+    const label = slugify(String((opts.neutral ? posting.data.role ?? record.data.role : posting.data.company ?? record.data.company) ?? "")).split("-").slice(0, opts.neutral ? 4 : 3).join("-");
+    const output = `${variant.output}${label ? `_${label}` : ""}${artifactIdentitySuffix(identity)}${confirms.length ? "_PREVIEW_unconfirmed" : ""}`;
     const tailored: Variant = { ...identity, variant: variant.variant, theme: opts.theme ?? variant.theme, headline: variant.headline, output, sections, ...(variant.style ? { style: variant.style } : {}), ...(variant.pages ? { pages: variant.pages } : {}) };
 
     const specPath = safeArtifactPath(dir, join(out, FILE_NAMES.tailoredResume));
