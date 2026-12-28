@@ -62,6 +62,25 @@ test("the built file's text must give back the name, the email, and every bullet
   }
 });
 
+test("a hyphenated word broken across lines still reads back", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "hyphen-"));
+  try {
+    // Longer than a line with no spaces, so the page has to break it at a hyphen wherever the margins fall.
+    const chain = "Mapped the " + Array(12).fill("order-to-cash").join("-") + " process for the finance team.";
+    const bullets = [{ text: chain }, ...facts.jobs!.acme.bullets!.slice(1)];
+    const wrapped: Facts = { ...facts, jobs: { acme: { ...facts.jobs!.acme, bullets } } };
+    const variant: Variant = { variant: "v", theme: "classic-blue", headline: "Financial analyst", output: "Pat_Lee_Resume", sections: [{ title: "Experience", entries: [{ job: "acme" }] }] };
+    const content = resolveContent(wrapped, variant);
+    const { files } = await writeFitted(loadTheme("classic-blue", REAL_ROOT), content, dir, variant.output);
+    assert.deepEqual(await extractionGaps(content, files), []);
+    // The email has to read back exactly: a dropped hyphen there loses the reply.
+    content.contact = [{ text: "pat-@example.com" }];
+    assert.match((await extractionGaps(content, files)).join("\n"), /lacks "pat-@example\.com"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("resumes text prints what a parser reads from the built Word file", async () => {
   const dir = mkdtempSync(join(tmpdir(), "text-"));
   const write = process.stdout.write.bind(process.stdout);
