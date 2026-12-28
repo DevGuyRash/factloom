@@ -62,13 +62,17 @@ export async function extractionGaps(content: ResumeContent, files: string[]): P
   const out: string[] = [];
   const email = content.contact.map((c) => c.text).find((x) => x.includes("@"));
   for (const want of [content.name, email]) if (want && !hay.includes(norm(want))) out.push(`the ${which}'s text lacks "${clip(want)}"`);
+  // A PDF reader joins a word broken at the end of a line and drops its hyphen, so bullets compare without hyphens.
+  const unhyphened = (s: string) => norm(s).replace(/[-\u2010\u2011] ?/g, "");
+  const lines = unhyphened(text);
   for (const s of content.sections) {
     for (const e of s.entries ?? []) {
       let from = 0;
       for (const b of e.bullets ?? []) {
-        const at = hay.indexOf(norm(b), from);
+        const want = unhyphened(b);
+        const at = lines.indexOf(want, from);
         if (at >= 0) { from = at; continue; }
-        out.push(hay.includes(norm(b)) ? `the ${which}'s text has "${clip(e.title)}" bullets out of order` : `the ${which}'s text lacks or garbles: "${clip(b)}"`);
+        out.push(lines.includes(want) ? `the ${which}'s text has "${clip(e.title)}" bullets out of order` : `the ${which}'s text lacks or garbles: "${clip(b)}"`);
       }
     }
   }
