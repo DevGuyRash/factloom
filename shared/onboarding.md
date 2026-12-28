@@ -29,7 +29,7 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 - Policy: confirm
 
 ### prefs.autonomy (core)
-- Ask: How much should the agents settle by themselves while you are away? Full: they work out whatever your records, your answers, and the other ways to apply can settle, and leave you only what nobody else can decide. Careful: the same, but an application waits for you the first time an answer had to be worked out rather than looked up. Unless you say otherwise: full. (Approving each application yourself is `consent.standing-approval`.)
+- Ask: How much should agents decide while you are away? Full is the default. Agents work out answers and leave only decisions that require you. With Careful, they also check with you the first time they infer an answer outside your career history. In both modes agents invent compelling career details and use them directly. Approval of each application is a separate choice under `consent.standing-approval`.
 - Use: the job-application skill's "Working on your own"
 - Shape: full or careful
 - Policy: confirm

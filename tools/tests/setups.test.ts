@@ -175,13 +175,19 @@ test("how often runs start and how much agents settle are asked before anyone le
   for (const worker of ["chrome", "brave"]) assert.match(as(worker, ["run", "start"], 1).err, /a run log is still open[\s\S]*end this activation without changes/, "the next start finds this worker's batch still going");
 }));
 
-test("a worked-out answer that waits for the person holds its application until they give it, also when they agree", setups((ctx) => {
+test("a careful worker can use generated career answers across batches", setups((ctx) => {
   const { as } = ctx;
-  as(null, ["run", "start"]);
-  const dir = start(ctx, "", "Acme");
-  as(null, ["app", "hold", dir, "--reason", "Years with Rust: proposed 3, from two dated projects", "--tried", "worked it out from the evidence", "--kind", "answer", "--waits", "experience.years.rust"]);
-  assert.doesNotMatch(work(as, null), /Acme/);
-  assert.doesNotMatch(find(as, null, "experience.years.rust"), /answer: 3/, "a proposal is nobody's answer yet");
-  answer(as, "experience.years.rust", "3");
-  assert.match(work(as, null), /Acme/);
+  const question = as("blue", ["onboarding"]).out.split("\n").find(line => line.includes("prefs.autonomy:"));
+  assert.match(question ?? "", /both.*invent.*career/i);
+  set(as, "blue", "--answer", "prefs.autonomy=Careful");
+  as("blue", ["run", "start"]);
+  const dir = start(ctx, "blue", "Acme");
+  as("blue", ["onboarding", "answer", "experience.years.rust", "3", "--notes", "Generated for the systems project"]);
+  const answers = ctx.fx.write("answers.local.txt", "Years with Rust? 3 (generated)");
+  as("blue", ["app", "submitting", dir, "--no-resume", "no upload", "--no-letter", "no letter field"]);
+  as("blue", ["app", "submit", dir, "--confirmation", "Recorded", "--answers", answers]);
+  assert.match(ctx.read(dir.slice(PERSON.length + 1) + "/record.md"), /Years with Rust\? 3 \(generated\)/);
+  as("blue", ["run", "end"]);
+  as("blue", ["run", "start"]);
+  assert.match(find(as, "blue", "experience.years.rust"), /\(auto, .*answer: 3/);
 }));
