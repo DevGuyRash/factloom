@@ -82,7 +82,7 @@ test("a submission recorded while the records are busy changes nothing, so it ca
   answerEssentials(fx.root);
   const dir = capture(fx, "acme");
   verifyFixtureApplication(fx.root, dir);
-  cli(fx, ["app", "submitting", dir, "--no-tailor", "no resume here", "--no-letter", "no field for it"]);
+  cli(fx, ["app", "submitting", dir, "--no-resume", "no resume here", "--no-letter", "no field for it"]);
   const before = read(fx, `${dir}/record.md`), lock = `${PERSON}/.queue.local.lock`;
   fx.write(lock, JSON.stringify({ host: "another-computer", pid: 1, started: new Date().toISOString() }));
   assert.match(cli(fx, ["app", "submit", dir, "--confirmation", "Thank you"], 1).err, /queue is busy: .*Nothing was changed/);

@@ -249,7 +249,7 @@ test("prepared files alone never count as sent: the click says which one is uplo
     assert.equal(silent.code, 1);
     assert.match(silent.text, /which resume goes out is not said: pass --artifact .*Pat_Lee_Resume_example\.docx.*--saved-resume/);
     assert.throws(() => submitting(fx, "--artifact", docx, "--saved-resume", "Resume.pdf"), /give the one that is true/);
-    assert.throws(() => submitting(fx, "--no-tailor", "quick apply", "--saved-resume", "Resume.pdf"), /give the one that is true/);
+    assert.throws(() => submitting(fx, "--no-resume", "quick apply", "--saved-resume", "Resume.pdf"), /give the one that is true/);
     assert.throws(() => submitting(fx, "--saved-resume", ""), /--saved-resume needs/);
     assert.deepEqual(readFileSync(path), before);
 
@@ -361,7 +361,7 @@ test("unknown-byte synthetic history retains its restriction when submission sco
       authorized: true, company_authorized: true, companies: ["Example"], routes: ["https://example.test/research"], actions: ["submit"], stopping_condition: "One fictional test",
     } }, rec.body);
     verifyFixtureApplication(fx.root, fx.dir);
-    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-tailor", "the fixture keeps no tailored files", "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"]));
+    withRoot(fx.root, () => appCommand.run(["submitting", fx.dir, "--no-resume", "the fixture keeps no tailored files", "--no-letter", "the fixture form has no place for a letter", "--person", "pat-lee"]));
     const clicked = readDoc(path);
     assert.equal((clicked.data.submission_artifact as {state: string}).state, "unknown");
     writeDoc(path, { ...clicked.data, research_scope: { ...(clicked.data.research_scope as object), authorized: false } }, clicked.body);

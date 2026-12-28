@@ -55,7 +55,7 @@ test("a step waiting for the person keeps its form tab only while they are there
 
   const sent = cli(["app", "new", "--company", "Gamma", "--role", "Analyst", "--url", "https://gamma.example/jobs/3"]).out.trim();
   verifyFixtureApplication(fx.root, sent);
-  cli(["app", "submitting", sent, "--no-tailor", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter"]);
+  cli(["app", "submitting", sent, "--no-resume", "the fixture form takes no resume file", "--no-letter", "the fixture form has no place for a letter"]);
   assert.match(cli(["app", "submit", sent, "--confirmation", "Thanks for applying"]).out, /tabs: close the tabs this posting opened \(https:\/\/gamma\.example\/jobs\/3\)/);
   assert.match(cli(["app", "hold", sent, "--reason", "assessment link emailed", "--kind", "person-step"]).out, /stays submitted; pending: assessment link emailed/);
 }));

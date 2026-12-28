@@ -146,7 +146,7 @@ test("a submit that was clicked and never recorded is checked by whoever comes n
   cli(["queue", "add", "--url", "https://acme.example/jobs/1", "--company", "Acme", "--role", "Analyst"]);
   const dir = cli(["app", "new", "--company", "Acme", "--role", "Analyst", "--url", "https://acme.example/jobs/1", "--worker", "chrome"]).out.trim();
   verifyFixtureApplication(fx.root, dir);
-  const submitting = ["app", "submitting", dir, "--no-tailor", "no upload", "--no-letter", "no place for one"];
+  const submitting = ["app", "submitting", dir, "--no-resume", "no upload", "--no-letter", "no place for one"];
   cli([...submitting, "--worker", "chrome"]);
   assert.match(cli(["queue", "next", "--worker", "brave"]).out, /nothing left to work/, "chrome may be at the click right now");
   lapse(fx);
@@ -215,7 +215,7 @@ test("leave to act is a recorded yes or no, never read out of the person's wordi
   age(fx, dir, 2);
   assert.match(cli(["queue", "next"]).out, /nothing left to work/);
   cli(["app", "reopen", dir, "--reason", "they are here"]);
-  const submitting = ["app", "submitting", dir, "--no-tailor", "no upload", "--no-letter", "no place for one"];
+  const submitting = ["app", "submitting", dir, "--no-resume", "no upload", "--no-letter", "no place for one"];
   assert.match(cli(submitting, 1).err, /approves each application themselves/);
   cli([...submitting, "--approved", "yes, send Acme"]);
   assert.equal(readDoc<any>(recordPath(fx, dir)).data.approved_by_person, "yes, send Acme");
@@ -230,7 +230,7 @@ test("leave to act is a recorded yes or no, never read out of the person's wordi
   fx.write("people/pat-lee/session.local.md", "---\ntype: session-answers\nperson: pat-lee\n---\n\n### consent.standing-approval\n- Answer: Go for it\n- Policy: person\n");
   const other = cli(["app", "new", "--company", "Beta", "--role", "Analyst", "--url", "https://beta.example/jobs/1"]).out.trim();
   verifyFixtureApplication(fx.root, other);
-  assert.match(cli(["app", "submitting", other, "--no-tailor", "x", "--no-letter", "x"], 1).err, /does not say plainly/);
+  assert.match(cli(["app", "submitting", other, "--no-resume", "x", "--no-letter", "x"], 1).err, /does not say plainly/);
   assert.match(cli(["run", "start"]).err, /first: record whether these answers let you go ahead .*consent\.standing-approval/);
 }));
 
@@ -287,7 +287,7 @@ test("an open essential question stops only the forms that ask it", fixture((fx,
   without("driving.record");
   const dir = cli(["app", "new", "--company", "Acme", "--role", "Analyst", "--url", "https://acme.example/jobs/1"]).out.trim();
   verifyFixtureApplication(fx.root, dir);
-  const submitting = ["app", "submitting", dir, "--no-tailor", "no upload", "--no-letter", "no place for one"];
+  const submitting = ["app", "submitting", dir, "--no-resume", "no upload", "--no-letter", "no place for one"];
   assert.match(cli(submitting, 1).err, /driving\.record/);
   fx.write("people/pat-lee/session.local.md", "---\ntype: session-answers\nperson: pat-lee\n---\n");
   without("consent.standing-approval");

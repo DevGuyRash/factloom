@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { readDoc } from "../src/lib/frontmatter.ts";
+import { readDoc, writeDoc } from "../src/lib/frontmatter.ts";
 import { makeFixture, REAL_ROOT, verifyFixtureApplication, answerEssentials } from "./helpers/fixture.ts";
 
 function fixture(fn: (fx: ReturnType<typeof makeFixture>, cli: (args: string[], expected?: number) => { out: string; err: string }) => void) {
@@ -24,7 +24,7 @@ function fixture(fn: (fx: ReturnType<typeof makeFixture>, cli: (args: string[], 
 
 const catalog = "---\ntype: onboarding-catalog\n---\n\n# Onboarding catalog\n\n## Work authorization\n\n### work-auth.sponsorship (essential)\n- Ask: Will you need sponsorship?\n- Shape: yes / no\n- Policy: auto\n";
 
-test("submitting waits for the essential answers, then for a tailored resume and a cover letter or the reason each was left out", fixture((fx, cli) => {
+test("submitting waits for the essential answers, then for a tailored resume wherever the form takes one, and a cover letter or the reason it was left out", fixture((fx, cli) => {
   fx.write("shared/onboarding.md", catalog);
   fx.write("people/pat-lee/answers.md", "---\ntype: answers\nperson: pat-lee\n---\n\n# Answers\n");
   const dir = cli(["app", "new", "--company", "Acme", "--role", "Analyst", "--url", "https://acme.example/jobs/1"]).out.trim();
@@ -41,11 +41,14 @@ test("submitting waits for the essential answers, then for a tailored resume and
   cli(["onboarding", "answer", "work-auth.sponsorship", "No"]);
   const second = cli(["app", "submitting", dir], 1).err;
   assert.doesNotMatch(second, /essential/);
-  assert.match(cli(["app", "submitting", dir, "--no-tailor", ""], 1).err, /--no-tailor needs the reason/);
+  assert.match(cli(["app", "submitting", dir, "--no-resume", ""], 1).err, /--no-resume needs what the form takes instead/);
+  // That a resume fits already is no reason to send it as it is.
+  assert.match(cli(["app", "submitting", dir, "--no-tailor", "the resume fits already", "--no-letter", "the form has no place for a letter"], 1).err, /no tailored resume: run tailor for this posting, also when its variant fits already/);
+  assert.equal(readDoc<any>(record).data.submit_clicked, undefined);
 
-  cli(["app", "submitting", dir, "--no-tailor", "quick apply sends the site's saved resume", "--no-letter", "the form has no place for a letter"]);
+  cli(["app", "submitting", dir, "--no-resume", "name, email, and a portfolio link", "--no-letter", "the form has no place for a letter"]);
   const { data } = readDoc<{ untailored_reason: string; no_letter_reason: string; submit_clicked: string }>(record);
-  assert.equal(data.untailored_reason, "quick apply sends the site's saved resume");
+  assert.equal(data.untailored_reason, "the form takes no resume (name, email, and a portfolio link)");
   assert.equal(data.no_letter_reason, "the form has no place for a letter");
   assert.ok(data.submit_clicked);
 }));
@@ -76,7 +79,7 @@ test("a posting is saved whole from its page, and one saved as a summary is told
 
   // What was sent was written for the posting as it stood.
   verifyFixtureApplication(fx.root, whole.dir);
-  cli(["app", "submitting", whole.dir, "--no-tailor", "an email address", "--no-letter", "no field"]);
+  cli(["app", "submitting", whole.dir, "--no-resume", "an email address", "--no-letter", "no field"]);
   assert.match(cli(["app", "details", whole.dir, "--posting-file", plain], 1).err, /may have been sent already/);
 }));
 
@@ -111,6 +114,18 @@ test("a posting's text put in later replaces no fuller one, and still finds the 
   assert.match(saved(), /reconciles vendor shipments/);
 }));
 
+test("a resume with nothing to tailor from goes out as it is, and not knowing which file was uploaded is an answer only when there is one", fixture((fx, cli) => {
+  const dir = cli(["app", "new", "--company", "Acme", "--role", "Clerk", "--url", "https://acme.example/jobs/1"]).out.trim();
+  verifyFixtureApplication(fx.root, dir);
+  assert.match(cli(["app", "submitting", dir, "--artifact", "unknown", "--no-letter", "no field"], 1).err, /no tailored resume/);
+  // Brought in as a finished file: active, with no variant behind it.
+  fx.write("people/pat-lee/resumes/active/clerk/Pat_Lee_Clerk.docx", "x");
+  const record = join(fx.root, dir, "record.md"), { data, body } = readDoc<any>(record);
+  writeDoc(record, { ...data, resume: "clerk" }, body);
+  cli(["app", "submitting", dir, "--no-letter", "no field"]);
+  assert.match(readDoc<any>(record).data.untailored_reason, /clerk has no variant to tailor from/);
+}));
+
 test("a tailoring spec without its built document is no tailored resume", fixture((fx, cli) => {
   const dir = cli(["app", "new", "--company", "Acme", "--role", "Analyst", "--url", "https://acme.example/jobs/1"]).out.trim();
   verifyFixtureApplication(fx.root, dir);
@@ -127,7 +142,7 @@ test("a cover letter goes out finished: an unfinished one stops the submit click
   verifyFixtureApplication(fx.root, dir);
   const letter = (body: string) => fx.write(join(dir, "cover-letter.md"), `---\ntype: cover-letter\nperson: pat-lee\ncompany: Acme\nrole: Analyst\ndate: 2026-12-09\n---\n\n${body}\n`);
   letter("Dear Hiring Team,\n\n<!-- Opening: the role and one specific reason. -->\n\nSincerely,\nPat Lee");
-  assert.match(cli(["app", "submitting", dir, "--no-tailor", "the form takes no resume file"], 1).err, /cover letter not finished/);
+  assert.match(cli(["app", "submitting", dir, "--no-resume", "the form takes no resume file"], 1).err, /cover letter not finished/);
   letter("Dear Hiring Team,\n\nI am applying for the Analyst role at Acme because its reporting work matches what I have built.\n\nSincerely,\nPat Lee");
-  cli(["app", "submitting", dir, "--no-tailor", "the form takes no resume file"]);
+  cli(["app", "submitting", dir, "--no-resume", "the form takes no resume file"]);
 }));
