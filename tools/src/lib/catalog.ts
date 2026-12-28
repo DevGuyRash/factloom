@@ -36,8 +36,20 @@ export function catalogEntry(catalog: ReadonlyMap<string, CatalogEntry>, id: str
   return catalog.get(id) ?? (/^experience\.years\./.test(id) ? catalog.get("experience.years.<skill>") : undefined);
 }
 
-/** The policy of the catalog's entry; a question it does not have is confirmed with the person. */
-export const answerPolicy = (catalog: ReadonlyMap<string, CatalogEntry>, id: string): Policy => catalogEntry(catalog, id)?.policy ?? "confirm";
+const isCareerQuestion = (id: string): boolean =>
+  /^(experience|skills|tools|credentials|education|career)\./.test(id) || ["ai.tools-usage", "history.omitted-roles", "history.reason-for-leaving"].includes(id);
+
+/** The policy of the catalog's entry. A career question it does not have follows `experience.unlisted-skills`, any other is confirmed. */
+export const answerPolicy = (catalog: ReadonlyMap<string, CatalogEntry>, id: string): Policy =>
+  (catalogEntry(catalog, id) ?? (isCareerQuestion(id) ? catalog.get("experience.unlisted-skills") : undefined))?.policy ?? "confirm";
+
+/**
+ * An answer the person never gave: one marked as generated, or a career answer let through as automatic where its
+ * question is one to confirm. Earlier rules had agents write such answers, and they must not outlive those rules.
+ */
+export const madeUp = (x: Answer, policy: Policy, kept?: Answer): boolean =>
+  !(x.confirmed || (kept?.confirmed && kept.answer === x.answer)) &&
+  (/\bgenerated\b/i.test(`${x.source ?? ""} ${x.notes ?? ""}`) || (x.policy === "auto" && policy !== "auto" && isCareerQuestion(x.id)));
 
 /**
  * Adds a question met during a run to this repository's catalog additions, worded for any employer, so later forms
@@ -209,15 +221,15 @@ export function loadAnswers(path: string): Map<string, Answer> {
 }
 
 /** Whether the person has given an answer of their own: this session's (a default carried there is not one), or a confirmed saved one. */
-function answeredByPerson(id: string, session: Map<string, Answer>, saved: Map<string, Answer>): boolean {
-  const s = session.get(id);
-  return !!(s?.answer && s.source !== DEFAULT_SOURCE) || !!(saved.get(id)?.answer && saved.get(id)?.confirmed);
+function answeredByPerson({ id, policy }: CatalogEntry, session: Map<string, Answer>, saved: Map<string, Answer>): boolean {
+  const s = session.get(id), kept = saved.get(id);
+  return !!(s?.answer && s.source !== DEFAULT_SOURCE && !madeUp(s, policy, kept)) || !!(kept?.answer && kept.confirmed);
 }
 
 /** Core catalog questions (essential ones included) that neither the saved answers nor this session's (or a worker's, when given) settle; an entry with a default is settled by it. */
 export function openCoreQuestions(person: string, root = repoRoot(), session = loadAnswers(sessionAnswersPath(person, root))): CatalogEntry[] {
   const saved = loadKeptAnswers(person, root);
-  return loadCatalog(root).filter((e) => e.core && !e.default && !answeredByPerson(e.id, session, saved));
+  return loadCatalog(root).filter((e) => e.core && !e.default && !answeredByPerson(e, session, saved));
 }
 
 /** The `Source` of an answer that came from the catalog's default rather than from the person. */
@@ -226,7 +238,7 @@ export const DEFAULT_SOURCE = "catalog default";
 /** Entries whose default is in effect: the person has not answered them, so their default answers forms and steps. */
 export function defaultsInEffect(person: string, root = repoRoot(), session = loadAnswers(sessionAnswersPath(person, root))): CatalogEntry[] {
   const saved = loadKeptAnswers(person, root);
-  return loadCatalog(root).filter((e) => e.default && !answeredByPerson(e.id, session, saved));
+  return loadCatalog(root).filter((e) => e.default && !answeredByPerson(e, session, saved));
 }
 
 export const sessionHeader = (person: string) => `---\ntype: session-answers\nperson: ${person}\nsession: ${today()}\n---\n`;

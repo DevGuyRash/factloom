@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { flag, has, parseArgs } from "../lib/args.ts";
-import { CATALOG_ID, DEFAULT_SOURCE, addCustomEntry, answerPolicy, catalogEntry, defaultsInEffect, formatAnswer, loadAnswers, loadCatalog, loadKeptAnswers, loadPrivateAnswers, openCoreQuestions, privateAnswerApplies, privateAnswersPath, savedAnswersPath, sessionAnswersPath, sessionHeader, type Answer, type CatalogEntry, type Policy } from "../lib/catalog.ts";
+import { CATALOG_ID, DEFAULT_SOURCE, addCustomEntry, answerPolicy, catalogEntry, defaultsInEffect, formatAnswer, loadAnswers, loadCatalog, loadKeptAnswers, loadPrivateAnswers, madeUp, openCoreQuestions, privateAnswerApplies, privateAnswersPath, savedAnswersPath, sessionAnswersPath, sessionHeader, type Answer, type CatalogEntry, type Policy } from "../lib/catalog.ts";
 import type { Command } from "../lib/command.ts";
 import { findCredentials } from "./credentials.ts";
 import { peek } from "../lib/frontmatter.ts";
@@ -48,7 +48,7 @@ function withAnswersLock<T>(person: string, work: () => T): T {
  * stand (a saved answer confirmed after that session wins), and the catalog defaults in effect. `fresh` starts from
  * the saved answers alone. Used by `onboarding start`, and by `app new` when a session has none yet.
  */
-export function writeSessionAnswers(person: string, fresh = false): { count: number; carried: number; unconfirmed: number; noted: string[]; defaulted: string[] } {
+export function writeSessionAnswers(person: string, fresh = false): { count: number; carried: number; unconfirmed: number; reopened: string[]; noted: string[]; defaulted: string[] } {
   const sessionPath = sessionAnswersPath(person);
   const catalog = new Map(loadCatalog().map((e) => [e.id, e]));
   return withAnswersLock(person, () => {
@@ -57,16 +57,17 @@ export function writeSessionAnswers(person: string, fresh = false): { count: num
     // answer confirmed after that session is newer and wins. --fresh starts from the saved answers alone.
     const previous = fresh || !existsSync(sessionPath) ? new Map<string, Answer>() : loadAnswers(sessionPath);
     const previousDate = existsSync(sessionPath) ? String(peek(sessionPath)?.session ?? "") : "";
-    const merged = new Map<string, Answer>();
+    const merged = new Map<string, Answer>(), reopened = new Set<string>();
+    const stands = (x: Answer, kept?: Answer) => !madeUp(x, answerPolicy(catalog, x.id), kept) || (reopened.add(x.id), false);
     // Notes (per-employer exceptions, wording for free-text fields) travel with their answers.
-    for (const x of saved.values()) if (x.answer) merged.set(x.id, { id: x.id, answer: x.answer, grants: x.grants, local: x.local, policy: x.policy, notes: x.notes, source: x.source, phrasings: x.phrasings });
+    for (const x of saved.values()) if (x.answer && stands(x)) merged.set(x.id, { id: x.id, answer: x.answer, grants: x.grants, local: x.local, policy: x.policy, notes: x.notes, source: x.source, phrasings: x.phrasings });
     let carried = 0;
     for (const x of previous.values()) {
       // A default is the catalog's, not the person's: it is written fresh below, so a changed default takes effect.
       if (!x.answer || x.source === DEFAULT_SOURCE) continue;
       const s = saved.get(x.id);
       const newerSaved = s?.confirmed && previousDate && s.confirmed > previousDate;
-      if (newerSaved) continue;
+      if (newerSaved || !stands(x, s)) continue;
       if (s?.answer !== x.answer) carried++;
       merged.set(x.id, { id: x.id, answer: x.answer, grants: x.grants, local: x.local ?? s?.local, policy: x.policy, notes: x.notes ?? (s?.answer === x.answer ? s.notes : undefined), source: x.source, phrasings: unionPhrasings(x.phrasings, s?.phrasings) });
     }
@@ -80,7 +81,7 @@ export function writeSessionAnswers(person: string, fresh = false): { count: num
     writeFileSync(sessionPath, `${sessionHeader(person)}\n${entries.join("\n\n")}${entries.length ? "\n" : ""}`);
     const unconfirmed = [...saved.values()].filter((x) => x.answer && !x.confirmed).length;
     const noted = [...merged.values()].filter((x) => x.notes).map((x) => x.id);
-    return { count: entries.length, carried, unconfirmed, noted, defaulted };
+    return { count: entries.length, carried, unconfirmed, reopened: [...reopened].filter((id) => !merged.has(id) || merged.get(id)!.source === DEFAULT_SOURCE), noted, defaulted };
   });
 }
 
@@ -125,6 +126,7 @@ const command: Command = {
       }
       const r = writeSessionAnswers(person, has(a, "fresh"));
       console.log(`wrote ${rel(sessionPath)} with ${r.count} answers (${r.carried} carried over from the last session)${r.unconfirmed ? `; ${r.unconfirmed} saved answer${r.unconfirmed === 1 ? "" : "s"} to confirm` : ""}`);
+      if (r.reopened.length) console.log(`not carried over, since the person never gave these answers: ${r.reopened.join(", ")}. Ask for each, and correct what was built from them`);
       if (r.noted.length) console.log(`answers with notes (exceptions or wording that change how they apply): ${r.noted.join(", ")}`);
       if (r.defaulted.length) console.log(`defaults in effect (${r.defaulted.length}), named to the person once as what you will do, until they say otherwise: ${r.defaulted.join(", ")}`);
       return 0;

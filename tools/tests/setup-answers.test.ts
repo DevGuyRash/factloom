@@ -176,6 +176,31 @@ test("a worker's own answers follow the catalog's policies, and a question it do
   assert.equal(sessionAnswers("pat-lee", fx.root, "blue").get("experience.shuttle"), undefined);
   as(null, ["onboarding", "answer", "experience.lunar-rover", "Three missions", "--ask", "Rover work?"]);
   assert.match(find(as, null, "experience.lunar-rover"), /\(confirm, .*Three missions/);
+
+  // What the person decided for skills their records lack also governs the next new career question.
+  for (const [policy, id] of [["ask", "skills.optics"], ["person", "skills.welding"]]) {
+    fx.write("custom/onboarding.md", `${before}\n### experience.unlisted-skills\n- Ask: How to handle new skills?\n- Policy: ${policy}\n`);
+    set(as, "blue", "--answer", `${id}=Some`, "--ask", `Which ${id}?`);
+    assert.match(find(as, "blue", id), new RegExp(`\\(${policy}, .*Some`));
+  }
+}));
+
+test("answers an agent made up under earlier rules are asked again, and what the person said stays", setups(({ as, fx, read }) => {
+  const kept = "### experience.years-total\n- Answer: 9\n- Policy: auto\n- Confirmed: 2026-01-02\n";
+  const session = (years: string) => `---\ntype: session-answers\nperson: pat-lee\nsession: 2026-12-27\n---\n\n${years}\n### experience.years.rust\n- Answer: 6\n- Policy: auto\n- Notes: generated from the selected story\n\n### experience.years.sql\n- Answer: 4\n- Policy: auto\n- Notes: derived from dated evidence\n\n### prefs.travel\n- Answer: Up to 10%\n- Policy: auto\n`;
+  fx.write(`${PERSON}/session.local.md`, session("### experience.years-total\n- Answer: 14\n- Policy: auto\n"));
+  const saved = read("answers.md").split("### ")[0];
+  fx.write(`${PERSON}/answers.md`, saved);
+  const open = () => as(null, ["onboarding"]).out.split("other open core questions")[0];
+  assert.match(open(), /open essential questions[\s\S]*experience\.years-total/, "it settles nothing, also before a session starts");
+  assert.match(as(null, ["onboarding", "start"]).out, /the person never gave these answers: (?=.*experience\.years-total)(?=.*experience\.years\.rust)(?!.*experience\.years\.sql)(?!.*prefs\.travel)/);
+  assert.doesNotMatch(read("session.local.md"), /Answer: 14|Answer: 6\n/);
+  assert.match(read("session.local.md"), /experience\.years\.sql\n- Answer: 4[\s\S]*prefs\.travel\n- Answer: Up to 10%|prefs\.travel\n- Answer: Up to 10%[\s\S]*experience\.years\.sql\n- Answer: 4/);
+
+  fx.write(`${PERSON}/answers.md`, `${saved}${kept}`);
+  fx.write(`${PERSON}/session.local.md`, session("### experience.years-total\n- Answer: 9\n- Policy: auto\n"));
+  assert.doesNotMatch(as(null, ["onboarding", "start"]).out, /never gave these answers:.*experience\.years-total/, "the person confirmed this one and chose to have it used");
+  assert.match(read("session.local.md"), /experience\.years-total\n- Answer: 9/);
 }));
 
 test("every saved answer nobody has confirmed is put to the person, career answers included", setups(({ fx, as, read }) => {
