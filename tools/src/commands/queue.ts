@@ -6,12 +6,12 @@ import { checkpoint, notSaving } from "../lib/checkpoint.ts";
 import type { Command } from "../lib/command.ts";
 import { findEmployer } from "../lib/employers.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
-import { allItems, claimItem, enqueue, loadQueue, skipPostings, skipsByRule, syncQueue, updateItem, type QueueItem, type Skip } from "../lib/queue.ts";
+import { allItems, claimItem, enqueue, loadQueue, skipPostings, skipsByRule, syncQueue, updateItem, workOf, type QueueItem, type Skip } from "../lib/queue.ts";
 import { rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
 import { logEvent, logWorker, workerOf } from "../lib/runlog.ts";
 import { normalizeUrl } from "../lib/text.ts";
 import { approvalAdvice, approvalOpen } from "../lib/standing.ts";
-import { finder } from "../lib/workers.ts";
+import { belongs, finder, requireMine } from "../lib/workers.ts";
 import { calendarDate } from "../lib/when.ts";
 import { closedOutLine, closeOut, expireOpen, ruledOutForAnother, startApplication, takeOver, worklist } from "../lib/worklist.ts";
 
@@ -50,8 +50,8 @@ const command: Command = {
     "resumes queue skip --url U [--company C] [--role R] [--source S] --reason TEXT [--rule <catalog-id>] [--no-log] [--worker w] [--person p]",
     "resumes queue skip --from <file|-> [--no-log] [--worker w] [--person p]",
     "resumes queue start <url|#|application> [--worker w] [--person p]",
-    "resumes queue done <url|#> --outcome submitted|skipped|held [--note TEXT] [--person p]",
-    "resumes queue drop <url|#> [--note TEXT] [--person p]",
+    "resumes queue done <url|#> --outcome submitted|skipped|held [--note TEXT] [--worker w] [--person p]",
+    "resumes queue drop <url|#> [--note TEXT] [--worker w] [--person p]",
     "resumes queue reopen <url|#> [--note TEXT] [--person p]",
     "resumes queue clear [--all] [--older-than <days>] [--dry-run] [--person p]",
   ].join("\n       "),
@@ -81,10 +81,10 @@ const command: Command = {
       });
       if (!result.added) {
         console.log(result.reason === "queued"
-          ? `not added: already queued (${result.item!.status}${result.item!.outcome ? `, ${result.item!.outcome}` : ""}) ${result.item!.url}`
+          ? `not added: already queued${result.item!.for && result.item!.for !== worker ? ` by worker ${result.item!.for}` : ""} (${result.item!.status}${result.item!.outcome ? `, ${result.item!.outcome}` : ""}) ${result.item!.url}`
           : `not added: already applied for, same ${result.match!.by}: ${rel(result.match!.app.dir)} (${describeApplication(result.match!.app)})`);
         const before = result.match?.app ?? (result.item!.application ? findApplication(person, result.item!.application) : null);
-        if (before && ruledOutForAnother(before.record, finder(person, worker))) console.log(`  ${takeOver(rel(before.dir))}`);
+        if (before && ruledOutForAnother(person, before.record, worker)) console.log(`  ${takeOver(rel(before.dir))}`);
         return 0;
       }
       console.log(`queued ${result.item!.url}`);
@@ -199,10 +199,13 @@ const command: Command = {
       if (!ref) throw new Error(`queue ${sub} needs <url|#>`);
       const items = allItems(person);
       const queued = items.some((i) => normalizeUrl(i.url) === normalizeUrl(ref)) || /^\d+$/.test(ref) ? items.find((i) => i.url === resolveUrl(items, ref)) : undefined;
-      const started = sub !== "start" || !queued ? null : queued.application ? findApplication(person, queued.application) : findDuplicate(person, { url: queued.url, source: queued.source })?.app ?? null;
+      const known = !queued ? null : queued.application ? findApplication(person, queued.application) : findDuplicate(person, { url: queued.url, source: queued.source })?.app ?? null;
+      if (queued && sub !== "reopen") requireMine(person, worker, workOf(queued, known?.record), queued.url);
+      const started = sub === "start" ? known : null;
       if (sub === "start" && (!queued || started?.record?.status === "blocked")) {
         // An unfinished application (held, or started and left) goes back to being this worker's work in progress.
         const app = started ?? findApplication(person, ref);
+        if (app.record) requireMine(person, worker, belongs(app.record), rel(app.dir));
         const by = startApplication(person, app, worker);
         if (by) {
           console.error(`${rel(app.dir)} is being worked by ${by.worker ? `worker ${by.worker}` : "the unnamed worker"} (claimed ${by.claimed}); take something else (queue next)`);

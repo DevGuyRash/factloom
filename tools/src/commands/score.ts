@@ -5,6 +5,7 @@ import { writeDoc } from "../lib/frontmatter.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { updateFor, withQueueLock } from "../lib/queue.ts";
 import { workerOf } from "../lib/runlog.ts";
+import { belongs, requireMine } from "../lib/workers.ts";
 import { rel, repoRoot, resolvePerson, today } from "../lib/repo.ts";
 import { scamBlocked, scamState } from "../lib/scam.ts";
 import { computeScore, describeParts, minimumScore, mustHaveMinimum, parseFitSpec, scoreParts, type Fit, type Minimum } from "../lib/scoring.ts";
@@ -84,6 +85,7 @@ const command: Command = {
     const dirArg = a._[0];
     if (!dirArg) throw new Error("score needs <dir> or --all");
     const app = findApplication(person, dirArg);
+    if (app.record) requireMine(person, worker, belongs(app.record), rel(app.dir));
     const s = scoreOne(person, app, { fit: spec === undefined ? undefined : parseFitSpec(spec), resume: flag(a, "resume") });
     if (s === null) {
       console.error(`${rel(app.dir)}: no fit: map in the record`);

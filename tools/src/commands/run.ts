@@ -6,6 +6,7 @@ import { loadPipelineConfig } from "../lib/pipeline-config.ts";
 import { batchCounts, currentBatch } from "../lib/batch.ts";
 import { endRun, logEvent, logWorker, notePause, tryStartRun, workerOf } from "../lib/runlog.ts";
 import { checkUsage, formatAllowances } from "../lib/usage.ts";
+import { loadWorker, requirePrivate } from "../lib/workers.ts";
 import { expireOpen, worklist } from "../lib/worklist.ts";
 import { moveFinished } from "../lib/queue.ts";
 
@@ -41,6 +42,7 @@ const command: Command = {
     if (sub === "start") {
       const cfg = loadPipelineConfig();
       const minutes = cfg.run_active_minutes;
+      requirePrivate(loadWorker(person, worker));
       const usage = checkUsage(person, usedFlag(flag(a, "used")));
       if (usage.pause) {
         const first = notePause(person, usage.pause, undefined, worker);

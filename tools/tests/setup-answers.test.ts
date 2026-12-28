@@ -1,0 +1,157 @@
+// The onboarding is shared, and an agent's setup changes only the answers it names. Private ones stay out of Git.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
+import { REAL_ROOT, verifyFixtureApplication } from "./helpers/fixture.ts";
+import { answer, find, lapse, PERSON, set, setups, start, work } from "./helpers/setups.ts";
+
+test("a setup answers only what differs: in place of the shared answer, beside it, or alone", setups((ctx) => {
+  const { as, read } = ctx;
+  answer(as, "prefs.constraints", "No night shifts");
+  answer(as, "comp.minimum", "$60,000");
+  set(as, "ap", "--answer", "comp.minimum=$25 an hour", "--answer", "prefs.constraints+=No travel");
+  set(as, "ap", "--answer", "prefs.constraints+=No weekends");
+  assert.match(find(as, "ap", "comp.minimum"), /answer: \$25 an hour/);
+  assert.match(find(as, "ap", "prefs.constraints"), /answer: No night shifts; and for this worker: No travel; No weekends/);
+  assert.match(find(as, "extra", "prefs.constraints"), /answer: No night shifts$/);
+  assert.match(find(as, null, "comp.minimum", { RESUMES_WORKER: "ap" }), /\$25 an hour/, "however the agent is named");
+
+  // What the person tells everyone reaches it, with its own part kept.
+  assert.match(as("ap", ["onboarding", "answer", "prefs.constraints", "No defense work"]).out, /every worker's answer; ap still adds its own to it/);
+  assert.match(find(as, "ap", "prefs.constraints"), /answer: No defense work; and for this worker: No travel; No weekends/);
+  assert.match(as("ap", ["onboarding", "answer", "comp.minimum", "$70,000"], 2).err, /worker ap has its own answer/);
+  set(as, "ap", "--answer", "comp.minimum=", "--answer", "prefs.constraints+=");
+  assert.match(find(as, "ap", "comp.minimum"), /answer: \$60,000/);
+  assert.doesNotMatch(read("workers/ap.md"), /answers|also/);
+
+  // A question the catalog lacks comes in with the answer of the one that needs it.
+  assert.match(as(null, ["worker", "set", "ap", "--answer", "tools.ledger=Yes"], 1).err, /add it in the same command with --ask/);
+  assert.match(as(null, ["worker", "set", "ap", "--answer", "tools.one=1", "--answer", "tools.two=2", "--ask", "Both?"], 1).err, /--ask words one new question/);
+  as(null, ["worker", "set", "ap", "--resumes", "missing", "--answer", "tools.ledger=Yes, daily", "--ask", "Have you used a ledger system?"], 1);
+  set(as, "ap", "--answer", "tools.ledger=Yes, daily", "--ask", "Have you used a ledger system?");
+  assert.match(find(as, "ap", "tools.ledger"), /answer: Yes, daily/);
+  assert.doesNotMatch(as("extra", ["onboarding", "find", "tools ledger"]).out + read("session.local.md"), /Yes, daily/, "the question is everyone's, the answer is not");
+  assert.ok(!existsSync(join(ctx.fx.root, PERSON, "inbox.md")), "nor is it kept for every application");
+
+  // Adding to an answer of its own keeps what stood there, and what it does by default is its own too.
+  set(as, "ap", "--answer", "prefs.constraints=No travel", "--answer", "prefs.pace=1 per day");
+  set(as, "ap", "--answer", "prefs.constraints+=No weekends");
+  assert.match(find(as, "ap", "prefs.constraints"), /answer: No travel; No weekends$/);
+  assert.match(as("extra", ["onboarding"]).out, /^ {2}prefs\.pace: /m);
+  assert.doesNotMatch(as("ap", ["onboarding"]).out, /^ {2}prefs\.pace: /m);
+}));
+
+test("an essential question answered only in a setup is settled for that agent and open for the rest", setups((ctx) => {
+  const { fx, as, read } = ctx;
+  fx.write(`${PERSON}/answers.md`, read("answers.md").replace(/### comp\.minimum\n(?:- .*\n?)+/, ""));
+  rmSync(join(fx.root, PERSON, "session.local.md"));
+  as(null, ["onboarding", "start"]);
+  set(as, "ap", "--answer", "comp.minimum=$25 an hour");
+  const open = (worker: string | null) => /comp\.minimum:/.test(as(worker, ["onboarding"]).out.split("open essential questions")[1].split("other open core")[0]);
+  assert.deepEqual([open("ap"), open(null)], [false, true]);
+  const send = (worker: string, name: string, expected: number) => as(worker, ["app", "submitting", start(ctx, worker, name), "--no-resume", "none", "--no-letter", "none"], expected);
+  send("ap", "acme", 0);
+  assert.match(send("extra", "beta", 1).err, /essential onboarding answers are open \(comp\.minimum\)/);
+}));
+
+test("private answers and the words about them stay out of Git and out of what the commands print", setups((ctx) => {
+  const { fx, as, read } = ctx, SECRET = /73125|home@example\.com/;
+  copyFileSync(join(REAL_ROOT, ".gitignore"), join(fx.root, ".gitignore"));
+  execFileSync("git", ["init", "-q", "--template="], { cwd: fx.root });
+  for (const [k, v] of [["user.email", "test@example.com"], ["user.name", "Test"], ["commit.gpgsign", "false"]]) execFileSync("git", ["config", k, v], { cwd: fx.root });
+  const saved = () => execFileSync("git", ["ls-files", "--others", "--cached", "--exclude-standard"], { cwd: fx.root, encoding: "utf8" }).split("\n").filter(Boolean);
+  const nothingSaved = (when: string) => { for (const f of saved()) assert.doesNotMatch(readFileSync(join(fx.root, f), "utf8"), SECRET, `${f}, ${when}`); };
+
+  // The words come first here, before anything says that the answer is private.
+  set(as, "ap", "--words", "For this one at least 73125");
+  let shown = set(as, "ap", "--private", "--answer", "comp.minimum=73125", "--answer", "accounts.email=home@example.com");
+  assert.match(shown.out, /Git's history may still hold them/);
+  nothingSaved("the words before the answer");
+  shown = { out: shown.out + set(as, "ap", "--words", "Make that 73125 exactly", "--browser", "Edge").out, err: "" };
+  shown.out += set(as, "ap", "--private", "--answer", "prefs.constraints+=Nothing under 73125").out;
+  nothingSaved("the words after the answer");
+  assert.ok(saved().some((f) => f.endsWith("workers/ap.md")) && !saved().some((f) => f.includes("ap.local")), saved().join(", "));
+  const kept = read("workers/ap.local.md");
+  for (const words of ["For this one at least 73125", "Make that 73125 exactly", "Nothing under 73125"]) assert.match(kept, new RegExp(words));
+  const dirRun = as("ap", ["app", "new", "--company", "Acme", "--role", "Clerk", "--url", "https://jobs.example/acme"]);
+  for (const r of [shown, as(null, ["worker"]), as("ap", ["run", "start"]), dirRun, as("ap", ["onboarding"])]) assert.doesNotMatch(r.out + r.err, SECRET);
+  assert.match(shown.out, /private, read it there and write only the ids in records: people\/pat-lee\/workers\/ap\.local\.md \(its own answer to comp\.minimum, its own answer to accounts\.email, the person's words for it, its own answer to prefs\.constraints\)/);
+  assert.match(find(as, "ap", "comp.minimum"), /answered \(private; read it from people\/pat-lee\/workers\/ap\.local\.md\)/);
+  assert.doesNotMatch(as(null, ["worker"]).out, /ap\.local applies/, "the private file is no agent of its own");
+
+  // The form's answers go in the record, which Git keeps, by id. Whoever records them.
+  const dir = dirRun.out.trim();
+  verifyFixtureApplication(fx.root, dir);
+  const form = join(fx.root, "form.local.txt");
+  const hold = (worker: string | null, text: string, expected: number) => { writeFileSync(form, text); return as(worker, ["app", "hold", dir, "--kind", "site", "--reason", "down", "--tried", "reload", "--no-log", "--answers", form], expected).err; };
+  for (const text of ["Minimum pay? $73,125 (comp.minimum)", "Email? home@example.com (profile)"]) for (const worker of ["ap", null]) assert.match(hold(worker, text, 1), /private: write \S+ alone in its place/);
+  assert.match(as("ap", ["app", "submit", dir, "--answers", form], 1).err, /comp\.minimum alone|accounts\.email alone/, "nor with the submission");
+  hold("ap", "Minimum pay? (comp.minimum)\nIs 73125 a number? Yes (person)", 0);
+  assert.match(readFileSync(join(fx.root, dir, "record.md"), "utf8"), /Minimum pay\? \(comp\.minimum\)/);
+  writeFileSync(join(fx.root, dir, "record.md"), readFileSync(join(fx.root, dir, "record.md"), "utf8").replace("Is 73125 a number", "Is this a number"));
+  nothingSaved("the form's answers");
+  assert.match(as(null, ["worker", "set", "ap", "--private", "--answer", "prefs.min-fit=60"], 1).err, /a setting that score prints/);
+
+  // Given as private from the start, nothing of it is in Git's history either.
+  set(as, "eb", "--private", "--answer", "comp.minimum=88431", "--words", "At least 88431 for this one");
+  set(as, "eb", "--words", "Really 88431");
+  as(null, ["checkpoint"]);
+  const history = execFileSync("git", ["log", "-p", "--all"], { cwd: fx.root, encoding: "utf8" });
+  assert.match(history, /workers\/eb\.md/);
+  assert.doesNotMatch(history, /88431/);
+
+  // On another computer the setup is there without them: the agent stops rather than use the shared ones.
+  const before = readdirSync(join(fx.root, PERSON, "applications"));
+  rmSync(join(fx.root, PERSON, "workers/ap.local.md"));
+  for (const args of [["run", "start"], ["queue", "next"], ["onboarding", "find", "comp minimum"], ["app", "new", "--company", "Beta", "--role", "Clerk", "--url", "https://jobs.example/beta"]]) {
+    assert.match(as("ap", args, 1).err, /keeps private is not on this computer \(comp\.minimum, accounts\.email, words, prefs\.constraints\)/, args.join(" "));
+  }
+  assert.deepEqual(readdirSync(join(fx.root, PERSON, "applications")), before);
+  assert.match(as(null, ["worker"]).out, /ap applies in Edge/);
+  as("extra", ["run", "start"]);
+  rmSync(join(fx.root, PERSON, "workers/eb.local.md"));
+  set(as, "eb", "--private", "--answer", "comp.minimum=88431");
+  assert.match(as("eb", ["run", "start"], 1).err, /not on this computer \(words\)/, "what the person said counts as much as an answer");
+  set(as, "ap", "--answer", "comp.minimum=73125", "--answer", "accounts.email=home@example.com", "--answer", "prefs.constraints=", "--words", "73125, as I said");
+  nothingSaved("given again without saying they are private");
+  assert.match(find(as, "ap", "comp.minimum"), /answered \(private/, "still private without saying so again");
+  as(null, ["worker", "remove", "ap"]);
+  assert.ok(!existsSync(join(fx.root, PERSON, "workers/ap.local.md")));
+}));
+
+test("a hold waits on the answer its own agent goes by", setups((ctx) => {
+  const { as } = ctx;
+  answer(as, "availability.start", "In two weeks");
+  set(as, "ap", "--answer", "availability.start=Soon");
+  const hold = (worker: string, name: string) => {
+    const dir = start(ctx, worker, name);
+    as(worker, ["app", "hold", dir, "--kind", "answer", "--waits", "availability.start", "--reason", "needs a date", "--tried", "the form", "--unsettled", "an exact date"]);
+  };
+  hold("ap", "acme");
+  hold("extra", "beta");
+  assert.doesNotMatch(work(as, "ap") + work(as, "extra"), /acme|beta/);
+  const shared = answer(as, "availability.start", "2030-04-11").out;
+  assert.match(shared, /frees 1 held application/);
+  assert.match(work(as, "extra"), /beta/);
+  assert.doesNotMatch(work(as, "ap"), /acme/, "that date is not this one's");
+  assert.match(set(as, "ap", "--answer", "availability.start=2030-03-11").out, /frees 1 held application\(s\) waiting on availability\.start; queue next hands them out: \S*acme/);
+  assert.match(work(as, "ap"), /acme/);
+
+  // Passed on by its resume, it goes by the answers of the one that took it, not of another with that resume.
+  set(as, "dev", "--resumes", "engineer", "--private", "--answer", "comp.minimum=73125");
+  set(as, "other", "--resumes", "engineer", "--answer", "availability.start=Later");
+  const dir = start(ctx, "ap", "gamma");
+  as("ap", ["score", dir, "--resume", "engineer", "--fit", "must_haves=3/4"]);
+  lapse(ctx);
+  as("dev", ["queue", "start", dir]);
+  answer(as, "availability.start", "Soon again");
+  const held = ["app", "hold", dir, "--kind", "answer", "--waits", "availability.start", "--reason", "needs a date", "--tried", "the form", "--unsettled", "an exact date"], form = ctx.fx.write("form.local.txt", "Minimum pay? 73125 (comp.minimum)");
+  for (const worker of [null, "dev"]) assert.match(as(worker, [...held, "--no-log", "--answers", form], 1).err, /worker dev keeps its answer to comp\.minimum private/);
+  as("dev", held);
+  assert.doesNotMatch(set(as, "other", "--answer", "availability.start=2030-01-01").out, /gamma/);
+  assert.doesNotMatch(set(as, "ap", "--answer", "availability.start=2030-12-12").out, /gamma/);
+  assert.match(set(as, "dev", "--answer", "availability.start=2030-09-10").out, /frees 1 held application\(s\).*gamma/);
+  assert.match(work(as, "dev"), /gamma/);
+}));

@@ -8,7 +8,7 @@ import { listRuns, logLines, summarySent, workerRuns } from "./runlog.ts";
 import { pendingSnapshot } from "./stats.ts";
 import { addDays, answerLookup, unclearLeave } from "./holds.ts";
 import { approvalAdvice, approvalOpen } from "./standing.ts";
-import { describeWorker, listWorkers, loadWorker, partsToSettle } from "./workers.ts";
+import { describeWorker, listWorkers, loadWorker, othersParts, partOf, partsToSettle } from "./workers.ts";
 import { worklist } from "./worklist.ts";
 
 const clock = (d: Date) => d.toLocaleString("en-CA", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -39,20 +39,22 @@ export function restUntil(person: string, worker: string | undefined, root = rep
 export function activationBrief(person: string, since: number | null, root = repoRoot(), worker?: string): string {
   const s = pendingSnapshot(person, root);
   const lines: string[] = [];
-  const own = loadWorker(person, worker, root), others = listWorkers(person, root).filter((w) => w.worker !== worker && w.resumes);
-  if (own) lines.push(...describeWorker(own));
-  if (others.length && !own?.data.resumes) lines.push(`${others.map((w) => `${w.worker} applies with ${w.resumes!.join(", ")}`).join("; ")}: that part is not yours`);
+  const own = loadWorker(person, worker, root), setups = listWorkers(person, root), others = othersParts(person, worker, root);
+  const mine = partOf(person, worker, root);
+  if (own) lines.push(...describeWorker(own, root));
+  else if (setups.length) lines.push(`${worker ?? "this worker"} has no setup: when the person meant ${setups.map((w) => (w.browser ? `${w.worker} (${w.browser})` : w.worker)).join(" or ")}, run end and start under that name`);
+  if (others) lines.push(others);
   lines.push(...partsToSettle(person, root));
   const kinds = [...new Set(s.held.map((h) => h.kind ?? "unsorted"))].map((k) => `${k} ${s.held.filter((h) => (h.kind ?? "unsorted") === k).length}`);
   if (approvalOpen(person, root)) lines.push(`first: nothing can be sent until consent.standing-approval is answered; ${approvalAdvice(person, root)}`);
   const unclear = unclearLeave(answerLookup(person, root, worker));
   if (unclear.length) lines.push(`first: record whether these answers let you go ahead (onboarding answer <id> "<their words>" --grants yes|no): ${unclear.join(", ")}`);
-  for (const c of s.submitClicked.slice(0, 3)) lines.push(`first: ${c.company} — ${c.role} was clicked but never recorded; check the site, never resend`);
+  for (const c of s.submitClicked.filter((c) => mine(c.work)).slice(0, 3)) lines.push(`first: ${c.company} — ${c.role} was clicked but never recorded; check the site, never resend`);
   for (const i of s.interviews.filter((i) => i.ms > Date.now()).slice(0, 3)) lines.push(`${i.ms - Date.now() < 86400000 ? "first: " : ""}interview ${i.when}: ${i.company} — ${i.role}`);
   const runs = listRuns(person, root), first = !runs.some((p) => basename(p).startsWith(today())), mail = mailChecked(runs), rest = restUntil(person, worker, root);
   if (!summarySent(person, root)) lines.push('the day\'s summary has not gone out: once its hour has come, the daily steps (the skill\'s references/coordinating.md, "Once a day")');
   const sharing = [...new Set(runs.slice(-6).map((p) => peek(p)?.worker as string | undefined))].filter((w) => w && w !== worker);
-  if (first && sharing.length && !own && !others.length) lines.push(`${sharing.join(", ")} works the same search: when the person wants this browser for something else, record it in their words before going on (worker set)`);
+  if (first && sharing.length && !setups.length) lines.push(`${sharing.join(", ")} works the same search: when the person wants this browser for something else, record it in their words before going on (worker set)`);
   if (rest) lines.push(`first: nothing is left to work, and the last batch found the leads exhausted: unless the person added something, run end now; the leads are worth another look after ${clock(rest)}`);
   const due = [...s.held, ...s.pendingSteps].filter((x) => x.due).length;
   const soon = addDays(today(), loadPipelineConfig(root).closing_soon_days);

@@ -27,7 +27,8 @@ Markdown files declare their role with a frontmatter `type`. Locate files by typ
 | `queue` | postings found but not yet worked; finished ones move to `queue-finished/` when a run starts | person directory |
 | `searches` | saved searches per resume variant | person directory |
 | `employers` | blocked and priority employers | person directory |
-| `worker` | what one browser's agent applies for, when a person's browsers differ | person `workers/` |
+| `worker` | one agent's setup, when a person's agents differ: its browser profile, sites, resumes, and own answers | person `workers/` |
+| `worker-private` | that agent's private answers and the person's words for it (git-ignored `*.local.md`) | person `workers/` |
 | `run-log` | one worker's day: counts and timestamped events | person `runs/` |
 | `dashboard` | generated pipeline summary | person directory |
 | `resume-guide` | when to use one resume variant, its `status`, editorial notes (`review`), and `generated` when built from source | beside its resume files |

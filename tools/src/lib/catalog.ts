@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { parse, peek } from "./frontmatter.ts";
 import { dataLayers, engineRoot } from "./layers.ts";
 import { findOne, personDir, rel, repoRoot, today, walkMarkdown } from "./repo.ts";
-import { FILE_NAMES, LEAVE_QUESTIONS, POLICIES, SENSITIVE_ANSWER_PREFIXES } from "./schema.ts";
+import { FILE_NAMES, LEAVE_QUESTIONS, POLICIES, isSensitiveAnswer } from "./schema.ts";
 
 export type Policy = (typeof POLICIES)[number];
 /** `essential` entries are core entries asked before the first application; `core` covers both. */
@@ -148,7 +148,7 @@ export function loadPrivateAnswers(person: string, root = repoRoot()) {
       // Built-in decision/settings IDs do not become form details by being relabeled locally.
       // An unrecognized built-in override requires review instead of risking a change of authority.
       const formDetail = !builtIn || builtIn.local || builtIn.id === "experience.years.<skill>" ||
-        SENSITIVE_ANSWER_PREFIXES.some((prefix) => prefix.endsWith(".") ? id.startsWith(prefix) : id === prefix);
+        isSensitiveAnswer(id);
       const decision = LEAVE_QUESTIONS.has(id) || record.grants !== undefined;
       const recoverable = !!record.answer && declaredLocal && formDetail && !decision;
       if (record.answer || decision) privateIds.add(id);
@@ -182,10 +182,9 @@ function answeredByPerson(id: string, session: Map<string, Answer>, saved: Map<s
   return !!(s?.answer && s.source !== DEFAULT_SOURCE) || !!(saved.get(id)?.answer && saved.get(id)?.confirmed);
 }
 
-/** Core catalog questions (essential ones included) that neither the saved answers nor this session's answers settle; an entry with a default is settled by it. */
-export function openCoreQuestions(person: string, root = repoRoot()): CatalogEntry[] {
+/** Core catalog questions (essential ones included) that neither the saved answers nor this session's (or a worker's, when given) settle; an entry with a default is settled by it. */
+export function openCoreQuestions(person: string, root = repoRoot(), session = loadAnswers(sessionAnswersPath(person, root))): CatalogEntry[] {
   const saved = loadKeptAnswers(person, root);
-  const session = loadAnswers(sessionAnswersPath(person, root));
   return loadCatalog(root).filter((e) => e.core && !e.default && !answeredByPerson(e.id, session, saved));
 }
 
@@ -193,9 +192,8 @@ export function openCoreQuestions(person: string, root = repoRoot()): CatalogEnt
 export const DEFAULT_SOURCE = "catalog default";
 
 /** Entries whose default is in effect: the person has not answered them, so their default answers forms and steps. */
-export function defaultsInEffect(person: string, root = repoRoot()): CatalogEntry[] {
+export function defaultsInEffect(person: string, root = repoRoot(), session = loadAnswers(sessionAnswersPath(person, root))): CatalogEntry[] {
   const saved = loadKeptAnswers(person, root);
-  const session = loadAnswers(sessionAnswersPath(person, root));
   return loadCatalog(root).filter((e) => e.default && !answeredByPerson(e.id, session, saved));
 }
 

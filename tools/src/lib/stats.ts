@@ -13,6 +13,7 @@ import { dueSearches } from "./searches.ts";
 import { FILE_NAMES, INTERVIEW_STATUS, RESPONDED_STATUS, TERMINAL_APPLICATION_STATUS } from "./schema.ts";
 import { scamBlocked, scamState, scamReasons } from "./scam.ts";
 import { relative } from "./when.ts";
+import { belongs, type Belongs } from "./workers.ts";
 
 export type GroupCounts = { total: number; responded: number; interview: number };
 export type StatsReport = {
@@ -116,7 +117,7 @@ export type PendingSnapshot = {
   /** Held applications, each with whether its time to be worked again has come, and what it waits for when not. */
   held: { dir: string; company: string; role: string; reason: string; kind?: string; waitsOn?: string; retryWhen?: string; due?: string; closes?: string; ready: boolean; until?: string; person: boolean; on?: string; clicked: boolean }[];
   /** Applications whose final submit was clicked (`app submitting`) but never recorded as sent: check the site, never resend. */
-  submitClicked: { dir: string; company: string; role: string; at: string }[];
+  submitClicked: { dir: string; company: string; role: string; at: string; work: Belongs }[];
   /** Sent applications with a step still to come (an assessment, an account at the employer), and when it is due. */
   pendingSteps: { dir: string; company: string; role: string; pending: string; due?: string }[];
   /** Interviews still to come, and those of the last week, soonest first; `thankYou` is whether a thank-you was drafted. */
@@ -186,7 +187,7 @@ export function pendingSnapshot(person: string, root = repoRoot()): PendingSnaps
     // On a sent application the review matters only while something is still to be done there.
     const settled = TERMINAL_APPLICATION_STATUS.includes(r.status) || (r.status === "submitted" && !r.follow_up && !r.pending);
     if (r.scam_review && scamBlocked(r) && !settled) scamReviews.push({ ...who, state: scamState(r.scam_review, r.url), reasons: scamReasons(r.scam_review, r.url) });
-    if (r.submit_clicked && r.status === "drafted") submitClicked.push({ ...who, at: String(r.submit_clicked) });
+    if (r.submit_clicked && r.status === "drafted") submitClicked.push({ ...who, at: String(r.submit_clicked), work: belongs(r) });
     if (wasSent(r) && !TERMINAL_APPLICATION_STATUS.includes(r.status) && r.pending) pendingSteps.push({ ...who, pending: `${r.pending}${r.pending_waits_on ? ` [waits on ${r.pending_waits_on}]` : ""}`, ...(r.due ? { due: String(r.due) } : {}) });
     if (r.status === "blocked") {
       const plan = holdPlan(r, answers, cfg, todayStr);

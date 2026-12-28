@@ -21,8 +21,8 @@ export type Given = Pick<Answer, "answer" | "grants">;
 /** The answer in effect for a catalog id (this session's, a kept one, or the catalog's default), or undefined. */
 export type AnswerLookup = (id: string) => Given | undefined;
 
-export function answerLookup(person: string, root = repoRoot(), worker: string | undefined = workerOf()): AnswerLookup {
-  const session = sessionAnswers(person, root, worker), kept = loadKeptAnswers(person, root);
+export function answerLookup(person: string, root = repoRoot(), worker: string | undefined = workerOf(), whole = true): AnswerLookup {
+  const session = sessionAnswers(person, root, worker, whole), kept = loadKeptAnswers(person, root);
   const defaults = new Map(loadCatalog(root).map((e) => [e.id, e.default]));
   return (id) => {
     const given = [session.get(id), kept.get(id)].find((a) => a?.answer);
