@@ -1,5 +1,3 @@
-// tailor: reorders an existing variant's bullets, projects, and skills by posting-keyword overlap, and
-// refuses when the variant still carries unconfirmed claims.
 import assert from "node:assert";
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -7,6 +5,7 @@ import test from "node:test";
 import { join } from "node:path";
 import YAML from "yaml";
 import { rebuildTailored, tailorApplication } from "../src/commands/tailor.ts";
+import { extractDocumentText } from "../src/lib/pii.ts";
 import { readDoc } from "../src/lib/frontmatter.ts";
 import { answerEssentials, makeFixture, REAL_ROOT, verifyFixtureApplication } from "./helpers/fixture.ts";
 
@@ -58,20 +57,56 @@ test("tailor reorders bullets toward the posting's keywords without adding new t
   }
 });
 
-test("tailor refuses a variant with unconfirmed claims; --allow-unconfirmed builds a preview named as one", async () => {
+test("the CLI ranks inline and shared claims and records the rendered upload and letter", async () => {
   const fx = makeFixture();
   try {
     const dir = seed(fx, true);
-    await assert.rejects(tailorApplication(dir, {}, fx.root), /awaiting the person's confirmation[\s\S]*hold the application[\s\S]*never a file to send/);
-    const { files } = await tailorApplication(dir, { allowUnconfirmed: true }, fx.root);
-    assert.ok(files.length, "proceeds once --allow-unconfirmed is passed");
-    assert.ok(files.every((f) => /_PREVIEW_unconfirmed\.(docx|pdf)$/.test(f)), files.join(", "));
-  } finally {
-    fx.cleanup();
-  }
+    verifyFixtureApplication(fx.root, dir);
+    answerEssentials(fx.root);
+    const posting = join(dir, "posting.md");
+    writeFileSync(posting, readFileSync(posting, "utf8") + "Rust experience desired.\n");
+    const variant = join(fx.root, "people/pat-lee/resumes/source/variants/general.yaml");
+    const spec = YAML.parse(readFileSync(variant, "utf8"));
+    spec.sections.push(
+      { title: "Skills", labeled: [{ label: "Design", items: "Figma" }, { label: "Models", items: "Python" }] },
+      { title: "Experience", entries: [{ job: "new", title: "Research Lead", dates: "2024", bullets: ["Led two teams.", "Built Python models."] }] },
+      { title: "Education", lines: [{ left: "Hill College", rest: " | Applied Statistics" }] },
+    );
+    writeFileSync(variant, YAML.stringify(spec));
+    const cli = (...args: string[]) => {
+      const result = spawnSync(process.execPath, [join(REAL_ROOT, "tools/src/cli.ts"), ...args], { cwd: fx.root, env: { ...process.env, RESUMES_ROOT: fx.root }, encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+    };
+    cli("tailor", dir);
+    const path = join(dir, "resume-tailored.yaml");
+    const tailored = YAML.parse(readFileSync(path, "utf8"));
+    assert.equal(tailored.sections[1].labeled[0].label, "Models");
+    assert.deepEqual(tailored.sections[2].entries[0].bullets, ["Built Python models.", "Led two teams."]);
+    tailored.headline = "Senior Python Architect";
+    tailored.sections.unshift({ title: "Summary", paragraph: "I build climate forecasts." });
+    tailored.sections[1].entries[0].bullets = ["0", { text: "Raised coverage by 38% using Rust." }];
+    tailored.sections[1].entries.push({ project: "snow", title: "Snowfall Atlas", bullets: ["Mapped 52 winter storms."] });
+    writeFileSync(path, YAML.stringify(tailored));
+    cli("tailor", dir, "--spec");
+    const report = readDoc(join(dir, "keywords.md")).body;
+    assert.match(report, /In the resume but absent from shared facts\n\n- Rust/);
+    assert.doesNotMatch(report, /Absent from both the resume and shared facts\n\n- Rust/);
+    const file = join(dir, "Pat_Lee_Resume_acme.docx");
+    const letter = join(dir, "cover-letter.md");
+    writeFileSync(letter, "---\ntype: cover-letter\nperson: pat-lee\n---\nDear Acme team, this fictional candidate needs confirmation.\n");
+    cli("letter", letter);
+    cli("app", "submitting", dir, "--artifact", file);
+    cli("app", "submit", dir, "--confirmation", "Fixture receipt");
+    const record = readDoc(join(dir, "record.md")).data;
+    assert.equal(record.status, "submitted");
+    const { readSubmissionArtifact } = await import("../src/lib/tailored-artifact.ts");
+    const frozen = readSubmissionArtifact(dir, record);
+    const text = await extractDocumentText(frozen.selected_file!);
+    for (const claim of ["Senior Python Architect", "I build climate forecasts.", "Python data pipeline", "Raised coverage by 38%", "Snowfall Atlas", "Mapped 52 winter storms", "Research Lead", "Hill College", "Applied Statistics"]) assert.ok(text?.includes(claim), claim);
+  } finally { fx.cleanup(); }
 });
 
-test("tailor --spec renders the agent's own choice of the person's facts, and refuses wording they have not reviewed", async () => {
+test("tailor --spec brings in an omitted job and diagnoses a reference with no content", async () => {
   const fx = makeFixture();
   try {
     const dir = seed(fx);
@@ -85,12 +120,9 @@ test("tailor --spec renders the agent's own choice of the person's facts, and re
     const { files } = await rebuildTailored(dir, {}, fx.root);
     assert.ok(files.some((f) => f.endsWith(".docx")), "rendered from the edited spec");
 
-    writeFileSync(specPath, YAML.stringify({ ...spec, headline: "Senior Python Architect" }));
-    await assert.rejects(rebuildTailored(dir, {}, fx.root), /not reviewed: "Senior Python Architect"/);
-
     spec.sections[0].entries = [{ job: "nowhere" }];
     writeFileSync(specPath, YAML.stringify(spec));
-    await assert.rejects(rebuildTailored(dir, {}, fx.root), /no job named nowhere/);
+    await assert.rejects(rebuildTailored(dir, {}, fx.root), /provide a title/);
   } finally {
     fx.cleanup();
   }

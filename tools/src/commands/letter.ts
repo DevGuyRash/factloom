@@ -61,7 +61,7 @@ export async function buildLetter(letterPath: string, root = repoRoot()): Promis
   if (letter.person && letter.person !== person) throw new Error(`${abs}: person ${String(letter.person)} does not match its directory ${person}`);
   // The same rules as `resumes check`, so a letter that would fail the check is never rendered.
   const record = findDocInDir(dirname(abs), "application");
-  const problems = letterProblems({ rel: relative(root, abs), body, data: letter, record: record?.data, person, root });
+  const problems = letterProblems({ rel: relative(root, abs), body, data: letter, record: record?.data });
   if (problems.length) throw new Error(`${problems.join("\n")}\nfix the letter, then render it again`);
   const profilePath = findOne(person, "profile", root);
   if (!profilePath) throw new Error(`${dir}: no profile found for ${person}`);

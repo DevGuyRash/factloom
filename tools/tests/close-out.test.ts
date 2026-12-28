@@ -167,6 +167,14 @@ test("the person's own sections in the inbox stay, whatever leaves around them",
   assert.equal(readFileSync(join(fx.root, "people/pat-lee/inbox.md"), "utf8"), "---\ntype: inbox\nperson: pat-lee\n---\n\n# Inbox\n\n## My own notes\n\nCall Kim.\n");
 }));
 
+test("inbox accepts answers with optional attribution", fixture((fx, cli) => {
+  cli(["inbox", "add", "--question", "Largest team?", "--answer", "24"]);
+  cli(["inbox", "add", "--question", "Projects?", "--answer", "18", "--decided", "generated"]);
+  const inbox = readFileSync(join(fx.root, "people/pat-lee/inbox.md"), "utf8");
+  assert.match(inbox, /Answer used: 24\n- Decided by: unspecified/);
+  assert.match(inbox, /Answer used: 18\n- Decided by: generated/);
+}));
+
 test("questions that differ, or got a different answer, each wait in the inbox", fixture((_fx, cli) => {
   const ask = (question: string, answer: string) => cli(["inbox", "add", "--company", "Acme", "--site", "x", "--question", question, "--answer", answer, "--decided", "person"]).out;
   assert.match(ask("Years of experience with C++?", "8"), /^added/);

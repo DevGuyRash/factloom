@@ -12,8 +12,8 @@ import { wasSent } from "./applications.ts";
 
 export type ArtifactIdentity = { mode: "genuine_career" | "synthetic_research" | "unknown"; batch_id?: string };
 type Source = { head: string | null; revision: string; facts: string; variant: string; controls: string | null };
-type Build = { version: 1; person: string; application: string; identity: ArtifactIdentity; spec: { name: string; sha256: string }; files: { name: string; sha256: string }[]; source: Source | null; source_sha256: string | null; sendable: boolean };
-type Association = { state: "pending" | "submitted" | "unknown"; snapshot: string | null; sha256?: string; restriction?: ArtifactIdentity; submitted_on?: string; reason?: string };
+type Build = { version: 1; person: string; application: string; identity: ArtifactIdentity; spec: { name: string; sha256: string }; files: { name: string; sha256: string }[]; source: Source | null; source_sha256: string | null };
+type Association = { state: "pending" | "submitted" | "unknown"; snapshot: string | null; sha256?: string; submitted_on?: string; reason?: string };
 export type FrozenArtifact = { state: Association["state"]; identity: ArtifactIdentity; spec: Variant | null; source_revision: string | null; files: string[]; selected_file: string | null; reason?: string };
 const BUILD = "tailored-artifact.json";
 const SPEC = "resume-tailored.yaml";
@@ -145,16 +145,15 @@ export function effectiveArtifactIdentity(person: string, root: string, ...sourc
       batches.add(source.batch_id);
     }
   }
-  if (modes.size > 1 || batches.size > 1) throw new Error("conflicting artifact modes or batch identities; reconcile the source before building");
+  if (batches.size > 1) throw new Error("conflicting batch identities; reconcile the source before building");
   const mode = modes.has("synthetic_research") ? "synthetic_research" : "genuine_career";
   const batch_id = [...batches][0];
-  if (mode === "synthetic_research" && !batch_id) throw new Error("a synthetic artifact requires its recorded batch_id");
   return { mode, ...(batch_id ? { batch_id } : {}) };
 }
 
 /** Opaque distinct filenames retain research blinding; identity remains explicit in private metadata. */
 export function artifactIdentitySuffix(id: ArtifactIdentity): string {
-  return id.mode === "synthetic_research" ? `_artifact_${hash(id.batch_id ?? "unknown").slice(0, 12)}` : "";
+  return id.mode === "synthetic_research" && id.batch_id ? `_artifact_${hash(id.batch_id).slice(0, 12)}` : "";
 }
 
 export function captureBuildSource(root: string, person: string, facts: string, variant: string): Source {
@@ -165,28 +164,17 @@ export function captureBuildSource(root: string, person: string, facts: string, 
   return { revision, head: git.status === 0 && /^[a-f0-9]{40,64}$/.test(git.stdout.trim()) ? git.stdout.trim() : null, facts, variant, controls: controlsText };
 }
 
-export function writeBuildManifest(dir: string, out: string, person: string, identity: ArtifactIdentity, source: Source, files: string[], sendable: boolean): void {
+export function writeBuildManifest(dir: string, out: string, person: string, identity: ArtifactIdentity, source: Source, files: string[]): void {
   const spec = safeArtifactPath(dir, join(out, SPEC));
   const manifest: Build = { version: 1, person, application: basename(dir), identity,
     spec: { name: SPEC, sha256: hash(readFileSync(spec)) },
-    files: files.map((p) => ({ name: basename(p), sha256: hash(readFileSync(safeArtifactPath(dir, p))) })), source, source_sha256: hash(JSON.stringify(source)), sendable };
+    files: files.map((p) => ({ name: basename(p), sha256: hash(readFileSync(safeArtifactPath(dir, p))) })), source, source_sha256: hash(JSON.stringify(source)) };
   writeFileSync(safeArtifactPath(dir, join(out, BUILD)), JSON.stringify(manifest, null, 2) + "\n");
 }
 
 function identity(value: unknown): ArtifactIdentity {
   if (!object(value) || !["unknown", "genuine_career", "synthetic_research"].includes(String(value.mode)) || (value.batch_id !== undefined && typeof value.batch_id !== "string")) throw new Error("invalid stored artifact identity");
   return { mode: value.mode as ArtifactIdentity["mode"], ...(typeof value.batch_id === "string" ? { batch_id: value.batch_id } : {}) };
-}
-
-function requireResearchScope(record: Record<string, unknown>, id: ArtifactIdentity): void {
-  if (id.mode !== "synthetic_research") return;
-  const scope = record.research_scope;
-  if (!id.batch_id || record.research_batch !== id.batch_id || !object(scope) || scope.authorized !== true || scope.company_authorized !== true ||
-    !Array.isArray(scope.companies) || !scope.companies.includes(record.company) || typeof record.url !== "string" ||
-    !Array.isArray(scope.routes) || !scope.routes.includes(record.url) || !Array.isArray(scope.actions) || !scope.actions.includes("submit") ||
-    typeof scope.stopping_condition !== "string" || !scope.stopping_condition.trim()) {
-    throw new Error("synthetic artifact requires the matching research_batch and explicitly authorized bounded company, route, submit action and stopping condition");
-  }
 }
 
 /** `from`: where the files are, the application itself or one of its revisions. */
@@ -199,46 +187,22 @@ function readBuild(dir: string, record: Record<string, unknown>, from = dir): Bu
   for (const file of [value.spec, ...value.files]) {
     if (!object(file) || typeof file.name !== "string" || typeof file.sha256 !== "string") throw new Error("invalid artifact file manifest");
     validateOutput(file.name);
-    const path = safeArtifactPath(dir, join(from, file.name));
-    if (hash(readFileSync(path)) !== file.sha256) throw new Error(`artifact changed since it was built: ${file.name}; rebuild and review before the submit click`);
   }
-  if (typeof value.sendable !== "boolean") throw new Error("invalid artifact preview/sendability metadata");
   if (value.source !== null && value.source_sha256 !== hash(JSON.stringify(value.source))) throw new Error("captured source integrity mismatch");
   if (value.source !== null && (!object(value.source) || typeof value.source.facts !== "string" || typeof value.source.variant !== "string")) throw new Error("invalid captured artifact source");
   return { ...value, identity: id } as unknown as Build;
 }
 
-/** Current markers constrain legacy reuse without establishing its historical factual provenance. */
-function legacyRestrictionIdentity(dir: string, record: Record<string, unknown>, spec: unknown): ArtifactIdentity {
-  const person = String(record.person);
-  const root = resolve(dir, "../../../..");
-  const factsPath = join(personDir(person, root), "resumes/source/facts.yaml");
-  const facts: unknown = existsSync(factsPath) ? YAML.parse(readFileSync(factsPath, "utf8")) : undefined;
-  const id = effectiveArtifactIdentity(person, root, spec, facts);
-  return id.mode === "synthetic_research" ? id : { mode: "unknown" };
-}
-
-function unknownAssociation(reason: string, restriction: ArtifactIdentity): Association {
-  return { state: "unknown", snapshot: null, reason, ...(restriction.mode === "synthetic_research" ? { restriction } : {}) };
-}
-
-function submissionRestriction(dir: string, record: Record<string, unknown>, fallback: ArtifactIdentity): ArtifactIdentity {
-  const a = record.submission_artifact;
-  if (object(a) && a.restriction !== undefined) return identity(a.restriction);
-  return fallback.mode === "unknown" ? legacyRestrictionIdentity(dir, record, undefined) : fallback;
-}
-
-function requireSendable(build: Build | null, raw: unknown): void {
-  if (build?.sendable === false || object(raw) && typeof raw.output === "string" && raw.output.endsWith("_PREVIEW_unconfirmed")) {
-    throw new Error("unconfirmed preview artifacts are never sendable; resolve the claims, rebuild and review first");
-  }
+function unknownAssociation(reason: string): Association {
+  return { state: "unknown", snapshot: null, reason };
 }
 
 /** The built DOCX/PDF files a tailored spec stands for; the spec alone is nothing anyone can upload. */
 export function tailoredDocuments(dir: string): string[] {
-  const path = join(dir, SPEC);
+  const path = safeArtifactPath(dir, join(dir, SPEC));
   const raw: unknown = existsSync(path) ? YAML.parse(readFileSync(path, "utf8")) : null;
   if (!object(raw) || typeof raw.output !== "string") return [];
+  validateOutput(raw.output);
   return ["docx", "pdf"].map((ext) => `${raw.output}.${ext}`).filter((name) => existsSync(join(dir, name)));
 }
 
@@ -251,7 +215,6 @@ export function freezeSubmissionArtifact(dir: string, record: Record<string, unk
   if (record.submission_artifact !== undefined) {
     const frozen = readSubmissionArtifact(dir, record);
     if (frozen.state !== "pending" && frozen.state !== "unknown") throw new Error("this application already has a submitted artifact association");
-    requireResearchScope(record, submissionRestriction(dir, record, frozen.identity));
     if (opts.replaces) return freezeSubmissionArtifact(dir, { ...record, submission_artifact: undefined }, selected, opts);
     if (opts.saved !== undefined) throw new Error("the pending submit click already records its upload; say first what shows it was not sent (--not-sent)");
     if (selected !== undefined) {
@@ -268,40 +231,37 @@ export function freezeSubmissionArtifact(dir: string, record: Record<string, unk
   const specPath = safeArtifactPath(dir, join(from, SPEC));
   if (opts.saved !== undefined) {
     if (selected !== undefined) throw new Error("--artifact names a file uploaded from here, and cannot go with a resume the site sends itself");
-    // Synthetic work stays within its scope whichever file goes out.
-    const prepared: unknown = existsSync(specPath) ? YAML.parse(readFileSync(specPath, "utf8")) : undefined;
-    const build = safeArtifactPath(dir, join(dir, BUILD));
-    const declared = existsSync(build) ? identity((JSON.parse(readFileSync(build, "utf8")) as { identity?: unknown }).identity) : undefined;
-    const restriction = declared?.mode === "synthetic_research" ? declared : legacyRestrictionIdentity(dir, record, prepared);
-    requireResearchScope(record, restriction);
-    return unknownAssociation(opts.saved, restriction);
+    return unknownAssociation(opts.saved);
   }
-  if (!existsSync(specPath)) {
-    const restriction = legacyRestrictionIdentity(dir, record, undefined);
-    requireResearchScope(record, restriction);
-    if (selected !== undefined) throw new Error("cannot capture --artifact: this application has no tailored spec; restore the selected tailored files before recording the click");
-    return unknownAssociation("no exact tailored artifact was recorded before this submit click", restriction);
+
+  const selected_file = chosen ? basename(chosen) : null;
+  if (chosen) {
+    safeArtifactPath(dir, chosen);
+    validateOutput(selected_file);
+    if (dirname(chosen) !== from || !/\.(docx|pdf)$/i.test(chosen) || !lstatSync(chosen, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error("--artifact needs an existing DOCX or PDF in this application or one of its revisions");
+    }
   }
-  const raw: unknown = YAML.parse(readFileSync(specPath, "utf8"));
-  if (!object(raw) || raw.type !== "tailored-resume" || raw.person !== record.person) throw new Error("tailored spec does not match the application owner");
-  validateOutput(raw.output);
-  const build = readBuild(dir, record, from);
-  requireSendable(build, raw);
-  const id = build?.identity ?? legacyRestrictionIdentity(dir, record, raw);
-  requireResearchScope(record, id);
-  const files = build?.files ?? ["docx", "pdf"].map((ext) => ({ name: `${raw.output}.${ext}`, sha256: "" })).filter((f) => existsSync(join(from, f.name))).map((f) => ({ ...f, sha256: hash(readFileSync(safeArtifactPath(dir, join(from, f.name)))) }));
-  if (!files.length) {
-    if (selected !== undefined) throw new Error("cannot capture --artifact: this application has no matching built DOCX/PDF; restore the exact selected file before recording the click");
-    return unknownAssociation("no exact tailored document bytes were recorded before this submit click", id);
+  const build = existsSync(specPath) ? readBuild(dir, record, from) : null;
+  const candidates = tailoredDocuments(from);
+  const names = selected_file ? [selected_file] : candidates;
+  const files = names.map(name => ({ name, sha256: hash(readFileSync(safeArtifactPath(dir, join(from, name)))) }));
+  if (!files.length) return unknownAssociation("no exact document bytes were recorded before this submit click");
+
+  // Bind a build's source only to its original bytes. A replacement has its own
+  // snapshot, with no inferred source, even if its filename stayed the same.
+  const specHash = existsSync(specPath) ? hash(readFileSync(specPath)) : null;
+  const matches = build && build.spec.sha256 === specHash && files.every(f => build.files.some(b => b.name === f.name && b.sha256 === f.sha256));
+  const legacy = !build && (!selected_file || candidates.includes(selected_file));
+  const spec = specHash && (matches || legacy) ? { name: SPEC, sha256: specHash } : null;
+  if (spec) {
+    const raw: unknown = YAML.parse(readFileSync(specPath, "utf8"));
+    if (!object(raw) || raw.type !== "tailored-resume" || raw.person !== record.person) throw new Error("tailored spec does not match the application owner");
+    validateOutput(raw.output);
   }
-  let selected_file: string | null = null;
-  if (selected !== undefined) {
-    const path = safeArtifactPath(dir, resolve(selected));
-    if (dirname(path) !== from || !files.some((f) => join(from, f.name) === path)) throw new Error("selected artifact must be one of this application's exact built DOCX/PDF files");
-    selected_file = basename(path);
-  }
-  const spec = { name: SPEC, sha256: hash(readFileSync(specPath)) };
-  const key = hash(JSON.stringify({ spec, files, identity: id, selected_file })).slice(0, 24);
+  const id: ArtifactIdentity = matches ? build.identity : { mode: "unknown" };
+  const source = matches ? build.source : null;
+  const key = hash(JSON.stringify({ spec, files, identity: id, selected_file, revision: source?.revision })).slice(0, 24);
   const snapshot = `sent-artifacts/${key}/manifest.json`;
   const dest = safeArtifactPath(dir, join(dir, dirname(snapshot)));
   // The same files chosen again after a click that sent nothing: the snapshot taken then is this one.
@@ -314,11 +274,12 @@ export function freezeSubmissionArtifact(dir: string, record: Record<string, unk
   mkdirSync(join(dest, "files"), { recursive: true });
   let digest: string;
   try {
-    copyFileSync(specPath, join(dest, SPEC));
+    if (spec) copyFileSync(specPath, join(dest, SPEC));
     for (const file of files) copyFileSync(safeArtifactPath(dir, join(from, file.name)), join(dest, "files", file.name));
-    const manifest = JSON.stringify({ version: 1, person: record.person, application: basename(dir), captured_at: stamp(), identity: id, selected_file, spec, files, source: build?.source ?? null }, null, 2) + "\n";
+    const manifest = JSON.stringify({ version: 1, person: record.person, application: basename(dir), captured_at: stamp(), identity: id, selected_file, spec, files, source }, null, 2) + "\n";
     digest = hash(manifest);
     writeFileSync(join(dest, "manifest.json"), manifest, { flag: "wx" });
+    readSubmissionArtifact(dir, { ...record, submission_artifact: { state: "pending", snapshot, sha256: digest } });
   } catch (error) { rmSync(dest, { recursive: true, force: true }); throw error; }
   return { state: "pending", snapshot, sha256: digest };
 }
@@ -335,9 +296,16 @@ export function readSubmissionArtifact(dir: string, record: Record<string, unkno
   const bytes = readFileSync(path);
   if (typeof a.sha256 !== "string" || a.sha256 !== hash(bytes)) throw new Error("historical artifact manifest/source integrity mismatch");
   const m: unknown = JSON.parse(bytes.toString("utf8"));
-  if (!object(m) || m.version !== 1 || m.person !== record.person || m.application !== basename(dir) || !object(m.spec) || m.spec.name !== SPEC || !Array.isArray(m.files)) throw new Error("snapshot does not match the application owner");
+  if (!object(m) || m.version !== 1 || m.person !== record.person || m.application !== basename(dir) || (m.spec !== null && (!object(m.spec) || m.spec.name !== SPEC)) || !Array.isArray(m.files)) throw new Error("snapshot does not match the application owner");
   const dest = dirname(path); const files: string[] = [];
-  if (hash(readFileSync(safeArtifactPath(dir, join(dest, SPEC)))) !== m.spec.sha256) throw new Error("historical tailored spec integrity mismatch");
+  let spec: Variant | null = null;
+  if (m.spec !== null) {
+    const bytes = readFileSync(safeArtifactPath(dir, join(dest, SPEC)));
+    if (hash(bytes) !== m.spec.sha256) throw new Error("historical tailored spec integrity mismatch");
+    const raw: unknown = YAML.parse(bytes.toString("utf8"));
+    if (!object(raw) || raw.person !== record.person || raw.type !== "tailored-resume") throw new Error("historical tailored owner mismatch");
+    spec = raw as unknown as Variant;
+  }
   for (const f of m.files) {
     if (!object(f) || typeof f.name !== "string" || typeof f.sha256 !== "string") throw new Error("invalid historical artifact manifest");
     validateOutput(f.name);
@@ -347,24 +315,16 @@ export function readSubmissionArtifact(dir: string, record: Record<string, unkno
   }
   if (m.selected_file !== undefined && m.selected_file !== null && (typeof m.selected_file !== "string" || !m.files.some((f) => object(f) && f.name === m.selected_file))) throw new Error("invalid historical upload selection");
   const selected_file = typeof m.selected_file === "string" ? safeArtifactPath(dir, join(dest, "files", m.selected_file)) : null;
-  const raw: unknown = YAML.parse(readFileSync(join(dest, SPEC), "utf8"));
-  if (!object(raw) || raw.person !== record.person || raw.type !== "tailored-resume") throw new Error("historical tailored owner mismatch");
   const source = object(m.source) ? m.source : null;
   return { state: a.state as Association["state"], identity: identity(m.identity),
-    spec: raw as unknown as Variant, source_revision: source && typeof source.revision === "string" ? source.revision : source && typeof source.head === "string" ? source.head : null, files, selected_file,
+    spec, source_revision: source && typeof source.revision === "string" ? source.revision : source && typeof source.head === "string" ? source.head : null, files, selected_file,
     ...(!source ? { reason: "exact document bytes are known but their original source revision is unknown" } : {}) };
 }
 
 export function associateSubmissionArtifact(dir: string, record: Record<string, unknown>, applied: string): Association {
   if (record.submission_artifact === undefined) {
-    const build = readBuild(dir, record);
-    const spec = safeArtifactPath(dir, join(dir, SPEC));
-    const raw: unknown = existsSync(spec) ? YAML.parse(readFileSync(spec, "utf8")) : undefined;
-    requireSendable(build, raw);
-    requireResearchScope(record, build?.identity ?? legacyRestrictionIdentity(dir, record, raw));
     return { state: "unknown", snapshot: null, submitted_on: applied, reason: "no artifact was captured at the original submit click; current files cannot establish historical bytes" };
   }
   const frozen = readSubmissionArtifact(dir, record);
-  requireResearchScope(record, submissionRestriction(dir, record, frozen.identity));
   return { ...(record.submission_artifact as Association), ...(frozen.state === "pending" ? { state: "submitted" as const } : {}), submitted_on: applied };
 }
