@@ -87,7 +87,7 @@ export function logWorker(person: string, worker: string | undefined = workerOf(
   if (worker !== undefined) return worker;
   const running = runningWorkers(person, root);
   if (running.length <= 1) return running[0];
-  throw new Error(`several workers have a run open (${running.map(workerName).join(", ")}); pass --worker <name> or set RESUMES_WORKER`);
+  throw new Error(`several workers have a run open (${running.map(workerName).sort().join(", ")}); pass --worker <name> or set RESUMES_WORKER`);
 }
 
 /** A worker's run log still `running` that was written to within `minutes`: another activation of that worker at work. */
