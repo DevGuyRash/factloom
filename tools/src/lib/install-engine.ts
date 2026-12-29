@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { git } from "./git.ts";
 import { listPeople } from "./repo.ts";
 
+// Checking a large private copy can take several minutes on a busy disk. The commit
+// runs the repository check again in the pre-commit hook before it asks for a signature.
+const CHECK_TIMEOUT_MS = 5 * 60_000;
 const packages = ["package.json", "package-lock.json"];
 
 /** Keep the live manifest and modules together while npm works. */
@@ -32,7 +35,7 @@ function prepareDependencies(root: string, revision: string): string | undefined
 function validate(root: string, automatic: boolean) {
   const run = (args: string[], prompt = false) => {
     const r = spawnSync(process.execPath, [...process.execArgv, join(root, "tools/src/cli.ts"), ...args], {
-      cwd: root, stdio: prompt ? ["ignore", "pipe", "ignore"] : "inherit", timeout: 120_000,
+      cwd: root, stdio: prompt ? ["ignore", "pipe", "ignore"] : "inherit", timeout: CHECK_TIMEOUT_MS,
     });
     if (r.status !== 0 || (prompt && !r.stdout.toString().trim())) throw new Error(args.slice(0, 2).join(" ") + " failed");
   };
@@ -81,7 +84,7 @@ export function installEngine(root: string, revision: string, channel: string, e
     if (opts.verify) validate(root, opts.automatic);
     const records = git(["diff", "--cached", "--name-only", "--", "people", "custom"], root);
     if (!records.ok || records.out) throw new Error("record staging changed during the update");
-    const commit = git(["commit", "--allow-empty", "-m", `Update factloom from ${channel}`, "-m", `Factloom-Engine: ${revision}`], root, undefined, 90_000);
+    const commit = git(["commit", "--allow-empty", "-m", `Update factloom from ${channel}`, "-m", `Factloom-Engine: ${revision}`], root, undefined, CHECK_TIMEOUT_MS + 90_000);
     if (!commit.ok) throw new Error(commit.err || "engine commit failed");
   } catch (e) {
     // Reverse only our patch. A failed reversal must retain the recovery marker and backups.
