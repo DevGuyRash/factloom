@@ -28,9 +28,9 @@ function personContext(person: string): Record<string, unknown> {
 const command: Command = {
   name: "template",
   summary: "List document templates or render one (person overrides win)",
-  usage: "resumes template [list] | resumes template <template> [--person <slug>] [--out <file>] [--force] [--set key=value ...]",
+  usage: "resumes template [list] | resumes template <template> [--person <slug>] [--refresh] [--out <file>] [--force] [--set key=value ...]",
   run(argv) {
-    const a = parseArgs(argv, ["force"]);
+    const a = parseArgs(argv, ["force", "refresh"]);
     // A prompt speaks of the person throughout, so without one it takes the person every other command would.
     const person = flag(a, "person") ?? (a._[0]?.endsWith("-prompt") ? resolvePerson(undefined) : undefined);
     if (!a._.length || a._[0] === "list") {

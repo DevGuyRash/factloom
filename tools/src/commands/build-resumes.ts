@@ -68,11 +68,13 @@ async function checkGenerated(root: string): Promise<number> {
 const command: Command = {
   name: "build-resumes",
   summary: "Render resume variants from facts.yaml + variants/*.yaml (content/structure/style SSOT)",
-  usage: "resumes build-resumes [--person <slug>] [--variant <name>] [--theme <name>] [--out <dir>] | build-resumes --check",
+  usage: "resumes build-resumes [--person <slug>] [--variant <name>] [--theme <name>] [--out <dir>] | build-resumes --check | build-resumes --report",
   async run(argv) {
-    const a = parseArgs(argv, ["check"]);
+    const a = parseArgs(argv, ["check", "report"]);
     const root = repoRoot();
     if (has(a, "check")) return checkGenerated(root);
+    // An explicit engine update can change output. Report differences for review without writing files.
+    if (has(a, "report")) { await checkGenerated(root); return 0; }
     const person = resolvePerson(flag(a, "person"), root);
     const out = flag(a, "out");
     const themeArg = flag(a, "theme");

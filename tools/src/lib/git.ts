@@ -7,8 +7,8 @@ import { engineRoot } from "./layers.ts";
 
 export type Run = { ok: boolean; out: string; err: string };
 
-export function git(args: string[], cwd: string, input?: string): Run {
-  const r = spawnSync("git", args, { cwd, encoding: "utf8", input, maxBuffer: 1 << 30 });
+export function git(args: string[], cwd: string, input?: string, timeout?: number): Run {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8", input, timeout, maxBuffer: 1 << 30 });
   return { ok: r.status === 0 && !r.error, out: (r.stdout ?? "").trim(), err: (r.stderr || r.error?.message || "").trim() };
 }
 

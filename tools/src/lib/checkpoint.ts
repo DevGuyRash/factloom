@@ -64,7 +64,7 @@ export function notSaving(root: string): { why: string; expected: boolean } | nu
 
 /** Uncommitted files under people/ and custom/, with whether they are new to the last commit. Throws when Git cannot say. */
 export function uncommittedRecords(root = repoRoot()): { path: string; fresh: boolean }[] {
-  const r = spawnSync("git", ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", "people", "custom"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
+  const r = spawnSync("git", ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", "people", "custom"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
   if (r.status !== 0) throw new Error(`Git could not say what is uncommitted: ${(r.stderr || r.error?.message || "no reason given").trim().split("\n")[0]}`);
   return r.stdout.split("\0").filter(Boolean).map((e) => ({ path: e.slice(3), fresh: e.startsWith("??") || e.startsWith("A") })).filter((f) => !ENGINE_OWNED_DATA.has(f.path));
 }
@@ -105,6 +105,11 @@ function clearIndexLock(started: number, root: string): boolean {
   return true;
 }
 
+/** Both a checkpoint and an engine installation own the index until their commit finishes. */
+export function withCheckpointLock<T>(root: string, work: () => T): T {
+  return withFileLock(gitPath("factloom-checkpoint.lock", root), (l) => `another worker is saving records (${l})`, work, (started) => clearIndexLock(started, root));
+}
+
 /**
  * Commits every uncommitted record file. One the privacy scan or the repository check objects to stays behind, named,
  * and the rest go ahead; the hooks and signing run as for any commit and are never skipped. A commit that fails leaves
@@ -121,8 +126,7 @@ export async function checkpoint(opts: { resumes?: "all" | "settled" } = {}, roo
     if (path.includes("�")) kept.set(path, "its name is not UTF-8: rename it");
     else if (existsSync(join(root, path)) && (await scanFile(join(root, path), path, allow)).length) kept.set(path, "the privacy scan flags it: ./resumes pii <file> says what to do");
   }
-  const lock = gitPath("factloom-checkpoint.lock", root);
-  return withFileLock(lock, (l) => `another worker is saving records (${l})`, () => {
+  return withCheckpointLock(root, () => {
     const before = checkpointMemory(root);
     // What another worker saved meanwhile is done, and what changed since the scan waits for the next save.
     const files = uncommittedRecords(root).filter((f) => scanned.has(f.path));
@@ -166,7 +170,7 @@ export async function checkpoint(opts: { resumes?: "all" | "settled" } = {}, roo
       remember(root, { failing: { since: same ? before!.failing!.since : new Date().toISOString(), cause, why, head: headOf(root) }, kept: keptNow() });
       return { state: "failed", why, files: going.length, kept: keptNow(), first: !same };
     }
-  }, (started) => clearIndexLock(started, root));
+  });
 }
 
 /** Commits on this branch that its copy on `origin` does not have, or null when there is no such copy. */

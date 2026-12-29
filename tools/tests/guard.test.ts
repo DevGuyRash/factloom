@@ -2,7 +2,7 @@
 // is a local repository named by FACTLOOM_UPSTREAM).
 import assert from "node:assert";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -124,11 +124,18 @@ test("update merges the engine, refuses after local engine edits, and links an u
     old.commit("before factloom");
     execFileSync("git", ["remote", "add", "upstream", engine.dir], { cwd: old.dir });
     assert.strictEqual(updateFrom(old.dir).status, "no-history");
-    const linked = updateFrom(old.dir, { link: true });
+    execFileSync("git", ["switch", "-qc", "test"], { cwd: engine.dir });
+    engine.write("preview.txt", "test only\n");
+    engine.commit("preview");
+    const linked = updateFrom(old.dir, { link: true, channel: "test" });
     assert.strictEqual(linked.status, "linked");
     assert.strictEqual(readFileSync(join(old.dir, "tools", "x.txt"), "utf8"), "tool v1\n", "the engine's version of an engine file wins");
     assert.strictEqual(readFileSync(join(old.dir, "people", "pat", "profile.md"), "utf8"), "pat\n");
     assert.deepStrictEqual("extra" in linked ? linked.extra : [], ["tools/old.py"], "engine-area files the engine lacks are listed, not deleted");
+    assert.strictEqual(readFileSync(join(old.dir, "preview.txt"), "utf8"), "test only\n");
+    assert.strictEqual(updateFrom(old.dir, { channel: "main" }).status, "updated");
+    assert.ok(!existsSync(join(old.dir, "preview.txt")), "switching to the ancestor drops the preview file");
+    assert.strictEqual(readFileSync(join(old.dir, "tools/old.py"), "utf8"), "print('old')\n");
     assert.strictEqual(updateFrom(old.dir).status, "up-to-date", "after linking, updates work normally");
   } finally {
     delete process.env.FACTLOOM_UPSTREAM;
@@ -237,6 +244,10 @@ test("an update names a person's own copy of a prompt that hides the engine's ne
   copy.commit("use the engine's");
   assert.doesNotMatch(cli("check"), hidden);
   assert.match(cli("template", "automation-prompt", "--person", "pat-lee"), /Engine prompt three/);
+  copy.write(own, "Engine prompt three.\n");
+  assert.match(cli("check"), /identical to shared\/templates/);
+  copy.write("custom/templates/documents/automation-prompt.md.hbs", "Custom version\n");
+  assert.doesNotMatch(cli("check"), /identical to shared\/templates/, "removing the override would reveal a different custom prompt");
 }));
 
 test("the engine remote is added under a free name and never takes over a remote that points elsewhere", () => withTemp((base) => {

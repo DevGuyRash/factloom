@@ -3,12 +3,19 @@
 // so adding a command never touches this file.
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { autoCheckpoint } from "./lib/checkpoint.ts";
+import { enter } from "./lib/startup.ts";
 import { loadCommands } from "./lib/commands.ts";
-import { stillAtWork } from "./lib/runlog.ts";
 
 async function main(argv: string[]): Promise<number> {
+  const release = enter(argv);
+  try { return await dispatch(argv); } finally { release?.(); }
+}
+
+async function dispatch(argv: string[]): Promise<number> {
+  // Load commands and record writers only after any engine change.
   const commands = await loadCommands();
+  const { autoCheckpoint } = await import("./lib/checkpoint.ts");
+  const { stillAtWork } = await import("./lib/runlog.ts");
   const [name, ...rest] = argv;
   const cmd = name ? commands.get(name) : undefined;
   if (!cmd || name === "help" || name === "--help") {
