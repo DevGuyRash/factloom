@@ -17,9 +17,26 @@ Save coherent work with small conventional local commits. At session start and b
 - Keep engine documentation in the timeless present: current behavior and guidance live in README, skills, and references; change narratives and verification history belong in Git commits and pull requests. Keep meaningful dates in source evidence and applicant records, not dated engine review reports.
 - Follow [change-scoped validation](../CONTRIBUTING.md#validation). The pre-commit hook runs repository and staged privacy checks for each commit; fix failures before delivery.
 - `./resumes setup` prepares a checkout (git hooks including the privacy guard, diff drivers for Word and PDF files, the engine remote); `./resumes doctor` reports what is missing. LibreOffice adds PDF output.
-- `./resumes update` brings in the newest engine, and lists generated resumes that render differently afterwards so they can be rebuilt and reviewed. A copy of an agent prompt (`automation-prompt`, `batch-prompt`) under `people/` or `custom/` is used instead of the engine's, so an update never changes it: the check at the end of the update names one the engine's has overtaken, until the copy takes the change in or is deleted. Before deleting one, move what the person said in it to where every prompt reads it: their standing instruction (`person instruct`) or one browser's part (`worker set`). Then give any schedule that runs it the newly rendered prompt. Records under `people/` and `custom/` stay where they are, modified or not. The updater saves their exact staged content as a private recovery patch, unstages it for the merge, then restores that content to the index, preserving partially staged edits and staged deletions without changing working files. A failed restore or pending link commit retains the patch at the Git path printed by the command; inspect and finish or abort any merge before applying it with `git apply --cached --binary <patch>`, then remove it after successful recovery. A pending recovery patch blocks another update. Uncommitted changes to engine files stop an update, and so do records staged while an activation is at work (it is probably mid-commit).
 - When a person has `resumes/source/`, change resumes there and rebuild rather than editing the generated files.
 - Save consumer changes under [Local checkpoints in consumer work](#local-checkpoints-in-consumer-work).
+
+## Engine updates
+
+`./resumes update --status` shows this checkout’s channel, automatic checks and push preference. The [update commands](../README.md#updating) store preferences in local Git config. The channel selects the engine branch to fetch. Your private branch stays in place. Switching back to `main` removes test-only engine files and preserves private records, templates and unrelated local files.
+
+In a configured private copy on its `main` branch, `onboarding start`, `run start` and scheduled prompt refreshes check for a new engine every 24 hours. A checkout lock serializes starts with installation. Automatic installation waits for a start when no worker is active and no records are staged. A failed check is reported and can be retried immediately with `./resumes update`. A successful update follows the existing `./resumes checkpoint --auto-push on|off` setting. A failed push leaves the local commit available for the next push.
+
+Local changes to engine files block installation. Move reusable overrides into `custom/` or contribute them upstream. For a manual update, staged records are saved as an exact private recovery patch and restored after the merge. If a restore fails, inspect the Git path printed by the command, finish or abort the merge and apply the patch with `git apply --cached --binary <patch>`. Remove the patch after recovery. A pending recovery patch blocks further updates.
+
+The installer checks the repository, renders both scheduled prompts and compares generated resumes before committing. If validation fails, it restores the previous engine and dependencies. Automatic updates also roll back on a changed resume. Inspect differences with the preview command below. Run `./resumes update` explicitly to install a rendering change and list the files for review. It leaves the resumes themselves untouched.
+
+If the computer stops during installation, a `factloom-install.pending` file in the Git directory blocks new starts. It names the previous and intended engine revisions. With no installer running, inspect Git status, finish or abort the merge and restore any staged records as described above. Check any `tools/.dependencies.local-*/previous` backup against the restored lockfile. After verifying the checkout with `./resumes check`, remove the marker and retry the update.
+
+## Scheduled prompts
+
+Give the schedule a short instruction to run `./resumes template batch-prompt --refresh --person <slug> --set worker=<worker>` from this checkout on every activation and follow its output. For a host that resumes a coordinator, substitute `automation-prompt`. Keep any bound and the original approval with the schedule. Refresh diagnostics go to stderr so stdout contains only the current prompt.
+
+A copy in `people/<person>/templates/` or `custom/templates/documents/` still overrides the shared prompt. `./resumes check` flags redundant or stale copies. Move personal instructions to the profile or worker before removing an override. A schedule using the command picks up the change on its next activation.
 
 ## Working on the engine
 
@@ -29,4 +46,4 @@ A checkout set up with `./resumes setup --engine` (`git config --get factloom.ro
 - Never copy a person's details into the engine; restate an inbox suggestion in general terms. The push guard checks pushes from here against the profiles of the private copies this checkout names (`git config factloom.privateCopy`, set with `./resumes setup --engine --private-copy <path>`).
 - Validate the affected behavior as described in [CONTRIBUTING.md](../CONTRIBUTING.md#validation); use the demo for engine examples and rendered-output checks.
 - To see a change on a person's real resumes without touching their copy, run this checkout's tools against it: `RESUMES_ROOT=<their copy> ./resumes build-resumes --check` lists which of their generated resumes would change, and adding `--person <slug> --out <dir>` (without `--check`) renders them elsewhere. This checkout supplies the defaults; their `custom/` and personal overrides still apply.
-- A person's copy picks the change up with `./resumes update` once it is on the engine's main branch.
+- Publish preview commits to `test` and reviewed changes to `main`. Each private copy fetches its selected branch. The engine checkout’s private-copy list is only for its privacy guard.

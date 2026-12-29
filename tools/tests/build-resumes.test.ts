@@ -186,6 +186,9 @@ test("build-resumes --check lists generated resumes that would render differentl
     fx.write("people/pat-lee/resumes/source/facts.yaml", readFileSync(facts, "utf8").replace("a second widget", "a third widget"));
     assert.strictEqual(await command.run(["--check"]), 1);
     assert.match(lines.join("\n"), /1 of 1 generated resume\(s\) would render differently[\s\S]*pat-lee\/test-variant/);
+    lines.length = 0;
+    assert.strictEqual(await command.run(["--report"]), 0);
+    assert.match(lines.join("\n"), /would render differently[\s\S]*pat-lee\/test-variant/);
     assert.ok(readFileSync(join(active, "Pat_Lee_Resume.docx")).equals(before), "the active file is untouched");
   } finally {
     console.log = log;

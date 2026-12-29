@@ -399,7 +399,7 @@ test("the batch prompt starts a fresh agent, and the schedule's prompt has its c
   assert.match(batch, /When a schedule opened this conversation and this host lets you archive it, do that last, and archive no other/);
   assert.doesNotMatch(batch, /<!--|\{\{/);
   const schedule = cli(["template", "automation-prompt", "--set", "worker=chrome", "--set", "bound=40 submissions"]).out;
-  assert.match(schedule, /Start a new agent for the next batch, one that gets none of this conversation, and have it follow `\S+ template batch-prompt --person pat-lee --set worker=chrome --set bound="40 submissions"`/);
+  assert.match(schedule, /Start a new agent for the next batch, one that gets none of this conversation, and have it follow `\S+ template batch-prompt --refresh --person pat-lee --set worker=chrome --set bound="40 submissions"`/);
 }));
 
 test("a batch's commands say each thing once: several questions in one lookup, one clear match each, one finding per sign", fixture((fx, cli) => {

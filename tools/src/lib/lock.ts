@@ -67,6 +67,19 @@ function take(lock: string): boolean {
   }
 }
 
+/** For async owners, hold the lock across awaits and release in finally. */
+export function acquireLock(lock: string, busy: (lock: string) => string, waitMs: number, mayClear?: (started: number) => boolean): () => void {
+  mkdirSync(dirname(lock), { recursive: true });
+  const deadline = performance.now() + waitMs;
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  while (!take(lock)) {
+    if (clearAbandoned(lock, mayClear)) continue;
+    if (performance.now() >= deadline) throw new Error(`${busy(lock)}${existsSync(`${lock}.clearing`) ? ` A command stopped while clearing it: remove ${lock}.clearing as well.` : ""}`);
+    Atomics.wait(pause, 0, 0, 25);
+  }
+  return () => unlinkSync(lock);
+}
+
 // Locks this process already holds, by path, so a locked operation can call another that takes the same lock.
 const held = new Map<string, number>();
 
@@ -83,14 +96,7 @@ export function withFileLock<T>(lockPath: string, busy: (lock: string) => string
     held.set(lock, depth + 1);
     try { return work(); } finally { held.set(lock, depth); }
   }
-  mkdirSync(dirname(lock), { recursive: true });
-  const deadline = performance.now() + 5000;
-  const pause = new Int32Array(new SharedArrayBuffer(4));
-  while (!take(lock)) {
-    if (clearAbandoned(lock, mayClear)) continue;
-    if (performance.now() >= deadline) throw new Error(`${busy(lock)}${existsSync(`${lock}.clearing`) ? ` A command stopped while clearing it: remove ${lock}.clearing as well.` : ""}`);
-    Atomics.wait(pause, 0, 0, 25);
-  }
+  const release = acquireLock(lock, busy, 5000, mayClear);
   held.set(lock, 1);
   let failed = false;
   let failure: unknown;
@@ -103,7 +109,7 @@ export function withFileLock<T>(lockPath: string, busy: (lock: string) => string
   } finally {
     held.delete(lock);
     try {
-      unlinkSync(lock);
+      release();
     } catch (cleanup) {
       if (failed) {
         const detail = (error: unknown) => error instanceof Error ? error.message : String(error);

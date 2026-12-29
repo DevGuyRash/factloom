@@ -18,7 +18,7 @@ Factloom turns a career story into resumes, cover letters and application answer
 - **Destination-specific summaries.** [Named summaries](docs/summaries.md) keep resume and web/profile wording beside their supporting facts. Explicit review binds each channel to its wording and evidence; deterministic export lets downstream profiles consume that source without maintaining a second copy.
 - **Starts from what you have.** Put available resumes in `drop/`: any format, any number of versions, even a scan, photo, or LinkedIn export. `./resumes import` archives and extracts them; the agent reads what no converter can and reconciles the versions with your existing evidence. It asks about material unresolved differences rather than rechecking facts you already settled. The resume-builder researches the target's actual work, recovers missing proof, and reviews role-specific drafts before delivery, with a fresh reader when available.
 - **Optional review.** Source notes and summary review history stay available for inspection. Build, tailor and export at any time. Manual guide items still mark a variant for attention.
-- **Applies for you.** Open job postings or job sites in the browser your agent controls and say "apply to the jobs open in my browser." The agent captures each posting, learns what the employer does, tailors a resume to it, writes a cover letter for it when wanted, fills the form from your answers, submits or holds it, and records what it sent. It keeps going until you stop it, for weeks if you like: it rotates through searches for each target title on each job site, questions it cannot settle wait in one batch for you, and when the leads run out it widens the search and keeps watching for new postings. Where the agent's host can schedule it, onboarding ends with a first run while you are there and then a schedule for each browser or profile you apply from: every 15 minutes, or as often as you choose, a new conversation works a few applications, closes its tabs, and ends. Ask for a single session or another limit instead if you like. The schedule runs the repository's own prompt (`./resumes template batch-prompt`), a template you can change in one place.
+- **Applies for you.** Open job postings or job sites in the browser your agent controls and say "apply to the jobs open in my browser." The agent captures each posting, learns what the employer does, tailors a resume to it, writes a cover letter for it when wanted, fills the form from your answers, submits or holds it, and records what it sent. It keeps going until you stop it, for weeks if you like: it rotates through searches for each target title on each job site, questions it cannot settle wait in one batch for you, and when the leads run out it widens the search and keeps watching for new postings. Where the agent's host can schedule it, onboarding ends with a first run while you are there and then a schedule for each browser or profile you apply from: every 15 minutes, or as often as you choose, a new conversation works a few applications, closes its tabs, and ends. Ask for a single session or another limit instead if you like. Every activation reads the current batch prompt from the repository.
 - **Goes easy on your plan.** An agent's whole conversation is sent to the model again at every step, so a run is worked in small batches, each by a fresh agent that picks up from the records; the commands say when a batch is complete. Tell onboarding how much of your allowance a run may take, or how many applications a day, and it stops there (`prefs.usage-limit`); `shared/pipeline.yaml` holds the batch size. Browser tools that read pages as text cost far less than ones that work from screenshots.
 - **Several agents at once, each with its own job.** Agents in different browsers, or different profiles of one browser, share your answers, queue, and records without applying for the same job twice. When one should differ, `./resumes worker set` records its sign-in, sites, resumes, and the few answers that are its own; it finishes what it starts in its own sign-ins, and answers you mark private stay out of Git.
 - **Knows what to apply for.** Each resume version's guide is written from current research: the titles employers use, the seniority the resume targets, pay, and saved searches that find those roles. `./resumes status` flags guides due for fresh research (every 90 days by default). Each posting gets a fit score: postings where you meet fewer than half the requirements, or that score below the minimum you choose in onboarding, are skipped.
@@ -91,11 +91,23 @@ On Windows, use `resumes.cmd` in place of `./resumes`, and enable Developer Mode
 
 ## Updating
 
-```bash
+A private checkout set up with `./resumes setup` checks for updates on its local `main` branch at the first session or batch start each day. Workers share one check every 24 hours. Nothing runs in the background. Each computer fetches the engine directly and keeps its own settings. The engine needs no access to private repositories.
+
+The default channel is `main`. Choose `test` to try preview changes, including changes to the instructions agents follow. Both branches supply executable code. Use an upstream you trust.
+
+```sh
+./resumes update --status
+./resumes update --channel test
+./resumes update --channel main
+./resumes update --auto off
+./resumes update --auto on
+./resumes update --dry-run
 ./resumes update
 ```
 
-It merges the newest engine, reinstalls dependencies when they changed, runs the checks, and lists any of your resumes the new engine renders differently so you can rebuild and review them. It refuses to start if engine files were edited in your copy, and says how to move those changes into `custom/`.
+A channel change updates immediately. Add `--dry-run` to preview it without changing the selection. Turning automatic checks off still lets you update on demand. An active worker defers installation. If installation or validation fails, Factloom restores the working version and reports the error. Updates use your [private push preference](docs/repository.md) and preserve your records and overrides.
+
+For existing copies, run `./resumes update` once to receive automatic updates. For an existing schedule that stores a copy of a prompt, replace it once with the [live prompt command](docs/repository.md#scheduled-prompts).
 
 ## How it is organized
 

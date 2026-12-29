@@ -57,7 +57,7 @@ const command: Command = {
       const on = flag(a, "on") ?? today();
       if (!calendarDate(on)) throw new Error("--on takes a real YYYY-MM-DD date");
       const person = resolvePerson(flag(a, "person"));
-      console.log(`${rel(addInstruction(person, words, on, flag(a, "via")))}: standing instruction recorded; the next batch reads it there. When it changes what the person approves, give the schedule its prompt again (template batch-prompt or automation-prompt)`);
+      console.log(`${rel(addInstruction(person, words, on, flag(a, "via")))}: standing instruction recorded; the next batch reads it there. When it changes what the person approves, update the approval in the schedule’s short message`);
       return 0;
     }
     if (a._[0] !== "new" || !a._[1]) { console.error(command.usage); return 2; }
