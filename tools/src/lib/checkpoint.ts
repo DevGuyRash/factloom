@@ -1,7 +1,7 @@
 // Records save themselves: after a command changes them, every uncommitted record file is committed together, whichever
 // worker wrote it, so a failed commit is made good by the next one instead of piling up.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { has, parseArgs } from "./args.ts";
 import { ENGINE_OWNED_DATA, git, pushGuardReadiness, ROLE_KEY } from "./git.ts";
@@ -52,8 +52,9 @@ const remember = (root: string, m: Omit<Memory, "attempted">) =>
 
 /** Why this checkout saves no records, or null when it does. `expected`: it never keeps any (no repository of its own, the engine). */
 export function notSaving(root: string): { why: string; expected: boolean } | null {
-  const top = git(["rev-parse", "--show-toplevel"], root);
-  if (!top.ok || realpathSync(top.out) !== realpathSync(root)) return { why: "not the root of a Git repository", expected: true };
+  // Let Git identify the root even when Windows presents a different spelling of the same path.
+  const top = git(["rev-parse", "--is-inside-work-tree", "--show-prefix"], root);
+  if (!top.ok || top.out !== "true") return { why: "not the root of a Git repository", expected: true };
   if (git(["config", "--get", ROLE_KEY], root).out === "engine") return { why: "an engine checkout keeps no records", expected: true };
   if (!git(["symbolic-ref", "-q", "HEAD"], root).ok) return { why: "no branch is checked out here, so a commit could be lost: switch to one (git switch <branch>)", expected: false };
   for (const name of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]) {

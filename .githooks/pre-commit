@@ -1,5 +1,5 @@
 #!/bin/sh
-# Enable with: git config core.hooksPath .githooks
+# Enabled by setup on Windows and Unix (git config core.hooksPath .githooks).
 set -e
 
 root=$(git rev-parse --show-toplevel)

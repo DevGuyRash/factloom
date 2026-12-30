@@ -2,9 +2,39 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      updater_only:
+        description: Run only the native updater tests
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
+  updater:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24.x"
+      - name: Check the shell launcher and Git hooks
+        if: runner.os == 'Linux'
+        run: shellcheck -s sh resumes .githooks/pre-commit .githooks/pre-push
+      - run: npm ci --no-audit --no-fund
+        working-directory: tools
+      - run: node --test tools/tests/automatic-update.test.ts
+
   test:
+    if: ${{ !inputs.updater_only }}
     runs-on: ubuntu-latest
     strategy:
       matrix:

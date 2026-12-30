@@ -105,8 +105,21 @@ export function pushGuardReadiness(root: string): PushGuardReadiness {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return missing();
     return off(`could not inspect ${name}`, `check file access to ${name} before pushing`);
   }
-  // POSIX execute-bit checks cannot establish Git for Windows hook readiness.
-  if (process.platform === "win32") return report("unverified", `configured: ${name} exists; execution was not verified on Windows`);
+  // Git for Windows invokes the shell script by its shebang. X_OK cannot verify that on Windows.
+  if (process.platform === "win32") {
+    const tracked = raw(["cat-file", "blob", "HEAD:" + name]);
+    try {
+      // Older clones can retain CRLF until the next checkout of the LF-pinned hook.
+      const script = readFileSync(path, "utf8").replaceAll("\r\n", "\n");
+      if (tracked?.equals(Buffer.from(script)) && script.startsWith("#!/bin/sh\n")
+        && script.endsWith(' guard pre-push "$1" "$2"\n')) {
+        return report("on", `on: ${name} is configured and matches the tracked Git for Windows shell hook (not run)`);
+      }
+    } catch {
+      return off(`could not read ${name}`, restore);
+    }
+    return report("unverified", `configured: ${name} does not match the tracked shell guard`, restore);
+  }
   try {
     accessSync(path, constants.X_OK);
   } catch (error) {

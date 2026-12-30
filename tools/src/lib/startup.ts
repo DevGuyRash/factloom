@@ -1,9 +1,10 @@
 // Only Node built-ins and the lock before an update. The updater runs in its own process so the
 // activation loads the new modules, even when dependencies changed or another worker went first.
 import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { sameCheckout } from "./checkout.ts";
 import { acquireLock } from "./lock.ts";
 
 export const INSTALL_MARKER = "factloom-install.pending";
@@ -14,7 +15,7 @@ export function enter([name, sub, ...args]: string[]): (() => void) | undefined 
   if ((!start && !refresh && name !== "update") || [sub, ...args].some(a => a === "--help" || a === "-h")) return;
   const engine = fileURLToPath(new URL("../../../", import.meta.url));
   const root = resolve(process.env.RESUMES_ROOT || engine);
-  if (!existsSync(join(root, ".git")) || (name !== "update" && realpathSync(root) !== realpathSync(engine))) return;
+  if (!existsSync(join(root, ".git")) || (name !== "update" && !sameCheckout(root, engine))) return;
   const path = spawnSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: root, encoding: "utf8" });
   if (path.status !== 0) throw new Error("Could not locate the update lock: " + path.stderr);
   const directory = path.stdout.trim();

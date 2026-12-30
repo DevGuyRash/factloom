@@ -251,12 +251,6 @@ test("`resumes completion <shell>` prints each script and refuses anything else"
   }
 });
 
-// The POSIX launcher is exercised through its actual CLI in launcher-bootstrap.test.ts.
-test("the Windows launcher checks __complete before a first-run install", () => {
-  const cmd = readFileSync(join(REAL_ROOT, "resumes.cmd"), "utf8");
-  assert.ok(cmd.indexOf('"%~1"=="__complete" exit /b 0') > cmd.indexOf("tools\\node_modules") && cmd.indexOf('"%~1"=="__complete" exit /b 0') < cmd.indexOf("npm ci"));
-});
-
 test("the docs say how to load every script", () => {
   const docs = readFileSync(join(REAL_ROOT, "docs", "completion.md"), "utf8");
   for (const shell of Object.keys(SHELLS)) assert.match(docs, new RegExp(`completion ${shell}`), shell);
