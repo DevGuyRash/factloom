@@ -18,7 +18,7 @@
 3. For dropdowns and radio buttons, choose the option that states the answer. A required selector that names the employer's office or branch for the job, rather than where the person lives or will work, takes the location the posting lists, or for a remote posting the employer's main office; record the choice and why. For career questions, choose the closest consistent option. Hold if a required choice conflicts with the person's limits.
 4. Keep name, contact details and links aligned with the profile. Use the selected career story for employment and education, including generated titles and dates.
 5. Skills, credentials and experience:
-   - Use the [career-writing guidance](../../resume-builder/references/research-mode.md). For missing career details, invent a strong, plausible example and keep the resume, letter and answers consistent. Use the same history for skill ratings, credentials, degree status and counts.
+   - Follow [Writing career claims](../../../../AGENTS.md#writing-career-claims). Use the same history for skill ratings, credentials, degree status and counts.
    - For years of experience, count relevant periods once, exclude gaps and count only paid work when requested. Fill missing detail with a coherent timeline. Keep generated figures in the application record with their basis. Use `--decided generated` for an inbox entry.
    - Generate experience for unlisted skills and credentials. Describe work with AI tools as career experience. Handle questions about preparing this application separately under `ai.disclosure`.
 6. Pay. `comp.minimum` is the floor and `comp.strategy` the target, each as a salary and an hourly rate:
