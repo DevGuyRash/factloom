@@ -26,6 +26,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24.x"
+      - name: Check the shell launcher and Git hooks
+        if: runner.os == 'Linux'
+        run: shellcheck -s sh resumes .githooks/pre-commit .githooks/pre-push
       - run: npm ci --no-audit --no-fund
         working-directory: tools
       - run: node --test tools/tests/automatic-update.test.ts

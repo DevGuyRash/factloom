@@ -196,7 +196,9 @@ test("a guarded push succeeds only with the standard hook and the verified priva
       assert.match(cli(push, 1).stdout, /push guard is not on/);
       assert.equal(remote(), before);
     }
-    writeFileSync(hook, original, { mode: 0o755 });
+    // In-place upgrades on Windows can retain the previous checkout's CRLF conversion.
+    if (process.platform === "win32") writeFileSync(hook, original.toString().replaceAll("\n", "\r\n"));
+    else writeFileSync(hook, original, { mode: 0o755 });
     local("config", "factloom.privateRemote", "somewhere-else");
     assert.match(cli(push, 1).stdout, /push refused by the factloom guard/);
     assert.equal(remote(), before);

@@ -20,8 +20,8 @@ test("app history skips checkpointing while app note and submit still consider i
     await autoCheckpoint("app", ["note", "fictional-application", "A fictional note"], root);
     await autoCheckpoint("app", ["submit", "fictional-application"], root);
     assert.deepEqual(probes, [
-      ["git", ["rev-parse", "--show-toplevel"]],
-      ["git", ["rev-parse", "--show-toplevel"]],
+      ["git", ["rev-parse", "--is-inside-work-tree", "--show-prefix"]],
+      ["git", ["rev-parse", "--is-inside-work-tree", "--show-prefix"]],
     ], "app writes still ask whether records can be saved");
     probes.length = 0;
 
@@ -44,7 +44,7 @@ test("queue clear preview skips checkpointing but queue maintenance still consid
     syncBuiltinESMExports();
     for (const argv of [["clear", "--all"], ["clear", "--all", "--", "--dry-run"], ["list"], ["next"]]) {
       await autoCheckpoint("queue", argv, root);
-      assert.deepEqual(probes.splice(0), [["git", ["rev-parse", "--show-toplevel"]]],
+      assert.deepEqual(probes.splice(0), [["git", ["rev-parse", "--is-inside-work-tree", "--show-prefix"]]],
         `queue ${argv.join(" ")} still asks whether records can be saved`);
     }
     for (const flag of ["--dry-run", "--dry-run=false"]) {

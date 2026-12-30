@@ -22,6 +22,8 @@ Save coherent work with small conventional local commits. At session start and b
 
 ## Engine updates
 
+Updates run during normal use on Linux, macOS and Windows. There is no background service. On Windows, use Git for Windows and `resumes.cmd` in place of `./resumes`. If an older Windows copy skips automatic updates, run `resumes.cmd update` once, then check `resumes.cmd guard status` before pushing. The launcher waits for an in-progress dependency installation or swap. Tab completion returns immediately without suggestions during setup.
+
 `./resumes update --status` shows this checkout’s channel, automatic checks and push preference. The [update commands](../README.md#updating) store preferences in local Git config. The channel selects the engine branch to fetch. Your private branch stays in place. Switching back to `main` removes test-only engine files and preserves private records, templates and unrelated local files.
 
 In a configured private copy on its `main` branch, `onboarding start`, `run start` and scheduled prompt refreshes check for a new engine every 24 hours. A checkout lock serializes starts with installation. Automatic installation waits for a start when no worker is active and no records are staged. A failed check is reported and can be retried immediately with `./resumes update`. A successful update follows the existing `./resumes checkpoint --auto-push on|off` setting. A failed push leaves the local commit available for the next push.

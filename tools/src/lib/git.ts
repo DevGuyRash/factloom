@@ -109,8 +109,10 @@ export function pushGuardReadiness(root: string): PushGuardReadiness {
   if (process.platform === "win32") {
     const tracked = raw(["cat-file", "blob", "HEAD:" + name]);
     try {
-      if (tracked?.equals(readFileSync(path)) && tracked.toString("utf8").startsWith("#!/bin/sh\n")
-        && tracked.includes(' guard pre-push "$1" "$2"')) {
+      // Older clones can retain CRLF until the next checkout of the LF-pinned hook.
+      const script = readFileSync(path, "utf8").replaceAll("\r\n", "\n");
+      if (tracked?.equals(Buffer.from(script)) && script.startsWith("#!/bin/sh\n")
+        && script.endsWith(' guard pre-push "$1" "$2"\n')) {
         return report("on", `on: ${name} is configured and matches the tracked Git for Windows shell hook (not run)`);
       }
     } catch {
