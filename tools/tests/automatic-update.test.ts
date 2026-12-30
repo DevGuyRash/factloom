@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +8,7 @@ import test from "node:test";
 import { REAL_ROOT, makeFixture } from "./helpers/fixture.ts";
 
 function installation() {
-  const base = mkdtempSync(join(tmpdir(), "factloom-auto-"));
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "factloom-auto-")));
   const engine = join(base, "engine"), copy = join(base, "copy"), origin = join(base, "private.git");
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
   const local = (...args: string[]) => git(copy, ...args);
@@ -21,7 +21,7 @@ function installation() {
   mkdirSync(engine);
   upstream("init", "-q", "-b", "main");
   configure(engine);
-  for (const path of ["tools/src", "tools/package.json", "tools/package-lock.json", "AGENTS.md", "shared", ".githooks", ".gitignore", "resumes"]) {
+  for (const path of ["tools/src", "tools/package.json", "tools/package-lock.json", "AGENTS.md", "shared", ".githooks", ".gitignore", ".gitattributes", "resumes", "resumes.cmd"]) {
     cpSync(join(REAL_ROOT, path), join(engine, path), { recursive: true });
   }
   const publish = (text: string) => {
@@ -45,17 +45,25 @@ function installation() {
   git(base, "init", "--bare", "-q", origin);
   local("remote", "add", "origin", origin);
   local("push", "-qu", "origin", "main");
-  local("config", "factloom.privateRemote", origin);
+  local("config", "factloom.privateRemote", local("remote", "get-url", "--push", "origin"));
   local("config", "core.hooksPath", ".githooks");
+  const windows = process.platform === "win32";
+  const launcher = windows ? process.env.ComSpec || "cmd.exe" : join(copy, "resumes");
+  // Only fixed test arguments go through cmd. Keep multi-word values together.
+  const launchArgs = (args: string[]) => windows ? ["/d", "/s", "/c", "resumes.cmd", ...args.map(arg => `"${arg}"`)] : args;
+  const options = {
+    cwd: copy, windowsVerbatimArguments: windows,
+    env: { ...process.env, RESUMES_ROOT: copy, FACTLOOM_UPSTREAM: local("remote", "get-url", "upstream"), npm_config_offline: "true" },
+  };
+  const launch = (args: string[]) => promisify(execFile)(launcher, launchArgs(args), options);
   const cli = (args: string[], status = 0) => {
-    const result = spawnSync(process.execPath, ["tools/src/cli.ts", ...args], {
-      cwd: copy, env: { ...process.env, RESUMES_ROOT: copy, FACTLOOM_UPSTREAM: engine, npm_config_offline: "true" }, encoding: "utf8",
-    });
+    const result = spawnSync(launcher, launchArgs(args), { ...options, encoding: "utf8" });
+    assert.ifError(result.error);
     assert.equal(result.status, status, args.join(" ") + "\n" + result.stdout + result.stderr);
     return result;
   };
   const prompt = ["template", "batch-prompt", "--refresh", "--person", "pat-lee", "--set", "worker=blue", "--set", "bound=two jobs"];
-  return { engine, copy, local, upstream, publish, cli, prompt, remote: () => git(origin, "rev-parse", "main"), cleanup: () => rmSync(base, { recursive: true, force: true }) };
+  return { engine, copy, local, upstream, publish, cli, launch, prompt, remote: () => git(origin, "rev-parse", "main"), cleanup: () => rmSync(base, { recursive: true, force: true }) };
 }
 
 test("an activation reads the updated prompt, shares one daily check and honors private push and channel choices", () => {
@@ -138,15 +146,11 @@ test("other workers defer updates and an invalid engine leaves the last working 
 });
 
 test("concurrent prompt refreshes install once and both see the same version", async () => {
-  const { engine, copy, local, publish, cli, prompt, cleanup } = installation();
+  const { copy, local, publish, cli, launch, prompt, cleanup } = installation();
   try {
     const before = local("rev-parse", "HEAD");
     const latest = publish("fresh");
-    const launcher = process.platform === "win32" ? [process.execPath, "tools/src/cli.ts"] : [join(copy, "resumes")];
-    const activate = () => promisify(execFile)(launcher[0], [...launcher.slice(1), ...prompt], {
-      cwd: copy, env: { ...process.env, RESUMES_ROOT: copy, FACTLOOM_UPSTREAM: engine },
-    });
-    const results = await Promise.allSettled([activate(), activate()]);
+    const results = await Promise.allSettled([launch(prompt), launch(prompt)]);
     const outputs = results.map(result => {
       if (result.status === "rejected") throw result.reason;
       return result.value;
@@ -159,5 +163,40 @@ test("concurrent prompt refreshes install once and both see the same version", a
     writeFileSync(interrupted, "pending");
     assert.match(cli(prompt, 1).stderr, /installation was interrupted/);
     rmSync(interrupted);
+  } finally { cleanup(); }
+});
+
+test("a guarded push succeeds only with the standard hook and the verified private destination", () => {
+  const { copy, local, cli, remote, cleanup } = installation();
+  try {
+    const before = remote();
+    const allowed = local("config", "--get", "factloom.privateRemote");
+    writeFileSync(join(copy, "custom/mine.md"), "new settings\n");
+    cli(["checkpoint"]);
+    assert.notEqual(local("rev-parse", "HEAD"), before);
+    const push = ["checkpoint", "--push"];
+    local("config", "core.hooksPath", "missing");
+    assert.match(cli(push, 1).stdout, /push guard is not on/);
+    assert.equal(remote(), before);
+    local("config", "core.hooksPath", ".githooks");
+    local("config", "factloom.privateRemote", "somewhere-else");
+    assert.match(cli(push, 1).stdout, /push refused by the factloom guard/);
+    assert.equal(remote(), before);
+    local("config", "factloom.privateRemote", allowed);
+    cli(push);
+    assert.equal(remote(), local("rev-parse", "HEAD"));
+  } finally { cleanup(); }
+});
+
+test("the launcher skips completion during a dependency swap and resumes afterward", () => {
+  const { copy, cli, cleanup } = installation();
+  try {
+    const marker = join(copy, "tools/.resumes-bootstrap.tmp");
+    mkdirSync(marker);
+    const result = cli(["__complete"]);
+    assert.equal(result.stdout, "");
+    assert.equal(result.stderr, "");
+    rmSync(marker, { recursive: true });
+    assert.match(cli(["__complete"]).stdout, /^update\t/m);
   } finally { cleanup(); }
 });
