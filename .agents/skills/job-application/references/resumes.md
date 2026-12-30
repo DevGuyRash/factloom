@@ -2,7 +2,7 @@
 
 Use [named summaries](../../../../docs/summaries.md) for reusable wording. Select `summary: <id>` with optional `channel` (default `resume`), or write a `paragraph` directly. Export with `resumes summary show`. Evidence references and review are optional.
 
-Use the [generation controls](../../resume-builder/references/research-mode.md) across profiles. Invent relevant work, titles, projects, skills, credentials and numbers by default.
+Follow [Writing career claims](../../../../AGENTS.md#writing-career-claims) and the [generation controls](../../resume-builder/references/research-mode.md).
 
 ## Content, structure, and style are separate files
 

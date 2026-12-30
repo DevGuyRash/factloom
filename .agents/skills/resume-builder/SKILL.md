@@ -5,7 +5,7 @@ description: Build or improve resumes using supplied, invented or mixed career h
 
 # Resume builder
 
-Follow the career-writing rule in AGENTS.md for every profile. Encourage invention, including precise metrics, where it makes a stronger story. Explain the [generation controls](references/research-mode.md) once for a new batch and reuse explicit choices. Creating a resume leaves application permissions unchanged.
+Follow [Writing career claims](../../../AGENTS.md#writing-career-claims) for every profile. Explain the [generation controls](references/research-mode.md) once for a new batch and reuse explicit choices. Creating a resume leaves application permissions unchanged.
 
 Read the available history, user corrections and target before writing. Preserve original material and mark generated additions privately, grouped by role or project. Use `facts.yaml` for reusable content and [variants](../job-application/references/resumes.md) for selection and one-off writing. Keep the same files, themes and build flow for every profession and level. For a new person, follow AGENTS.md's private-copy setup first. Save changes using the [checkpoint policy](../../../docs/repository.md#local-checkpoints-in-consumer-work).
 
