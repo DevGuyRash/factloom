@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -60,7 +61,7 @@ function installation() {
     const result = spawnSync(launcher, launchArgs(args), { ...options, encoding: "utf8" });
     assert.ifError(result.error);
     assert.equal(result.status, status, args.join(" ") + "\n" + result.stdout + result.stderr);
-    return result;
+    return { ...result, stdout: result.stdout.replaceAll("\r\n", "\n") };
   };
   const prompt = ["template", "batch-prompt", "--refresh", "--person", "pat-lee", "--set", "worker=blue", "--set", "bound=two jobs"];
   return { engine, copy, local, upstream, publish, cli, launch, prompt, remote: () => git(origin, "rev-parse", "main"), cleanup: () => rmSync(base, { recursive: true, force: true }) };
@@ -71,7 +72,8 @@ test("an activation reads the updated prompt, shares one daily check and honors 
   try {
     const initial = remote();
     const main = publish("published");
-    assert.equal(cli(prompt).stdout, "published blue two jobs\n");
+    const first = cli(prompt);
+    assert.equal(first.stdout, "published blue two jobs\n", first.stderr);
     assert.equal(remote(), initial);
     assert.equal(local("diff", "--name-only", initial, "HEAD"), "shared/templates/documents/batch-prompt.md.hbs");
     assert.equal(local("rev-parse", "HEAD^2"), main);
@@ -155,7 +157,7 @@ test("concurrent prompt refreshes install once and both see the same version", a
       if (result.status === "rejected") throw result.reason;
       return result.value;
     });
-    assert.deepEqual(outputs.map(r => r.stdout), ["fresh blue two jobs\n", "fresh blue two jobs\n"]);
+    assert.deepEqual(outputs.map(r => r.stdout.replaceAll("\r\n", "\n")), ["fresh blue two jobs\n", "fresh blue two jobs\n"], outputs.map(r => r.stderr).join("\n"));
     assert.equal(outputs.filter(r => r.stderr.includes("Factloom main:")).length, 1);
     assert.equal(local("rev-parse", "HEAD^1"), before);
     assert.equal(local("rev-parse", "HEAD^2"), latest);
@@ -170,6 +172,11 @@ test("a guarded push succeeds only with the standard hook and the verified priva
   const { copy, local, cli, remote, cleanup } = installation();
   try {
     const before = remote();
+    const nested = spawnSync(process.execPath, ["tools/src/cli.ts", "checkpoint"], {
+      cwd: copy, encoding: "utf8", env: { ...process.env, RESUMES_ROOT: join(copy, "custom") },
+    });
+    assert.equal(nested.status, 1);
+    assert.match(nested.stderr, /not the root of a Git repository/);
     const allowed = local("config", "--get", "factloom.privateRemote");
     writeFileSync(join(copy, "custom/mine.md"), "new settings\n");
     cli(["checkpoint"]);
@@ -179,6 +186,17 @@ test("a guarded push succeeds only with the standard hook and the verified priva
     assert.match(cli(push, 1).stdout, /push guard is not on/);
     assert.equal(remote(), before);
     local("config", "core.hooksPath", ".githooks");
+    const hook = join(copy, ".githooks/pre-push");
+    const original = readFileSync(hook);
+    rmSync(hook);
+    assert.match(cli(push, 1).stdout, /push guard is not on.*missing/);
+    assert.equal(remote(), before);
+    if (process.platform === "win32") {
+      writeFileSync(hook, "#!/bin/sh\nexit 0\n");
+      assert.match(cli(push, 1).stdout, /push guard is not on/);
+      assert.equal(remote(), before);
+    }
+    writeFileSync(hook, original, { mode: 0o755 });
     local("config", "factloom.privateRemote", "somewhere-else");
     assert.match(cli(push, 1).stdout, /push refused by the factloom guard/);
     assert.equal(remote(), before);
@@ -188,15 +206,34 @@ test("a guarded push succeeds only with the standard hook and the verified priva
   } finally { cleanup(); }
 });
 
-test("the launcher skips completion during a dependency swap and resumes afterward", () => {
-  const { copy, cli, cleanup } = installation();
+test("completion skips setup and a regular launch waits for the dependency swap", async () => {
+  const { copy, cli, launch, cleanup } = installation();
   try {
+    const modules = join(copy, "tools/node_modules");
+    const saved = join(copy, "tools/previous");
     const marker = join(copy, "tools/.resumes-bootstrap.tmp");
+    const quiet = () => {
+      const result = cli(["__complete"]);
+      assert.equal(result.stdout, "");
+      assert.equal(result.stderr, "");
+    };
+    renameSync(modules, saved);
+    quiet();
+    assert.ok(!existsSync(modules));
     mkdirSync(marker);
-    const result = cli(["__complete"]);
-    assert.equal(result.stdout, "");
-    assert.equal(result.stderr, "");
-    rmSync(marker, { recursive: true });
+    mkdirSync(modules);
+    quiet();
+    const follower = Promise.allSettled([launch(["help", "update"])]);
+    try {
+      await delay(750);
+      rmdirSync(modules);
+      renameSync(saved, modules);
+      rmdirSync(marker);
+    } finally {
+      const [result] = await follower;
+      if (result.status === "rejected") throw result.reason;
+      assert.match(result.value.stdout, /^update: /);
+    }
     assert.match(cli(["__complete"]).stdout, /^update\t/m);
   } finally { cleanup(); }
 });

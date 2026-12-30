@@ -11,7 +11,7 @@ import { flag, has, parseArgs } from "../lib/args.ts";
 import type { Command } from "../lib/command.ts";
 import { ensureUpstreamRemote, git, PRIVATE_REMOTE_KEY, sameRepo, upstreamUrl, upstreamRemote, githubDestination, visibility, ROLE_KEY } from "../lib/git.ts";
 import { autoPush, notSaving, pushRecords, withCheckpointLock } from "../lib/checkpoint.ts";
-import { INSTALL_MARKER } from "../lib/startup.ts";
+import { INSTALL_MARKER, sameCheckout } from "../lib/startup.ts";
 import { installEngine } from "../lib/install-engine.ts";
 import { engineRoot } from "../lib/layers.ts";
 import { loadPipelineConfig } from "../lib/pipeline-config.ts";
@@ -295,7 +295,7 @@ const command: Command = {
       return 0;
     }
     const channel = has(a, "channel") ? channelOf(flag(a, "channel") ?? "") : selected(root);
-    const verify = root === engineRoot();
+    const verify = sameCheckout(root, engineRoot());
     if (verify && !has(a, "dry-run") && config(root, ROLE_KEY) === "engine") throw new Error("Run update in your private copy. This checkout publishes the engine.");
     const r = withCheckpointLock(root, () => updateFrom(root, { dryRun: has(a, "dry-run"), link: has(a, "link"), channel, verify }));
     if (["no-remote", "dirty", "busy", "no-history", "edited", "conflict", "fetch-failed", "commit-failed"].includes(r.status)) { console.error(r.message); return 1; }

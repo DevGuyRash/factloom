@@ -8,13 +8,15 @@ import { acquireLock } from "./lock.ts";
 
 export const INSTALL_MARKER = "factloom-install.pending";
 
+export const sameCheckout = (root: string, engine: string) => realpathSync.native(root) === realpathSync.native(engine);
+
 export function enter([name, sub, ...args]: string[]): (() => void) | undefined {
   const start = (name === "run" || name === "onboarding") && sub === "start";
   const refresh = name === "template" && ["batch-prompt", "automation-prompt"].includes(sub) && args.includes("--refresh");
   if ((!start && !refresh && name !== "update") || [sub, ...args].some(a => a === "--help" || a === "-h")) return;
   const engine = fileURLToPath(new URL("../../../", import.meta.url));
   const root = resolve(process.env.RESUMES_ROOT || engine);
-  if (!existsSync(join(root, ".git")) || (name !== "update" && realpathSync(root) !== realpathSync(engine))) return;
+  if (!existsSync(join(root, ".git")) || (name !== "update" && !sameCheckout(root, engine))) return;
   const path = spawnSync("git", ["rev-parse", "--absolute-git-dir"], { cwd: root, encoding: "utf8" });
   if (path.status !== 0) throw new Error("Could not locate the update lock: " + path.stderr);
   const directory = path.stdout.trim();
