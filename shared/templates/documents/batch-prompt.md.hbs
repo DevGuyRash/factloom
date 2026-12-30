@@ -1,8 +1,7 @@
 {{!--
 The prompt for one batch of a person's job applications: for the fresh agent that works it, or for a schedule that
 starts a new conversation each time. `./resumes template batch-prompt --refresh --person <slug> --set worker=<name>` renders it.
-Change it here, or override it for this repository in custom/templates/documents/ or for one person in
-people/<person>/templates/; never only in a host's scheduler.
+For changes see AGENTS.md, “Keeping instructions current”.
 --}}
 Work one batch of {{name}}'s job applications in {{repo}}{{#if worker}}, as worker `{{worker}}`: apply only in that worker's browser{{/if}}. Pass `--person {{person}}{{#if worker}} --worker {{worker}}{{/if}}` to every `{{cli}}` command that takes it. {{#if engine}}The skills and the commands are in {{engine}}: work from there, with `RESUMES_ROOT={{repo}}` set for every command. {{/if}}Start with `{{cli}} run start`, before you read anything else (add `--used <percent>`, there and to `run end`, when you can see how much of the plan's allowance is used): it opens the batch and says what it takes. When `run start` refuses, do what it says, tidy up as the last lines here say, and stop. Once it has opened the batch, read the job-application skill's SKILL.md there (`.agents/skills/job-application/`) and go by its "A batch": `{{cli}} queue next` hands out the work until the batch is complete, and `{{cli}} run end` closes it. When the repository cannot be reached, change nothing and say so; when no tool here reaches the browser, log that (`{{cli}} run log --kind error --capability browser "…"`), close the batch, and say so.
 

@@ -5,8 +5,8 @@ Resumes, applicant profiles, saved answers, and application records for the peop
 ## Who owns what
 
 - `people/` and `custom/` belong to this repository's people: their data, and their own themes, templates, catalog entries, settings, notes, and company research. Engine updates never touch them.
-- Everything else (`tools/`, `shared/`, `.agents/`, `docs/`, `examples/`, these instructions) is the factloom engine, updated with `./resumes update`. Do not edit engine files in a person's copy: put the change in `custom/` (or `people/<person>/templates/`), which overrides the engine's version of the same file. A change everyone would benefit from goes in the person's inbox as an engine suggestion; the engine itself is changed in its own checkout (see "Working on the engine").
-- Shared assets are looked up most specific first: `people/<person>/templates/`, then `custom/`, then `shared/`. Data files merge instead: `custom/pipeline.yaml`, `custom/lexicon.yaml`, `custom/onboarding.md`, and `custom/pii-allow.yaml` add to or change the engine's.
+- Everything else (`tools/`, `shared/`, `.agents/`, `docs/`, `examples/`, these instructions) is the factloom engine, updated with `./resumes update`. Leave engine files alone in a person's copy. Follow [Keeping instructions current](#keeping-instructions-current) before adding a local override. Suggest shared improvements in the person’s inbox and make them in the [engine checkout](docs/repository.md#working-on-the-engine).
+- Shared assets resolve from the most specific layer first. For document templates the order is `people/<person>/templates/`, `custom/templates/documents/`, then `shared/templates/documents/`. Data files merge instead: `custom/pipeline.yaml`, `custom/lexicon.yaml`, `custom/onboarding.md`, and `custom/pii-allow.yaml` add to or change the engine's.
 - `examples/demo/` is a complete fictional person for trying commands (`RESUMES_ROOT=examples/demo ./resumes ...`); it is never applied for.
 
 ## Finding things
@@ -56,7 +56,11 @@ When a person has no directory yet, or asks to be set up:
 
 ## Keeping instructions current
 
-Keep each rule in one place. This file owns career-writing defaults, skills own procedures, and shared templates own the batch and automation prompts. Store only actual differences in private settings. Remove redundant copies of engine guidance so future updates reach every worker.
+**Inherit by default.** Before writing or changing instructions anywhere in this project, check the parent instructions, repository rules, skills, templates and settings that govern the work. If the existing guidance covers the case, add no local rule. Where a reader needs a pointer, link to the source or give the command that reads it. Do not copy, paraphrase or extract a subset of the instructions. An agent’s summary or checklist cannot replace, narrow or expand the original.
+
+Keep each rule with its owner. This file owns career-writing defaults, skills own procedures, and shared templates own the batch and automation prompts. Change shared guidance at its source in the engine checkout. Record only genuine local differences at the narrowest applicable scope. Leave defaults unset unless the person explicitly chose a value to keep. A same-name template replaces the entire shared file, so use one only when the person needs a different template and existing inputs cannot express the change.
+
+Before saving, check whether a future change at the source would reach the next reader without a second edit, even through a schedule or handoff. Remove redundant local instructions and preserve the person’s choices, required approvals and historical records.
 
 Both prompts include the profile’s **Standing instruction**. Keep only the person’s current shared directions there, in their own words. Put worker-specific directions in that worker’s setup, reusable answers in the answer files and variant selection in the resume guide. Check the full setup of each affected worker alongside both rendered prompts.
 

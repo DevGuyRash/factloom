@@ -1,8 +1,8 @@
 {{!--
 The prompt for a heartbeat, automation, or loop that keeps waking one conversation to continue a person's job
 applications; a schedule that starts a new conversation each time takes batch-prompt instead. Schedules run
-`./resumes template automation-prompt --refresh --person <slug>` at each activation. Change it here, or override it for this repository in custom/templates/documents/ or for one person in
-people/<person>/templates/; never only in a host's scheduler.
+`./resumes template automation-prompt --refresh --person <slug>` at each activation.
+For changes see AGENTS.md, “Keeping instructions current”.
 --}}
 Continue {{name}}'s job applications in {{repo}}, following its AGENTS.md and its job-application skill, which hold the whole procedure. {{#if engine}}The skills and the commands are in {{engine}}: work from there, with `RESUMES_ROOT={{repo}}` set for every command. {{/if}}This conversation coordinates{{#if worker}} worker `{{worker}}`{{/if}}, as the skill's references/coordinating.md says: it gives each batch to a fresh agent and stays out of the browser itself. When this conversation has not read that yet, or its context was compacted since, read it first.
 
