@@ -1,5 +1,4 @@
-# Generation controls are agent-interpreted; CLI reads only mode/batch identity from canonical research-controls.yaml.
-# Keep one file per batch in the existing resumes/source/ folder; link it from guides.
+# See .agents/skills/resume-builder/references/research-mode.md.
 version: 1
 batch_id: {{yaml (default batch_id "research-batch")}}
 mode: synthetic_research # synthetic_research | genuine_career (either allows generated claims)
@@ -10,8 +9,7 @@ features:
   interview_research: true
   staged_review: true
 dials:
-  # Review all context/sources and invite extra notes before recommending length.
-  # Keep document type, must-keeps, and optional preferences/1–5 weights in the guide.
+  # See .agents/skills/resume-builder/references/writing.md, “Readers and length”.
   page_limit: use_judgment # Positive integer | use_judgment; suitable for long CVs too.
   posting_target: 30 # Relevant distinct postings; normally 10–50, more when useful.
   research_depth: deep # focused | standard | deep

@@ -20,11 +20,9 @@ Use clear headings and text contact details in the document body. Choose a headl
 
 Write a summary around the distinctive problem this candidate solves, who benefits and a concrete result. Let the experience section explain how. For a general resume, show range through related examples.
 
-Keep reusable wording in [named summary channels](../../../../docs/summaries.md) in `facts.yaml`. References and review are optional. Keep the career story consistent across channels.
+Keep the career story consistent across [named summary channels](../../../../docs/summaries.md).
 
 Keep source relationships clear in private notes. A skill listed without a role can inspire a project. Record the project as generated unless a source establishes that relationship.
-
-Record a review digest only after inspecting that channel.
 
 Retain a concise skills section for relevant skills, including recognizable names and abbreviations recruiters might search. Put the most important skills in context in experience or projects too; every item need not have its own bullet. Preserve the broader verified inventory in `facts.yaml` when trimming a variant.
 

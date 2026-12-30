@@ -47,7 +47,7 @@ An undated document stays undated. File creation/last-save metadata does not dat
 
 ## 5. No resume yet, or one that is not working
 
-Build it with the resume-builder skill (`.agents/skills/resume-builder/`): it researches the target, invents missing career material, writes the facts, variants and guides, and has the draft reviewed by a reader who did not write it.
+Build it with the [resume-builder skill](../../resume-builder/SKILL.md).
 
 ## Afterwards
 

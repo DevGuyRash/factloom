@@ -27,8 +27,8 @@ run_active_minutes: 45
 
 # A batch is what one conversation works before a fresh one takes over: `queue next` and `searches next` stop handing out
 # work once this many applications were submitted or held since `run start`, or this many minutes have passed (0 turns a
-# limit off). An agent is sent its whole conversation again at every step, so a run in one long conversation costs more
-# with each application. A fresh one pays for reading the skill again, which is why a batch is more than one application;
+# limit off).
+# A fresh conversation pays for reading the skill again, which is why a batch is more than one application;
 # between 2 and 5 the cost hardly differs, and past that it rises.
 batch_applications: 3
 batch_minutes: 45
@@ -45,9 +45,7 @@ capability_failure_limit: 3
 capability_backoff_minutes: 30
 capability_backoff_max_minutes: 240
 
-# `risk resolve` keeps an employer's independent verification on its dossier in custom/companies/. For this many days,
-# `app new` clears a later application to that employer from it, when the route is on the employer's own site or the
-# same employer page of an applicant system, and the posting raises no scam indicator of its own.
+# See .agents/skills/job-application/references/scam-screening.md.
 employer_verification_days: 90
 
 # `queue start` and `app new` claim a posting for the worker working it; for this many minutes other workers'
@@ -59,31 +57,21 @@ queue_lease_minutes: 60
 # this many days. A queued posting whose close date has passed is closed as skipped, with the date as the reason.
 closing_soon_days: 7
 
-# A held application comes back (one held for a CAPTCHA follows the skill's CAPTCHA rule instead). `queue next` hands it out again once the answer it waits on is settled, or after
-# these many days: for a blocker of the site or the tools (upload, site, other), by how often it has been held; for one
-# that waits on the person, hold_person_days. One whose posting's close date has passed is closed, and the hold_limit-th
-# `app hold` closes it as skipped instead of holding it again, so a blocker that never clears does not wait forever. A deadline brings a hold
-# back the day before it. `app reopen` brings a closed one back.
+# See .agents/skills/job-application/references/pipeline.md, “Per posting”.
 hold_retry_days: [1, 3, 7]
 hold_person_days: 7
 hold_limit: 4
 
-# Open work closes itself, in code, whenever a run starts or ends and whenever the queue is read: an unsent application, a
-# queued posting, or a step pending on a sent one after open_days (counted from when it was found, or the person reopened
-# it), and the oldest unsent applications beyond open_limit and queued postings beyond queue_limit. Jobs close, so old open work is rarely worth its cost, and
-# this keeps it from piling up. What has a deadline within closing_soon_days, or a worker has in hand, stays. Inbox entries older than
-# open_days leave the inbox too. Everything stays on record, and `app reopen` or `queue reopen` brings it back.
+# See .agents/skills/job-application/references/pipeline.md, “Later updates”.
 open_days: 14
 open_limit: 50
 queue_limit: 100
 
 # How many unfinished applications (held, started but never finished, follow-ups due) `queue next` hands out in a day
-# among the new postings, besides those with a deadline near. `queue next --all-due` hands out the rest once the leads run out.
+# among the new postings, besides those with a deadline near.
 revisits_per_day: 20
 
-# Commands that change records commit every uncommitted record file themselves, whichever worker wrote it: when an
-# application is sent, when a run starts or ends, and otherwise at most this often. 0 turns that off. A commit that fails
-# (a locked signing key) is tried again at the next one, with everything since.
+# Record checkpoints (docs/repository.md, “Local checkpoints in consumer work”). 0 turns that off.
 checkpoint_minutes: 10
 
 # Follow-ups on one application at most, when `app follow-up` is not told otherwise, and how many days after its date

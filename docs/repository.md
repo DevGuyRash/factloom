@@ -4,7 +4,7 @@ How changes other than application records are saved, how a checkout is set up a
 
 ## Local checkpoints in consumer work
 
-Records save themselves: the commands that change them commit every uncommitted file under `people/` and `custom/`, whichever worker wrote it, when an application is sent, when a run starts or ends, and every `checkpoint_minutes` between. Resume files (`people/<person>/resumes/`) wait until nobody has touched them for half an hour and a run starts or ends, so an edit in progress is not saved half-made; commit your own resume changes when they are done. Do not stage or commit records by hand, and never leave another worker's records behind as someone else's: `./resumes checkpoint` saves everything now, and `./resumes status` says what is not in Git and why. What follows is for other changes, such as resumes, templates, and settings.
+Records save themselves: the commands that change them commit every uncommitted file under `people/` and `custom/`, whichever worker wrote it, when an application is sent, when a run starts or ends, and every `checkpoint_minutes` between. Resume files (`people/<person>/resumes/`) wait until nobody has touched them for half an hour and a run starts or ends, so an edit in progress is not saved half-made; commit your own resume changes when they are done. Do not stage or commit records by hand, and never leave another worker's records behind as someone else's: `./resumes checkpoint` saves everything now, and `./resumes status` says what is not in Git and why. A commit that fails, such as while a signing key is locked, is made good by the next one. What follows is for other changes, such as resumes, templates, and settings.
 
 Save coherent work with small conventional local commits. At session start and before committing, inspect the repository role, branch, working tree, staged changes, and any active Git operation or writer. Local commits need Git, not `gh`, an upstream, or a remote; engine publication follows CONTRIBUTING.md.
 
@@ -36,9 +36,9 @@ If the computer stops during installation, a `factloom-install.pending` file in 
 
 ## Scheduled prompts
 
-Give the schedule a short instruction to run `./resumes template batch-prompt --refresh --person <slug> --set worker=<worker>` from this checkout on every activation and follow its output. For a host that resumes a coordinator, substitute `automation-prompt`. Keep any bound and the original approval with the schedule. Refresh diagnostics go to stderr so stdout contains only the current prompt.
+[Batches](../.agents/skills/job-application/references/coordinating.md#batches) · [Keeping the run going](../.agents/skills/job-application/references/coordinating.md#keeping-the-run-going). Refresh diagnostics go to stderr so stdout contains only the current prompt.
 
-Follow [Keeping instructions current](../AGENTS.md#keeping-instructions-current) when adjusting a schedule. `./resumes check` flags redundant or stale prompt copies. Move personal directions to the profile or worker. Remove redundant copies and reconcile any intentional overrides with the shared template. Verify the rendered prompt. A schedule using the command picks up the change on its next activation.
+Follow [Keeping instructions current](../AGENTS.md#keeping-instructions-current) when adjusting a schedule. `./resumes check` flags redundant or stale prompt copies. Reconcile any intentional overrides with the shared template. A schedule using the command picks up the change on its next activation.
 
 ## Working on the engine
 
@@ -47,5 +47,5 @@ A checkout set up with `./resumes setup --engine` (`git config --get factloom.ro
 - Change the engine's files directly. Never add files under `people/` or `custom/` here: the push guard refuses them, and manually dispatched CI checks those directories for unexpected tracked files. Examples and tests use the fictional person in `examples/demo`.
 - Never copy a person's details into the engine; restate an inbox suggestion in general terms. The push guard checks pushes from here against the profiles of the private copies this checkout names (`git config factloom.privateCopy`, set with `./resumes setup --engine --private-copy <path>`).
 - Validate the affected behavior as described in [CONTRIBUTING.md](../CONTRIBUTING.md#validation); use the demo for engine examples and rendered-output checks.
-- To see a change on a person's real resumes without touching their copy, run this checkout's tools against it: `RESUMES_ROOT=<their copy> ./resumes build-resumes --check` lists which of their generated resumes would change, and adding `--person <slug> --out <dir>` (without `--check`) renders them elsewhere. This checkout supplies the defaults; their `custom/` and personal overrides still apply.
+- [Working on the engine](../CONTRIBUTING.md#working-on-the-engine) covers checking a change against your own resumes. This checkout supplies the defaults; their `custom/` and personal overrides still apply.
 - Publish preview commits to `test` and reviewed changes to `main`. Each private copy fetches its selected branch. The engine checkout’s private-copy list is only for its privacy guard.

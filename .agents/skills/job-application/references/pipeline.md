@@ -37,8 +37,8 @@ own answers, and the checks on authorization and privacy, are the lines that bin
 4. `resumes worker [list]` / `resumes worker set <name> [--browser "..."] [--sites <site,...>]
    [--resumes <variant,...>] [--answer <catalog-id>=<answer> ...] [--answer <catalog-id>+=<addition> ...]
    [--ask "<a new question>"] [--private] [--words "..."]` — one worker's setup, when the person's agents
-   differ. A worker is one agent in one signed-in browser profile; `--worker` (or `RESUMES_WORKER`) names it
-   on every `run`, `queue`, `searches`, `app`, `score`, and `onboarding find` command. Workers applying for
+   differ. Your worker name (`--worker` or `RESUMES_WORKER`) goes
+   on every `run`, `queue`, `searches`, `app`, `score`, and `onboarding find` command, and the person's slug with it (`--person`). Workers applying for
    one person keep separate run logs while sharing the queue, records, and answers. With a setup:
    - What the worker finds or starts is its own until it is done, wherever the form is, and the commands
      refuse it to the others. Only a resume that other workers were given passes an application on, to them.
@@ -152,20 +152,20 @@ own answers, and the checks on authorization and privacy, are the lines that bin
      what shows it did not go through, when tailored files are there and neither `--artifact` nor `--saved-resume` says
      which resume goes out, and without a resume (built, hand-edited or independently authored) or a cover letter in the application directory
      unless the reason for leaving it out is given; the reasons go into the record. For the resume the only reason is a form
-     that takes none (`--no-resume` says what it takes instead); one that fits already is still tailored.
+     that takes none (`--no-resume` says what it takes instead); one that fits already is still tailored. In a research test run, only a form with no place for it is a reason (`--no-resume`, `--no-letter`).
    - `resumes app submit <dir> [--confirmation TEXT] [--proof FILE] [--follow-up <days|date>]
      --person <p>` — sets submitted, `applied`, and `follow_up` (the pipeline's `follow_up_days`
      unless the posting gives its own timeline), saves the proof, and closes the matching queue
      item.
    - `resumes app hold <dir> --reason TEXT --tried TEXT [--refused TEXT] [--unsettled TEXT] [--retry TEXT] [--kind answer|person-step|account|
-     captcha|upload|site|confirmation|other] [--waits <catalog-id>] --person <p>` — sets blocked, appends
+     captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <date>] --person <p>` — sets blocked, appends
      the reason with what was tried on this posting (`--tried`, required: a blocker seen elsewhere is not
      an attempt here), what refused it (`--refused`, required for `--kind account` while `accounts.handling`
      hands accounts to the agent), and what reopens it (`--retry`). It closes the matching queue item as held.
      `--kind answer` needs `--waits`, and a hold for a question already answered needs `--unsettled`, what the
      answer leaves open. The hold comes back through `queue next` as soon as that answer is given or changes,
      otherwise after `hold_retry_days` (upload, site, other) or `hold_person_days` (what waits on the person), and
-     the day before a deadline, until it closes itself for its age (`open_days`).
+     the day before a deadline, until it closes itself for its age (`open_days`). One whose posting's close date has passed is closed.
      The `hold_limit`-th day it is still blocked closes it as skipped, unless its submit was clicked; `app reopen` starts its tries over.
      CAPTCHA holds follow the skill's CAPTCHA rule instead. On an
      application already submitted it records the step still pending and keeps it submitted.
@@ -189,7 +189,7 @@ own answers, and the checks on authorization and privacy, are the lines that bin
 - `resumes app details <dir>` records employer/contact/location fields; `app event` records dated contacts, attended interviews, and other milestones; `app note` keeps relevant notes. See [records](records.md) for fields and examples.
 - `resumes outcome <dir> rejected|interviewing|offer|withdrawn|closed|hired|started|not-hired|work-not-available [--on <date>] [--note TEXT] --person <p>` records what happened. `--custom` accepts another explicit status. Hiring can include `--start <date>` for the planned start; actual start remains separate.
 - `resumes app history <dir> [--format text|json]` shows structured events; earlier prose stays in the record.
-- Open work closes itself, in code, when a run starts or ends and when the queue is read: an unsent application, a queued posting, or a step pending on a sent one after `open_days`, and the oldest past `open_limit` applications or `queue_limit` queued postings. One with a deadline within `closing_soon_days`, or that a worker has in hand, stays. Old inbox entries leave with them. Closed postings stay on record as skipped, so searches do not bring them back; a later answer does not either, only `app reopen` or `queue reopen`.
+- Open work closes itself, in code, when a run starts or ends and when the queue is read: an unsent application, a queued posting, or a step pending on a sent one after `open_days` (counted from when it was found, or the person reopened it), and the oldest past `open_limit` applications or `queue_limit` queued postings. One with a deadline within `closing_soon_days`, or that a worker has in hand, stays. Old inbox entries leave with them. Closed postings stay on record as skipped, so searches do not bring them back; a later answer does not either, only `app reopen` or `queue reopen`.
 - `resumes queue clear --all|--older-than <days> [--dry-run] --person <p>` closes open work at once, only when the person asks: `--all` takes everything, follow-ups, deadlines, and the inbox included.
 - `resumes followups [--days N] --person <p>` — submitted applications whose `follow_up` is due, marking those with nobody to write to and those too late to help; `queue next` hands out the rest.
 - `resumes app follow-up <dir> --sent "<to whom, how>"|--drafted|--none "<why>" [--next <days|date>] [--last]` records what became of one: sent, drafted for the person to send (`mail.replies` keeps sending to them), or not worth writing. It sets the next one as `followups.cadence` says (`--next`, `--last`; by default `follow_up_days` later, `follow_up_limit` in all).

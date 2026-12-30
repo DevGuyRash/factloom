@@ -1,14 +1,12 @@
 # Resumes: sources, themes, building, keywords, tailoring
 
-Use [named summaries](../../../../docs/summaries.md) for reusable wording. Select `summary: <id>` with optional `channel` (default `resume`), or write a `paragraph` directly. Export with `resumes summary show`. Evidence references and review are optional.
-
-Follow [Writing career claims](../../../../AGENTS.md#writing-career-claims) and the [generation controls](../../resume-builder/references/research-mode.md).
+Use [named summaries](../../../../docs/summaries.md) for reusable wording.
 
 ## Content, structure, and style are separate files
 
 - Keep reusable content in `people/<person>/resumes/source/facts.yaml` under `skills`, `projects`, `jobs` and `lines`. Optional `sources`, `confirmed_by` and bullet `confirm` lists preserve attribution and notes. Keep originals and generated additions distinguishable privately.
 - Each `people/<person>/resumes/source/variants/<variant>.yaml` sets `headline`, `theme`, `output`, `sections` and optionally `pages` and `style`. Mix shared IDs with inline writing here or in `resume-tailored.yaml`. A title can introduce a new entry or replace a shared title. Only entries with `project` move by relevance. Jobs and title-only entries retain their order. Bullets accept zero-based indexes, strings or objects with `text`. Quoted indexes still select shared bullets. Use `{ text: "0" }` for literal digits. Supply actual text for new content. A dangling index or an ID alone supplies no words.
-- Style: a theme (`./resumes themes list`). Themes are YAML files in `shared/templates/themes/` (the engine's), `custom/templates/themes/` (this repository's own), or `people/<person>/templates/themes/` (one person's); a theme can `extends:` another and change only what differs. `./resumes themes show <name>` prints every setting.
+- Style: a [theme](../../../../docs/themes.md) (`./resumes themes list`).
 
 For example, with a shared `dispatch` job and a `degree` line, a variant can combine an existing bullet with new content.
 
@@ -29,23 +27,23 @@ sections:
     lines: [degree, { left: "North College", rest: " | Logistics Certificate", right: "2024" }]
 ```
 
-Edit sources for reproducible builds. Keep a separately authored or hand-edited upload in its application directory and record that exact file. Optional mode and batch metadata follow the generation controls.
+Edit sources for reproducible builds. Keep a separately authored or hand-edited upload in its application directory and record that exact file. Optional mode and batch metadata follow the [generation controls](../../resume-builder/references/research-mode.md).
 
 ## A person's first resume
 
-1. Bring in their existing resumes ([intake](intake.md)), or, when they have none or theirs is not working, build one with the resume-builder skill (`./resumes import` reads `drop/` in any format; reading, reconciling versions, and writing `facts.yaml` are yours).
+1. Bring in their existing resumes ([intake](intake.md)), or, when they have none or theirs is not working, build one with the [resume-builder skill](../../resume-builder/SKILL.md).
 2. Save reusable wording in `facts.yaml`. Preserve source notes and keep bullet indexes stable.
 3. Run `./resumes variant new <name> --person <slug> --no-build [--theme <theme>]` for a starter guide and structure. Select and add material, then run `./resumes build-resumes --person <slug> --variant <name>`. Add `--out <review-dir>` to leave active files and guides alone.
-4. Follow the builder's [review](../../resume-builder/references/review.md) and inspect each format's text and pages.
+4. Follow the builder's [review](../../resume-builder/references/review.md).
 5. Research the market for each variant and write its guide (below).
 
 ## Writing and refreshing a guide
 
 A guide says what its resume is for: suitable roles, boundaries with sibling variants, and how to find them. Create or refresh it when the target changes or research could change a writing or fit decision. A missing or old `researched` date in `./resumes status` prompts a relevance check; reuse findings that still support the decision instead of repeating the research.
 
-1. Follow the resume-builder [research](../../resume-builder/references/research.md): reuse current findings, inspect distinct employers' actual requirements, map them to evidence, and cover differences that could change the target or writing. Record source dates, coverage, limits, and material gaps. Research pay when it affects the target or the person asks; do not repeat a fixed posting quota for every sibling variant.
+1. Follow the resume-builder [research](../../resume-builder/references/research.md). Do not repeat a fixed posting quota for every sibling variant.
 2. Choose role titles, levels and industries that fit the candidate story and the person's goals. List stretch targets separately.
-3. Write the guide: `headline`, `use_for` (role families, best fits first), `avoid_for` (naming the sibling variant to use instead), `keywords` (relevant terms), "Target roles" (titles, seniority, industries, and relevant sourced pay), and dated "Market notes" with the evidence mapping and sources. Set `researched` to the date findings were actually checked; disclose limited coverage. Consider whether an engagement constraint belongs in the headline or guide for the intended audience. Link to shared criteria under [Keeping instructions current](../../../../AGENTS.md#keeping-instructions-current).
+3. Write the guide: `headline`, `use_for` (role families, best fits first), `avoid_for` (naming the sibling variant to use instead), `keywords` (relevant terms) ([guide template](../../../../shared/templates/documents/resume-guide.md.hbs)). Set `researched` to the date findings were actually checked; disclose limited coverage. Consider whether an engagement constraint belongs in the headline or guide for the intended audience. Link to shared criteria under [Keeping instructions current](../../../../AGENTS.md#keeping-instructions-current).
 4. When job-search setup is in scope, save searches for the supported target titles on the person's job sites, sorted newest first (`./resumes searches add <id> --url <url> --variant <variant> --site <site> --query <title>`), and remove obsolete targets. Guide research by itself does not start searches, applications, or schedules, or change `apply`.
 5. Show the person the targets and the stretch roles; anything they question goes in the guide's `review`.
 
@@ -76,13 +74,13 @@ Use the report to spot opportunities. Add relevant achievements that show how th
 
 ## Tailoring
 
-Every application gets a resume tailored to its posting, also when its variant fits already. `resumes tailor <application-dir> [--variant <name>] [--theme <name>] [--neutral] [--revision <new-name>]` starts from the selected variant, reorders its bullets, projects, and skill groups toward posting keywords while its jobs keep their order, and writes `resume-tailored.yaml` plus fitted `.docx`/`.pdf` files and a build record. It also generates `keywords.md` against the actual rendered output, surfacing relevant omitted facts. After sent, possible-click, or outcome history, use `--revision <new-name>` for a separate draft in `revisions/<new-name>/`. Edit its spec and use `--spec --revision <name>` to rebuild that unsent draft. Earlier artifacts and submission associations stay unchanged.
+Every application gets a resume tailored to its posting, also when its variant fits already: only a form that takes no resume at all goes without, and a resume with no file in `resumes/source/variants/` goes out as it is. `resumes tailor <application-dir> [--variant <name>] [--theme <name>] [--neutral] [--revision <new-name>]` starts from the selected variant, reorders its bullets, projects, and skill groups toward posting keywords while its jobs keep their order, and writes `resume-tailored.yaml` plus fitted `.docx`/`.pdf` files and a build record. It also generates `keywords.md` against the actual rendered output, surfacing relevant omitted facts. After sent, possible-click, or outcome history, use `--revision <new-name>` for a separate draft in `revisions/<new-name>/`. Edit its spec and use `--spec --revision <name>` to rebuild that unsent draft. Earlier artifacts and submission associations stay unchanged.
 
 Edit the spec directly to add new headlines, paragraphs, titles, bullets, jobs, projects, skills or credentials. No variant approval or confirmation is required for generated claims.
 
 Lead with what answers the most important requirements. Keep jobs newest first and place the strongest achievement first within each job. Rebuild with `resumes tailor <application-dir> --spec` and inspect the output using the builder's [review](../../resume-builder/references/review.md).
 
-When the form takes text and no file, paste the tailored file's text (`resumes text <file>`) and name that file with `--artifact`. For a quick apply that lets you upload or pick a file for the one application, build with `--neutral`, which names the file for the role instead of the employer, since the site keeps the file ([forms](forms.md)).
+When the form takes text and no file, paste the tailored file's text (`resumes text <file>`) and name that file with `--artifact`. For a quick apply, see [Resume parsing and autofill](forms.md#resume-parsing-and-autofill). `./resumes score <dir> --resume <name>` records the variant, not exact sent bytes.
 
 **If an interrupted command leaves an application busy:** Inspect `.tailored-artifact.lock/owner.local.json` in that application. Use the recorded host, PID, and lock acquisition time to look up the writer. A matching PID alone does not verify the process. If it is still running, wait. A local PID check says nothing about another host; if you cannot verify the owner there, leave the lock alone. An old timestamp, or a missing or unreadable owner record, does not prove the lock is abandoned.
 

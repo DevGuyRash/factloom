@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import Handlebars from "handlebars";
 import { searchDirs } from "./layers.ts";
 import { personDir, repoRoot, sharedDir } from "./repo.ts";
@@ -13,6 +13,16 @@ import { slugify } from "./text.ts";
  */
 export const sharedTemplatesDir = (root = repoRoot()) => join(sharedDir(root), "templates", "documents");
 export const personTemplatesDir = (person: string, root = repoRoot()) => join(personDir(person, root), "templates");
+
+export const partialName = (file: string) => file.replace(/\.(md\.)?hbs$/, "");
+
+export function partialFiles(dir: string): Map<string, string> {
+  const files = new Map<string, string>();
+  if (existsSync(dir)) for (const file of readdirSync(dir)) {
+    if (file.endsWith(".hbs")) files.set(partialName(file), file);
+  }
+  return files;
+}
 
 function engine(root: string, person?: string): typeof Handlebars {
   const hb = Handlebars.create();
@@ -33,8 +43,7 @@ function engine(root: string, person?: string): typeof Handlebars {
   // Partials: registered least specific first, so custom/ and then the person's own override shared ones.
   const partialDirs = searchDirs("templates/documents/partials", root, person, "templates/partials").reverse();
   for (const dir of partialDirs) {
-    if (!existsSync(dir)) continue;
-    for (const f of readdirSync(dir)) if (f.endsWith(".hbs")) hb.registerPartial(basename(f).replace(/\.(md\.)?hbs$/, ""), readFileSync(join(dir, f), "utf8"));
+    for (const [name, file] of partialFiles(dir)) hb.registerPartial(name, readFileSync(join(dir, file), "utf8"));
   }
   return hb;
 }

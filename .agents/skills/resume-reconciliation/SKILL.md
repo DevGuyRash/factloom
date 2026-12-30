@@ -15,13 +15,13 @@ Start from the repository, which already holds most of it (AGENTS.md says where 
 
 Define a finite review: the applications in scope and a cutoff date. Fill gaps from mail only where the records lack an outcome, under the person's mail grants and with the job-application skill's mail rules; record each outcome found with `./resumes outcome`. Silence and automated acknowledgments remain pending, not rejections. Note what could not be reached, so the review describes its coverage honestly.
 
-Keep one identity per application: employer, recruiter when distinct, role, requisition or posting link, and period. Order its messages by date, and tell apart a rejection of the candidate, a role filled, paused, or closed, a withdrawal, an eligibility restriction, and later progress; a later message about another role does not replace this outcome. The [ledger reference](references/ledger.md) gives the fields and evidence distinctions, and where the ledger lives.
+Keep one identity per application ([application record](references/ledger.md#application-record)). Order its messages by date, and tell apart a rejection of the candidate, a role filled, paused, or closed, a withdrawal, an eligibility restriction, and later progress; a later message about another role does not replace this outcome. The [ledger reference](references/ledger.md) gives the fields and evidence distinctions, and where the ledger lives.
 
-Identify what was sent with its confidence: exact retained artifact and supporting delivery record, recorded variant only, or unknown. Preserve its factual or explicitly synthetic identity and source/settings revision where recorded; later source changes do not change the sent version. A current resume, reused filename, or submission date alone does not establish what was sent.
+Identify what was sent with its confidence ([evidence distinctions](references/ledger.md#evidence-distinctions)). Later source changes do not change the sent version. A current resume, reused filename, or submission date alone does not establish what was sent.
 
 ## Investigate and decide
 
-Read the historical posting and feedback for the application. Consult current official employer material when it could resolve a role, responsibility, fit, or terminology question; keep dates apart because a current opening is not the historical job. Distinguish required and preferred criteria and recruiter from employer. Employer values establish no candidate beliefs or experience.
+Read the historical posting and feedback for the application. Consult current official employer material when it could resolve a role, responsibility, fit, or terminology question; keep dates apart because a current opening is not the historical job. Distinguish required and preferred criteria and recruiter from employer. [Research](../resume-builder/references/research.md#read-the-work-not-just-the-title).
 
 Compare the role's actual work, required and preferred qualifications, engagement terms, and eligibility with the person's verified experience and what was sent. Classify each proposed change:
 
@@ -36,7 +36,7 @@ Distinguish original evidence, generated examples and actual employer responses 
 
 Preserve user corrections and explain material omissions. Edit shared content or the selected variant as appropriate. Append shared bullets to preserve existing indexes. Never regenerate historical uploads from today's facts.
 
-Follow the builder’s [build and file review](../resume-builder/references/review.md). Check each delivered format’s extraction, layout, consistency and audience fit. Preserve explicit approval requirements and run the repository checks.
+Follow the builder’s [build and file review](../resume-builder/references/review.md). Preserve explicit approval requirements and run the repository checks.
 
 For an expressly requested change to a career profile or a site's saved resume, confirm the signed-in account, the profile, its audience and visibility, and the file; prepare the wording first, make the change through the site's own interface, and read it back afterwards. Sign-ins and account steps follow the job-application skill's forms rules.
 

@@ -237,17 +237,54 @@ test("an update names a person's own copy of a prompt that hides the engine's ne
   copy.commit("bring the change in");
   assert.doesNotMatch(cli("check"), hidden);
 
-  engine.write(template, "Engine prompt three.\n");
+  const part = "partials/factloom-prompt-example.hbs";
+  engine.write(template, "Engine prompt three. {{> factloom-prompt-example}}\n");
+  engine.write(`shared/templates/documents/${part}`, "First passage.");
   engine.commit("engine v3");
   assert.match(cli("update"), hidden);
+
+  copy.write(own, "Pat's prompt with the first passage.\n");
+  copy.commit("review the whole prompt");
+  engine.write(`shared/templates/documents/${part}`, "Second passage.");
+  engine.commit("change only the shared passage");
+  assert.match(cli("update"), hidden);
+  assert.match(cli("check"), hidden);
+  copy.write(own, "Pat's prompt. {{> factloom-prompt-example}}\n");
+  copy.commit("inherit the passage");
+  engine.write(`shared/templates/documents/${part}`, "Third passage.");
+  engine.commit("update the passage again");
+  assert.doesNotMatch(cli("update"), hidden);
+  assert.match(cli("template", "automation-prompt", "--person", "pat-lee"), /Pat's prompt. Third passage/);
+  copy.write(`custom/templates/documents/${part}`, "Third passage.");
+  assert.match(cli("check"), /identical to shared\/templates\/documents\/partials\/factloom-prompt-example/);
+  rmSync(join(copy.dir, "custom/templates/documents", part));
   rmSync(join(copy.dir, own));
   copy.commit("use the engine's");
   assert.doesNotMatch(cli("check"), hidden);
   assert.match(cli("template", "automation-prompt", "--person", "pat-lee"), /Engine prompt three/);
-  copy.write(own, "Engine prompt three.\n");
+  copy.write(own, readFileSync(join(engine.dir, template), "utf8"));
   assert.match(cli("check"), /identical to shared\/templates/);
   copy.write("custom/templates/documents/automation-prompt.md.hbs", "Custom version\n");
   assert.doesNotMatch(cli("check"), /identical to shared\/templates/, "removing the override would reveal a different custom prompt");
+
+  copy.write("custom/templates/documents/automation-prompt.md.hbs", "Custom {{> factloom-prompt-example}}\n");
+  copy.write(own, "Pat's standalone version\n");
+  copy.commit("only the custom prompt inherits the shared passage");
+  engine.write(`shared/templates/documents/${part}`, "Fourth passage.");
+  engine.commit("update a passage inherited by the custom prompt");
+  assert.match(cli("update"), /people\/pat-lee\/templates\/automation-prompt.md.hbs: used instead of custom\/templates/);
+
+  const customPart = "custom/templates/documents/partials/factloom-prompt-example.md.hbs";
+  copy.write(customPart, "Local version.");
+  copy.write(`people/pat-lee/templates/${part}`, "Local version.");
+  assert.match(cli("check"), /identical to custom\/templates\/documents\/partials\/factloom-prompt-example.md.hbs/);
+  rmSync(join(copy.dir, own));
+  rmSync(join(copy.dir, "people/pat-lee/templates", part));
+  copy.commit("keep a custom passage");
+  engine.write(`shared/templates/documents/${part}`, "Fifth passage.");
+  engine.commit("update a passage with a private override");
+  assert.match(cli("update"), /custom\/templates\/documents\/partials\/factloom-prompt-example.md.hbs: used instead of shared\/templates\/documents\/partials/);
+  assert.match(cli("template", "automation-prompt", "--person", "pat-lee"), /Custom Local version\./);
 }));
 
 test("the engine remote is added under a free name and never takes over a remote that points elsewhere", () => withTemp((base) => {

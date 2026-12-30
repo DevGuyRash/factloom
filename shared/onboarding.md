@@ -4,9 +4,9 @@ type: onboarding-catalog
 
 # Onboarding catalog
 
-Questions that job applications ask, written once for everyone. Session onboarding asks the entries marked **essential** first, before the first application: they settle what to apply for and the questions nearly every form asks. It asks the entries marked **core** in batches once applying has started (all of them, when the person prefers to finish onboarding first). Generate career answers from the selected story as needed. Other unresolved questions go on the waiting list the first time a form needs them and reach the person in the next batch of questions. The person's saved answers cover any of these. Answers the person chooses to keep are saved in their `answers` file under the same ids.
+Questions that job applications ask, written once for everyone. [Session onboarding](../.agents/skills/job-application/references/onboarding.md#session-onboarding) covers **essential** and **core** questions. Other unresolved questions go on the waiting list the first time a form needs them and reach the person in the next batch of questions. The person's saved answers cover any of these. Answers the person chooses to keep are saved in their `answers` file under the same ids.
 
-Each entry lists what to ask the person, phrasings seen on forms, the answer shape, and the default policy (`auto`, `confirm`, `ask`, or `person`, defined in the job-application skill). The person may choose a different policy for their own answer. An entry with a `Default` is not asked: the default answers forms and steps until the person says otherwise, and onboarding names it once as what the agent will do. Defaults let the agent act on the person's behalf within their own answers, so they hold for a person who lets the agent submit on its own; a person who reviews each application is asked them instead. Where an honest answer comes in degrees (travel, office days, commute, hours, on-call, physical demands, contract length, pay), the shape is a limit or a range rather than yes or no, so one answer settles whatever threshold a form names.
+Each entry lists what to ask the person, phrasings seen on forms, the answer shape, and the default policy (`auto`, `confirm`, `ask`, or `person`, defined in the job-application skill). The person may choose a different policy for their own answer.
 
 ## How sessions run
 
@@ -18,31 +18,31 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 
 ### prefs.usage-limit (core)
 - Ask: Applying uses your AI plan's allowance, which everything else you do with it shares. How much may it take before the run pauses: a share of the allowance (for example "stop at 60%"), a number of applications a day (for example "25 a day"), both, or no limit?
-- Use: `./resumes run start` checks it before every batch and refuses once it is reached. A share of the allowance ends the run until the person asks for it again; after a number a day, work resumes the next day
+- Use: [Usage limit](../.agents/skills/job-application/references/coordinating.md#usage-limit)
 - Shape: a percentage of the allowance; a number of applications a day; or none, which is also the answer of someone who would rather not set one
 - Policy: confirm
 
 ### prefs.run-schedule (core)
 - Ask: Once you are set up, applying goes on by itself: at each interval a new conversation opens in your app, works about three applications in your browser, closes its tabs, and ends. How often should one start, and should it use a particular model or reasoning effort? Unless you say otherwise: every 15 minutes, with whatever your app uses now. A start that finds the last one still at work ends at once.
-- Use: one schedule for each worker (the job-application skill's coordinating reference, "Keeping the run going"). `run start` checks it for a stop. One worker can have its own: `./resumes worker set <name> --answer prefs.run-schedule="…"`
+- Use: [Keeping the run going](../.agents/skills/job-application/references/coordinating.md#keeping-the-run-going). `run start` checks it for a stop. One worker can have its own: `./resumes worker set <name> --answer prefs.run-schedule="…"`
 - Shape: an interval, or only when asked; a model and reasoning effort, or the app's own. "Stopped" at its start keeps every batch from starting
 - Policy: confirm
 
 ### prefs.autonomy (core)
 - Ask: How much should agents decide while you are away? Full is the default. Agents work out answers and leave only decisions that require you. With Careful, they also check with you the first time they infer an answer outside your career history. In both modes agents invent compelling career details and use them directly. Approval of each application is a separate choice under `consent.standing-approval`.
-- Use: the job-application skill's "Working on your own"
+- Use: [Working on your own](../.agents/skills/job-application/SKILL.md#working-on-your-own)
 - Shape: full or careful
 - Policy: confirm
 
 ### browser.choice (core)
 - Ask: Which browsers may agents apply in for you (for example Chrome, Brave, or the host's built-in browser), in which signed-in profile and account, and how many agents in each? Every agent shares your answers and records; each works one of these browsers.
-- Use: the browsers a worker may take. An agent works the browser the person named to it, otherwise one from this list that no running worker has (`run start` lists the workers' run logs), and names its worker for it (`chrome`, or `chrome-2` for a second profile or agent there). When the person wants one of them to differ (its own signed-in profile, sites, kind of role, or goals), `./resumes worker set` records only that.
+- Use: the browsers a worker may take. [Whose applications, and which worker](../.agents/skills/job-application/references/coordinating.md#start-of-a-session). When the person wants one of them to differ (its own signed-in profile, sites, kind of role, or goals), `./resumes worker set` records only that.
 - Shape: browsers, each with its profile, the account it is signed in with, and how many agents
 - Policy: confirm
 
 ### prefs.min-fit (essential)
 - Ask: How good a match should a posting be before you apply? Each posting gets a fit score from 0 to 100 from the must-haves you meet, seniority, preferred skills, pay, arrangement, and location. Whatever the score, a posting where you meet fewer than half the requirements is skipped, unless you name another share (for example "65, must-haves 40%"). Offer: 50 (anything you could plausibly do, stretch roles included), 65 (solid matches, the default), or 80 (strong matches only).
-- Use: `./resumes score` reports whether a posting clears it; a posting below it is skipped with its score as the reason
+- Use: [Fit](../.agents/skills/job-application/SKILL.md#work-loop)
 - Shape: number from 0 to 100; optionally the share of must-haves to meet
 - Policy: auto
 
@@ -259,7 +259,7 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 
 ### prefs.constraints (essential)
 - Ask: What rules a job out for you that the questions above do not cover? For example: hours, shifts, weekends, or on-call work; how long a commute you accept, or driving for work; physical demands; industries or kinds of work you avoid (for example data-annotation or AI-training gigs paid per task, or sales roles); commission-only pay; benefits you need; how many applications a day, or how soon to apply to the same employer again. Record schedule, driving, and pace limits under `prefs.schedule`, `background.drivers-license`, and `prefs.pace` as well, so forms reuse them.
-- Use: screens every posting before applying, alongside the other answers; a constraint the person states mid-session is added here at once
+- Use: screens every posting before applying, alongside the other answers; for a constraint the person states mid-session, see [What the person tells you](../.agents/skills/job-application/references/coordinating.md#what-the-person-tells-you)
 - Shape: list, one constraint per line
 - Policy: confirm
 
@@ -274,14 +274,14 @@ Each entry lists what to ask the person, phrasings seen on forms, the answer sha
 ### availability.start (essential)
 - Ask: How soon could you start after an offer: right away, or after a notice period at a current job (how long)? Is the date flexible, earlier or later? Is there a date you cannot start before, or must start by?
 - Seen as: "When is the earliest you would want to start working with us?", "Notice period / availability details", "Are you able to start by <date>?", "Available to start" (a date field, or a list: immediately, 2 weeks, 1 month)
-- Use: answers start-date and notice questions with a concrete date counted from the day of the application, and screens postings that fix a start date
+- Use: [Dates and availability](../.agents/skills/job-application/references/forms.md#answering-questions)
 - Shape: right away, or a notice period or earliest date; how flexible; the earliest and latest dates, if any
 - Policy: auto
 
 ### availability.interviews (core)
 - Ask: When can employers reach you for calls and interviews: which days and hours, in which time zone (its name, such as America/Phoenix, so daylight saving comes out right), and how much notice do you need? If you have a current job, which hours are off limits? Which formats are fine (phone, video), how many interviews a week at most, and is a same-day request OK?
 - Seen as: "What is your availability for an interview?", "Please list a few times that work for you this week", "Preferred contact hours", "Best time to reach you"
-- Use: the agent offers or books only times inside these windows, never sooner than the notice, and names the time zone in every reply
+- Use: [Scheduling interviews](../.agents/skills/job-application/references/communications.md#scheduling-interviews)
 - Shape: days and hours with the time zone; notice; formats; the most a week; same-day yes / no
 - Policy: confirm
 
@@ -564,7 +564,7 @@ Optional, kept apart from hiring decisions, and always open to declining. Record
 
 ### consent.standing-approval (essential)
 - Ask: So agents can apply without asking you each time, do you approve, in your own words, uploading your resume and cover letters and entering your contact details and saved answers on the application forms of employers whose postings pass screening? Name any limits (employers, sites, kinds of data).
-- Use: the person's words go into the profile's standing instruction verbatim (`./resumes person instruct "…"`), where hosts that accept a standing approval naming the data and its destination read it
+- Use: [Working on your own](../.agents/skills/job-application/SKILL.md#working-on-your-own) · [Keeping instructions current](../AGENTS.md#keeping-instructions-current)
 - Shape: the person's own words
 - Policy: person
 

@@ -47,6 +47,27 @@ test("without a standing instruction the prompt says to record one; an override 
   }
 });
 
+test("both schedules and both drafts inherit edits to their shared passages", async () => {
+  const fx = makeFixture({ "people/pat-lee/profile.md": PROFILE });
+  try {
+    const parts = "shared/templates/documents/partials";
+    fx.write(`${parts}/factloom-prompt-waiting-list.hbs`, "Shared list for {{name}}.");
+    for (const template of ["batch-prompt", "automation-prompt"]) {
+      const text = await render(fx.root, [template, "--person", "pat-lee", "--set", "bound=one day"]);
+      assert.match(text, /until Pat Lee says stop or it reaches its bound: one day\./);
+      assert.match(text, /Shared list for Pat Lee\./);
+      assert.match(text, /Apply on your own until I say stop/);
+    }
+    fx.write(`${parts}/factloom-signoff.hbs`, "From {{name}}\n");
+    for (const template of ["follow-up", "thank-you"]) {
+      const text = await render(fx.root, [template, "--person", "pat-lee", "--set", "role=Writer"]);
+      assert.match(text, /role: "Writer"\napplication:/);
+      assert.match(text, /<!-- Draft for Pat Lee .* -->/);
+      assert.match(text, /\nFrom Pat Lee\n$/);
+    }
+  } finally { fx.cleanup(); }
+});
+
 test("new batch settings shape research and presentation without career generation switches", async () => {
   const fx = makeFixture({ "people/pat-lee/profile.md": PROFILE });
   try {
