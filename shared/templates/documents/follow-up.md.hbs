@@ -1,15 +1,11 @@
 ---
 type: follow-up
-person: {{person}}
-company: {{yaml company}}
-role: {{yaml role}}
-application: {{yaml application}}
-updated: {{date}}
+{{> factloom-application-fields}}
 ---
 
 # Follow-up — {{company}} ({{role}})
 
-<!-- Draft for {{name}} to review and send; nothing here is sent automatically. It is a starting point: rewrite it to fit this employer and what has happened since applying. -->
+{{> factloom-draft-notice}}rewrite it to fit this employer and what has happened since applying. -->
 
 Subject: Following up — {{role}} application
 
@@ -21,6 +17,4 @@ I applied for the {{role}} role at {{company}}{{#if applied}} on {{longDate appl
 {{/if}}
 Happy to share anything else that would help. Thank you for your time.
 
-Best,
-{{name}}
-{{#if email}}{{email}}{{/if}}{{#if phone}} · {{phone}}{{/if}}
+{{> factloom-signoff}}

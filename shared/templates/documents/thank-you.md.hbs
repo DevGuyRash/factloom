@@ -1,15 +1,11 @@
 ---
 type: thank-you
-person: {{person}}
-company: {{yaml company}}
-role: {{yaml role}}
-application: {{yaml application}}
-updated: {{date}}
+{{> factloom-application-fields}}
 ---
 
 # Thank-you — {{company}} ({{role}})
 
-<!-- Draft for {{name}} to review and send; nothing here is sent automatically. It is a starting point: mention only what the interview actually covered, from the person's notes or their word. -->
+{{> factloom-draft-notice}}mention only what the interview actually covered, from the person's notes or their word. -->
 
 Subject: Thank you — {{role}} interview
 
@@ -23,6 +19,4 @@ Our conversation only made me more interested in what {{company}} is building.
 {{/if}}
 Please let me know if there's anything further I can provide.
 
-Best,
-{{name}}
-{{#if email}}{{email}}{{/if}}{{#if phone}} · {{phone}}{{/if}}
+{{> factloom-signoff}}

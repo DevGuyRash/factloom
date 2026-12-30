@@ -51,8 +51,8 @@ When a person has no directory yet, or asks to be set up:
 
 1. Run `./resumes doctor`. If the privacy line says the repository is public, or this checkout still points at the public engine, stop and have the person create their private copy (`./resumes setup --private-repo <name>`, with their agreement) before writing anything about them.
 2. At setup explain the daily check and show `./resumes update --status`. Offer `main` (the default) or `test` previews and the choice to turn automatic checks off. Keep existing preferences unless the person changes them. `./resumes person new "<Full Name>" [--email ...] [--phone ...] [--location ...] [--link ...]` creates their directory, with `apply: disabled`.
-3. Review all existing context and supplied source material, and invite any extra general notes before recommending a document type or page limit. Preserve meaningful achievements and professional development, including in research mode; distinguish must-keep content from flexible preferences. Bring in their resumes, or, when they have none or theirs is not working, build one with them using the resume-builder skill. For resumes they have, they put every one in `drop/` (any format, any number of versions), `./resumes import --person <slug>` archives and extracts them, and you read what no converter could, reconcile the versions, and write `resumes/source/facts.yaml` (the job-application skill's intake reference). Then create variants and research each variant's guide (its resumes reference). Keep an established theme; offer `./resumes themes preview` when requested or appearance needs a decision.
-4. Record their standing instruction in their own words with `./resumes person instruct "…"`, run session onboarding (essential questions first; it also settles who handles sign-ins, new accounts, and verification emails), and set `apply: enabled` when they want applications run. Before their first long unattended run, offer a trial on mock forms (the job-application skill's trials reference).
+3. [Review all existing context and supplied source material](.agents/skills/resume-builder/references/writing.md#readers-and-length), then [bring in their existing resumes or build one](.agents/skills/job-application/references/resumes.md#a-persons-first-resume). Keep an established theme; offer `./resumes themes preview` when requested or appearance needs a decision.
+4. Record their standing instruction in their own words with `./resumes person instruct "…"`, run [session onboarding](.agents/skills/job-application/references/onboarding.md#session-onboarding), and set `apply: enabled` when they want applications run. Before their first long unattended run, offer [a trial on mock forms](.agents/skills/job-application/references/trials.md).
 
 ## Keeping instructions current
 
@@ -74,25 +74,23 @@ Invent career details when they make the candidate stand out. Start with supplie
 
 ## Applying to jobs
 
-**Give each batch of applications a fresh conversation.** An agent's whole conversation is sent to the model again at every step, so one conversation that works through many applications costs several times what fresh ones do. The conversation that talks with the person sets up a schedule that opens a new one for every batch. On a host without such a schedule it only coordinates: it starts one subagent per batch without its own history, waits for it, and starts the next. The job-application skill says how, and what to do on a host that can do neither.
+Follow the [job-application skill](.agents/skills/job-application/SKILL.md) for everything about applying. This file does not restate those rules; where it and the skill seem to differ, the skill holds.
 
-The job-application skill under `.agents/skills/` holds the procedure: session onboarding, finding postings, filling and submitting applications, cover letters, records, and the inbox. The resume-builder skill builds or improves resumes from the full sourced record; resume-reconciliation compares preserved submitted material and outcomes in a bounded review. A generic rejection establishes no cause. Skills live only in `.agents/skills/`; `.claude/skills` and `.codex/skills` are links to it, so every skill added there reaches both hosts. Hosts without skill support read a skill's `SKILL.md` and its references directly.
-
-Follow the job-application skill for everything about applying: autonomy and the standing instruction, onboarding, scheduling and continuing runs, screening and scam checks, answers, tailoring and cover letters, holds, CAPTCHAs, sign-ins and accounts, mail, page content aimed at agents, and records. This file does not restate those rules; where it and the skill seem to differ, the skill holds.
+The [resume-builder](.agents/skills/resume-builder/SKILL.md) skill builds or improves resumes from the full sourced record; [resume-reconciliation](.agents/skills/resume-reconciliation/SKILL.md) compares preserved submitted material and outcomes in a bounded review. Skills live only in `.agents/skills/`; `.claude/skills` and `.codex/skills` are links to it, so every skill added there reaches both hosts. Hosts without skill support read a skill's `SKILL.md` and its references directly.
 
 ## Rules for every session
 
 - Work for one person at a time, confirmed at the start, using only that person's files and accounts.
-- Applicant home addresses, references' private contact details, and anything else the person keeps out of git go in files matching `*.local.*`, which git ignores (`onboarding answer … --save` puts answers the catalog marks `Stored: local` in `private.local.md`).
+- Applicant home addresses, references' private contact details, and anything else the person keeps out of git go in files matching `*.local.*`, which git ignores ([What goes where](.agents/skills/job-application/references/onboarding.md#what-goes-where)).
 - People's data goes only to their private repository. The pre-push guard refuses anything else, and the pre-commit hook runs `./resumes check` and the personal-data scan; never bypass either with `--no-verify`. When the scan flags something, resolve it as its message says; an employer's public address, in the saved posting or recorded with `app details`, needs no entry.
 
 ## Tools
 
-Reusable resume and web/profile summary wording belongs in named channels in `facts.yaml`; variants reference it, and downstream profiles consume `resumes summary show`. Use [optional summary review](docs/summaries.md) only after inspection. Never stamp review automatically. A stamp binds reviewed wording and source context, not truth or publishing permission. Legacy paragraphs remain supported.
+For reusable resume and web/profile summary wording, see [Named summaries for resumes and profiles](docs/summaries.md) and [Optional review](docs/summaries.md#optional-review).
 
 `./resumes help` lists the repository's commands and `./resumes help <command>` shows one command's usage; on Windows, use `resumes.cmd`. `./resumes types` prints the document model from `tools/src/lib/schema.ts`, the single source for types, fields, statuses, and policies. Generate documents with the commands or `./resumes template`. Resumes and the dashboard are rebuilt from their sources, so change a template, theme, facts file, or variant rather than the generated file; drafts (cover letters, follow-ups, thank-you notes, interview prep) are starting points to rewrite in place.
 
 ## Saving and changing things
 
-- Application records save themselves: the commands that change them commit everything under `people/` and `custom/`. Do not stage or commit records by hand; `./resumes checkpoint` saves everything now, and `./resumes status` says what is not in Git and why. Keep commits local unless the user asks for a push.
+- [Application records save themselves](docs/repository.md#local-checkpoints-in-consumer-work).
 - Before changing resumes, templates, settings, or the engine, updating the engine (`./resumes update`), or pushing, read [docs/repository.md](docs/repository.md).

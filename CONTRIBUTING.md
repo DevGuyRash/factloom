@@ -31,4 +31,4 @@ Then push that branch to your fork of the engine and open a pull request. The pr
 
 ## New themes
 
-A theme is a YAML file in `shared/templates/themes/` with a `description`, an `ats` rating, and only the settings that differ from the defaults. Check it with `./resumes themes check <name>` (contrast and fonts), render it with `./resumes themes preview --themes <name>`, add its image to `docs/themes/` and the README table, and prefer fonts that ship with Word on Windows and Mac.
+A theme is a YAML file in `shared/templates/themes/` with a `description`, an `ats` rating, and only the settings that differ from the defaults. Check it with `./resumes themes check <name>` (contrast and fonts), render it with `./resumes themes preview --themes <name>`, add its image to `docs/themes/` and the README table, and see [Fonts and colors](docs/themes.md#fonts-and-colors).
