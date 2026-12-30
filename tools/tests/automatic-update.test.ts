@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { REAL_ROOT, makeFixture } from "./helpers/fixture.ts";
 
-function installation() {
+function installation({ firstRun = false } = {}) {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "factloom-auto-")));
   const engine = join(base, "engine"), copy = join(base, "copy"), origin = join(base, "private.git");
   const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
@@ -31,12 +31,20 @@ function installation() {
     upstream("commit", "-qm", text);
     return upstream("rev-parse", "HEAD");
   };
+  // During an upgrade the parent CLI retains the startup API from before the child installed new code.
+  const startup = join(engine, "tools/src/lib/startup.ts");
+  const prior = join(engine, "tools/src/lib/prior-startup.ts");
+  if (firstRun) {
+    renameSync(startup, prior);
+    writeFileSync(startup, 'export { enter, INSTALL_MARKER } from "./prior-startup.ts";\n');
+  }
   publish("initial");
+  if (firstRun) renameSync(prior, startup);
   upstream("branch", "test");
   git(base, "clone", "-q", "-o", "upstream", "--single-branch", engine, copy);
   configure(copy);
   writeFileSync(join(copy, ".git/info/exclude"), "/tools/node_modules\n");
-  symlinkSync(join(REAL_ROOT, "tools/node_modules"), join(copy, "tools/node_modules"), "junction");
+  if (!firstRun) symlinkSync(join(REAL_ROOT, "tools/node_modules"), join(copy, "tools/node_modules"), "junction");
   const fx = makeFixture();
   try { cpSync(join(fx.root, "people"), join(copy, "people"), { recursive: true }); } finally { fx.cleanup(); }
   mkdirSync(join(copy, "custom"));
@@ -237,5 +245,39 @@ test("completion skips setup and a regular launch waits for the dependency swap"
       assert.match(result.value.stdout, /^update: /);
     }
     assert.match(cli(["__complete"]).stdout, /^update\t/m);
+  } finally { cleanup(); }
+});
+
+test("a first run installs dependencies and adopts the new engine in the same invocation", () => {
+  const { engine, copy, cli, local, publish, prompt, cleanup } = installation({ firstRun: true });
+  try {
+    const marker = join(copy, "tools/.resumes-bootstrap.tmp");
+    const modules = join(copy, "tools/node_modules");
+    const canary = join(modules, "before-update");
+    if (process.platform === "win32") {
+      const npm = join(copy, "tools/npm.cmd");
+      writeFileSync(npm, "@exit /b -4048\r\n");
+      assert.match(cli(["help"], 1).stderr, /npm ci failed/);
+      assert.ok(!existsSync(marker));
+      rmSync(npm);
+    }
+    // npm ci uses the same lock and offline cache as the installed test tools.
+    assert.match(cli(["help", "update"]).stderr, /First run/);
+    assert.ok(!existsSync(marker));
+    writeFileSync(canary, "old dependencies");
+    const manifest = join(engine, "tools/package.json");
+    const pkg = JSON.parse(readFileSync(manifest, "utf8"));
+    writeFileSync(manifest, JSON.stringify({ ...pkg, description: "Updated fixture" }));
+    // A batch interpreter that resumes reading the replaced launcher would execute the suffix.
+    const cmd = join(engine, "resumes.cmd");
+    writeFileSync(cmd, readFileSync(cmd, "utf8") + "\r\nexit /b 75\r\n");
+    const next = publish("upgraded");
+    const result = cli(prompt);
+    assert.equal(result.stdout, "upgraded blue two jobs\n", result.stderr);
+    assert.equal(local("rev-parse", "HEAD^2"), next);
+    assert.ok(!existsSync(canary));
+    assert.ok(!existsSync(marker));
+    assert.equal(local("status", "--porcelain"), "");
+    cli(["update", "--channel", "unknown"], 1);
   } finally { cleanup(); }
 });

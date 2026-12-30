@@ -1,6 +1,6 @@
 #!/bin/sh
 # Preflight runs before the CLI loads any installed package.
-dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd) || exit 1
+dir=$(CDPATH='' cd -- "$(dirname "$0")" && pwd) || exit 1
 if [ "${1-}" = "__complete" ]; then
   node "$dir/tools/src/launcher-readiness.mjs" __complete 2>/dev/null || exit 0
 else

@@ -50,7 +50,10 @@ async function prepare() {
         cwd: tools, shell: true, stdio: ["inherit", 2, 2],
       });
       // On interruption a descendant may still be writing to node_modules.
-      if (result.signal || result.status >= 128) throw new Error("npm ci was interrupted. " + cleanup);
+      const interrupted = process.platform === "win32"
+        ? (result.status >>> 0) === 0xc000013a // STATUS_CONTROL_C_EXIT; ordinary npm errors may also be large.
+        : result.status >= 128 && result.status < 192;
+      if (result.signal || interrupted) throw new Error("npm ci was interrupted. " + cleanup);
       if (result.error || result.status !== 0) {
         rmdirSync(marker);
         throw new Error("npm ci failed. See the messages above.");
