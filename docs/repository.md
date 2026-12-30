@@ -38,7 +38,7 @@ If the computer stops during installation, a `factloom-install.pending` file in 
 
 Give the schedule a short instruction to run `./resumes template batch-prompt --refresh --person <slug> --set worker=<worker>` from this checkout on every activation and follow its output. For a host that resumes a coordinator, substitute `automation-prompt`. Keep any bound and the original approval with the schedule. Refresh diagnostics go to stderr so stdout contains only the current prompt.
 
-A copy in `people/<person>/templates/` or `custom/templates/documents/` still overrides the shared prompt. `./resumes check` flags redundant or stale copies. Move personal instructions to the profile or worker before removing an override. A schedule using the command picks up the change on its next activation.
+Follow [Keeping instructions current](../AGENTS.md#keeping-instructions-current) when adjusting a schedule. `./resumes check` flags redundant or stale prompt copies. Move personal directions to the profile or worker. Remove redundant copies and reconcile any intentional overrides with the shared template. Verify the rendered prompt. A schedule using the command picks up the change on its next activation.
 
 ## Working on the engine
 
