@@ -279,5 +279,6 @@ test("a first run installs dependencies and adopts the new engine in the same in
     assert.ok(!existsSync(marker));
     assert.equal(local("status", "--porcelain"), "");
     cli(["update", "--channel", "unknown"], 1);
+    cli(["no-such-command"], 2);
   } finally { cleanup(); }
 });
