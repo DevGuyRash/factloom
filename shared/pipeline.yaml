@@ -18,16 +18,10 @@ hours_per_year: 2080
 # days old, or when it has none, so each guide's targets keep up with the market.
 guide_research_days: 90
 
-# `run start` refuses while the worker's newest run log still running was written to within this many minutes:
-# another activation of that worker (a scheduled one that has not finished) is at work in its browser. The commands of a
-# batch mark its log, but a long form is filled without any, so keep this as long as a batch (batch_minutes).
-# `run start --takeover` starts anyway. A run log quiet for longer is closed as abandoned. Each worker (one agent in
-# one browser, named with --worker) has its own run log, so workers in different browsers never refuse each other.
+# Worker activity, batch limits and back-off: .agents/skills/job-application/references/pipeline.md, “Session start”.
+# A long form is filled without any commands, so keep this as long as a batch (batch_minutes).
 run_active_minutes: 45
 
-# A batch is what one conversation works before a fresh one takes over: `queue next` and `searches next` stop handing out
-# work once this many applications were submitted or held since `run start`, or this many minutes have passed (0 turns a
-# limit off).
 # A fresh conversation pays for reading the skill again, which is why a batch is more than one application;
 # between 2 and 5 the cost hardly differs, and past that it rises.
 batch_applications: 3
@@ -37,10 +31,6 @@ batch_minutes: 45
 # minutes later: a batch that finds nothing still pays for its start.
 leads_rest_minutes: 120
 
-# A worker that logs the same capability failing (`run log --kind error --capability browser`) this many times in a
-# row, with no outcome between, is backed off: `run start` refuses for capability_backoff_minutes after the last
-# failure, doubling with each further failure up to capability_backoff_max_minutes, and the first refusal says to tell
-# the person once. `run start --retry-now` starts anyway, once the person says it is fixed.
 capability_failure_limit: 3
 capability_backoff_minutes: 30
 capability_backoff_max_minutes: 240
@@ -48,9 +38,7 @@ capability_backoff_max_minutes: 240
 # See .agents/skills/job-application/references/scam-screening.md.
 employer_verification_days: 90
 
-# `queue start` and `app new` claim a posting for the worker working it; for this many minutes other workers'
-# `queue next` leaves it out and their `queue start` and `app new` refuse it. Each claim renews it. A lapsed claim
-# (a worker that stopped mid-posting) is open to any worker, which continues the application already started.
+# See .agents/skills/job-application/references/pipeline.md, “Per posting”.
 queue_lease_minutes: 60
 
 # `queue next` suggests a posting ahead of the rest when the close date recorded for it (`queue add --closes`) is within
@@ -105,9 +93,7 @@ score:
     match: 1
     stretch: 0.6
     over: 0.5
-  # The lowest score worth applying to when the person has not answered `prefs.min-fit` in
-  # onboarding. `score` reports whether a posting clears the bar; postings below it are skipped.
+  # Thresholds and fallbacks: .agents/skills/job-application/references/pipeline.md, “Per posting”.
   minimum: 65
-  # Whatever the score, a posting is skipped when the person meets less than this share of its
-  # must-haves: screening already settles pay, arrangement, and location, so those points come easy.
+  # Screening already settles pay, arrangement, and location, so those points come easy.
   must_haves_minimum: 0.5

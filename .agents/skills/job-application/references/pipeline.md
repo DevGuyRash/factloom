@@ -5,14 +5,12 @@ The `resumes` CLI (`tools/src/cli.ts`) tracks the funnel around the work loop in
 pending. Numbers behind these commands (follow-up days, stale-queue days, scoring weights, pay
 hours-per-year) live in `shared/pipeline.yaml` (the engine's defaults); change a number by setting it in
 `custom/pipeline.yaml`, which overrides the defaults and survives updates, never in a command.
-Orders, scores, and cadences these commands print are suggestions with their reasons; the person's
-own answers, and the checks on authorization and privacy, are the lines that bind (SKILL.md,
-"Working on your own").
+For orders, scores and cadences, see [Working on your own](../SKILL.md#working-on-your-own).
 
 ## Session start
 
-1. `resumes searches due --person <p>` — saved searches (`people/<p>/searches.md`, one for each
-   target title of an active resume on each job site) that have never run or are due again by their
+1. `resumes searches due --person <p>` — [saved searches](sources.md#saved-searches) (`people/<p>/searches.md`)
+   that have never run or are due again by their
    own `every_days`; tell the person at the start. `every_days` only spaces searches out between
    sessions and never limits a run. During the run ([sources](sources.md), "Saved searches"):
    - `resumes searches next [--count N]` suggests the searches run longest ago, alternating sites,
@@ -46,10 +44,9 @@ own answers, and the checks on authorization and privacy, are the lines that bin
      those added for it with `searches add --own`, which no other worker gets. The rest, searches that name
      no resume included, is for the workers without a part (for everyone, once every active resume has a
      worker of its own).
-   - Its own answers go ahead of the shared ones, or beside them with `+=`. `--ask` adds a question the
-     catalog lacks, and only the question is shared.
+   - `--answer <id>="…"` stands in place of the shared answer; `--answer <id>+="…"` adds to it, so what the person later tells everyone still reaches this one. `--ask` adds a question the catalog lacks, and only the question is shared.
    - What one worker rules out, a worker with another setup may still add.
-   - Private answers, and those given with `--private`, are kept with the person's words for it in the
+   - Private answers and the person's words for it are kept in the
      git-ignored `workers/<name>.local.md`; the commands name them without showing them, and a form's
      answers go in the record with the id alone. Where that file is missing, the worker's commands stop
      rather than use the shared answers.
@@ -66,17 +63,15 @@ own answers, and the checks on authorization and privacy, are the lines that bin
      worker's part of it.
    - `prefs.active-hours` keeps hours free: read them against the time it prints, and repeat it with
      `--hours-ok` when this hour is one to work in.
-   - The person's `prefs.usage-limit` is reached: a number of applications a day clears the next day, a
-     share of the allowance ends the run until they ask for it again, which `run end` says too. The share used comes from the host where it
-     shows it to commands, otherwise from `--used`.
+   - The person’s [usage limit](coordinating.md#usage-limit) is reached.
    - The worker's open run log was written within `run_active_minutes`: another agent of that worker may
      be at work, since every command of a batch marks its log. When that log is your own, from an earlier
      turn of the same conversation, `--takeover` goes on in the same batch. One left open longer than that
      by an agent that stopped is continued or closed.
    - A capability failed `capability_failure_limit` times in a row (error lines logged with
-     `run log --kind error --capability <name>`, with no outcome between): it backs off, doubling with
-     each further failure, and its first refusal says to tell the person once; `--retry-now` starts
-     anyway once the person says it is fixed.
+     `run log --kind error --capability <name>`, with no outcome between): it backs off for `capability_backoff_minutes`, doubling with
+     each further failure up to `capability_backoff_max_minutes`, and its first refusal says to tell
+     the person once; `--retry-now` starts anyway once the person says it is fixed.
 
    With several workers' runs open, an outcome command without `--worker` refuses before changing anything.
    Run-log writes and this activity check share a per-person lock. A busy writer is retried for up to five seconds, then the command fails clearly. If an interrupted command leaves `runs/.write.local.lock`, inspect its host and pid and verify that no writer remains before removing it; `--takeover` never bypasses that lock. An application record may already be saved when logging fails: reconcile it and retry only logging, never the external action.
@@ -98,7 +93,7 @@ own answers, and the checks on authorization and privacy, are the lines that bin
    (current employer, bad experience, etc.); `resumes employers priority "<Company>"` to flag a
    target worth pursuing first.
 3. Rule out from the card or the first lines what they settle, with no directory:
-   `resumes queue skip --url U [--company C --role R] --reason TEXT --person <p>` (it also logs
+   `resumes queue skip --url U [--company C --role R] [--rule <catalog-id>] --reason TEXT --person <p>` (it also logs
    the skip). Capture the rest with `resumes app new` (step 5), then record the fit with
    `resumes score <dir> --fit "must_haves=3/4 pay_ok=yes arrangement_ok=yes location_ok=yes
    seniority=match preferred=1/2"`, which writes this map to the record's frontmatter:
@@ -128,7 +123,7 @@ own answers, and the checks on authorization and privacy, are the lines that bin
    with `resumes app skip`, giving its reason.
 4. `resumes queue start <url|#> --worker <w> --person <p>` when you begin working an item already queued: it
    claims the item for your worker, and refuses one another worker claimed within `queue_lease_minutes`.
-   `queue next` leaves those out, and `app new` claims its posting the same way; a lapsed claim is open to
+   `queue next` leaves those out, and `app new` claims its posting the same way. Each claim renews it; a lapsed claim is open to
    any worker the posting may go to, which continues the application already started. `queue start <application>` takes up a held or
    unfinished one the same way: it reopens it and puts it in the queue as your work in progress, so it comes
    back if you stop. On a sent application it claims the follow-up that is due.
@@ -137,10 +132,8 @@ own answers, and the checks on authorization and privacy, are the lines that bin
    [--pay-max N] [--pay-period hour|week|month|year] --person <p>` to create the application directory, with
    the posting's text (the page's own HTML, piped in or from a file, or its text) and its details in the
    snapshot; `app details <dir> --posting-file` replaces a text that came out short. It refuses blocked employers (naming the
-   entry and its reason) and the same job twice (the same link, or the same requisition at that
-   employer). A similar title at the same employer is shown with the earlier record for you to
-   compare; a different job proceeds with `--distinct-from <dir> --because "<what differs>"`, noted
-   in both records. A skipped posting never blocks another. Pay periods accept `hourly`, `weekly`,
+   entry and its reason) and the same job twice. See [Duplicates](records.md#duplicates).
+   A `--distinct-from` decision is noted in both records. Pay periods accept `hourly`, `weekly`,
    `monthly`, `annual`, and `yearly` as aliases. `resumes pay` treats an omitted period as annual
    and warns about unsupported periods in older snapshots instead of including their amounts.
 6. Submit or hold per [records](records.md). Each of these writes the run log (`--no-log` skips
@@ -161,11 +154,11 @@ own answers, and the checks on authorization and privacy, are the lines that bin
      captcha|upload|site|confirmation|other] [--waits <catalog-id>] [--due <date>] --person <p>` — sets blocked, appends
      the reason with what was tried on this posting (`--tried`, required: a blocker seen elsewhere is not
      an attempt here), what refused it (`--refused`, required for `--kind account` while `accounts.handling`
-     hands accounts to the agent), and what reopens it (`--retry`). It closes the matching queue item as held.
+     hands accounts to the agent), what reopens it (`--retry`), and `--due` when the step has a deadline. It closes the matching queue item as held.
      `--kind answer` needs `--waits`, and a hold for a question already answered needs `--unsettled`, what the
      answer leaves open. The hold comes back through `queue next` as soon as that answer is given or changes,
      otherwise after `hold_retry_days` (upload, site, other) or `hold_person_days` (what waits on the person), and
-     the day before a deadline, until it closes itself for its age (`open_days`). One whose posting's close date has passed is closed.
+     the day before a deadline, until it closes itself for its age (`open_days`).
      The `hold_limit`-th day it is still blocked closes it as skipped, unless its submit was clicked; `app reopen` starts its tries over.
      CAPTCHA holds follow the skill's CAPTCHA rule instead. On an
      application already submitted it records the step still pending and keeps it submitted.
@@ -197,8 +190,7 @@ own answers, and the checks on authorization and privacy, are the lines that bin
 ## End of session
 
 1. `resumes run end [--used <percent>] --person <p>` — closes the batch, prints what it came to and what
-   is left, notes both in the run log, and commits every record, pushing when
-   the repository's owner turned that on (`checkpoint --auto-push on`, only on their words). `resumes checkpoint [--push]` does the same at any time.
+   is left, notes both in the run log, and saves the records under [Local checkpoints](../../../../docs/repository.md#local-checkpoints-in-consumer-work). `resumes checkpoint [--push]` does the same at any time.
 2. `resumes dashboard --person <p>` — writes `people/<p>/dashboard.md` (status counts, applications
    per week, held reasons, follow-ups due, queue/stale counts, searches due, guides needing review,
    and the stats tables below) entirely from records — never hand-edit its numbers.

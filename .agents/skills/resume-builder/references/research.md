@@ -43,7 +43,7 @@ A source is useful when its relevance, date, authority, and effect on a decision
 
 Choose sources to cover the decisions that differ across the requested targets, rather than completing a posting quota. Call a requirement recurring only when distinct employers support it, and state the sample's limits. Investigate conflicting examples or an unrepresented target before generalizing. Stop when further relevant sources no longer change the argument, priority requirements, variant boundaries, or material gaps. With sparse or inaccessible sources, make the narrower supported recommendation and say what remains uncertain; continue drafting from known facts.
 
-Record the research date, source links, coverage and limits, role-specific priorities, and what they changed in the guide. Findings common to sibling variants can share a linked research note in the person's private files. A new variant needs a different hiring argument or evidence selection, not merely another title or a different keyword order. Refresh when the target changes or new evidence challenges the guide; its age is a prompt to check, not a reason to repeat all the research.
+For variant boundaries, see [Sections and variant boundaries](writing.md#sections-and-variant-boundaries). For recording and refreshing findings, see [Writing and refreshing a guide](../../job-application/references/resumes.md#writing-and-refreshing-a-guide).
 
 ## Occupational sources
 

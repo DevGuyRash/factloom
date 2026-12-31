@@ -47,7 +47,7 @@ Observations from application sessions and research, grouped by job site or appl
 - 2026-10-05: The application runs in a frame whose "My Computer" upload opened no file chooser for a scripted click; open the frame's own address, or use computer use.
 
 ## Indeed
-- 2026-09-25: A Cloudflare challenge interrupted the session; the person completes it.
+- 2026-09-25: A Cloudflare challenge interrupted the session. See [Working on your own](../.agents/skills/job-application/SKILL.md#working-on-your-own).
 - 2026-10-04: The challenge page can persist for hours; its URL carries a response token, so never copy it into records. `-term` exclusions work in the search query.
 - 2026-09-30: Indeed Apply may send the Indeed-built resume instead of an uploaded file; confirm which resume is attached. Screener questions an employer marks as dealbreakers reject automatically. Some postings redirect to the company's own site.
 - 2026-10-05: "Additional Verification Required" (a "Verify you are human" control, sometimes a note about the device's time) stayed for days in a tab nobody reloaded. Retest with a fresh search page in the foreground, not by reading the old tab.
@@ -61,7 +61,7 @@ Observations from application sessions and research, grouped by job site or appl
 
 ## Lever
 - 2026-09-30: Single-page forms with an "Additional information" box; pages embed reCAPTCHA or hCaptcha.
-- 2026-10-05: Submit can come back with "error verifying your application" and a visible challenge; once it is passed, read the page and the mailbox for a receipt before submitting again, since one application went through while it looked unsent.
+- 2026-10-05: Submit can come back with "error verifying your application" and a visible challenge. One application went through while it looked unsent. Once it is passed, check for a [possible submission](../.agents/skills/job-application/references/records.md#possible-submission) before submitting again.
 
 ## LinkedIn (search)
 - 2026-10-04: Search URL filters: `f_JT=C` contract, `f_WT=2` remote, `f_TPR=r604800` past week (`r2592000` for 30 days), `sortBy=DD` newest first. The contract filter also returns postings that are W-2 only or say nothing about tax status. Quote multi-word titles. A typeahead "recent" entry can open one posting instead of a search; a `/jobs/search/?keywords=` URL is reliable.
@@ -99,7 +99,7 @@ Observations from application sessions and research, grouped by job site or appl
 - 2026-09-30: Multi-page flow; duplicate candidate profiles are merged by email address.
 
 ## Workable
-- 2026-10-04: A cookie banner comes first (decline all). The "Import resume from" menu is not the Resume field, which has its own "Choose file". Some forms require current salary or ask monthly salary expectations. The success URL ends `?success`; an optional EEO survey offers "Skip EEO survey for now". A receipt email repeating the answers arrives within a minute.
+- 2026-10-04: A cookie banner comes first (decline all). The Resume field has its own "Choose file" (see [Uploads](../.agents/skills/job-application/references/forms.md#uploads) for the "Import resume from" menu). Some forms require current salary or ask monthly salary expectations. The success URL ends `?success`; an optional EEO survey offers "Skip EEO survey for now". A receipt email repeating the answers arrives within a minute.
 - 2026-10-05: Some forms ask, as required radios, whether the employer may keep and reuse the CV for research, grants, or proposals, and whether it may name the applicant in proposals: these follow `consent.talent-pool`, no unless the person said yes.
 
 ## Workstream

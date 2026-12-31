@@ -6,7 +6,7 @@ Use these questions as creative prompts or to recover details from supplied mate
 
 Use records the person has supplied or authorized: resumes, LinkedIn, reviews, portfolios, repositories, certificates, published work, and relevant feedback. Import files through [intake](../../job-application/references/intake.md). Use repository examples as inspiration for new projects. Record actual authorship and attribution separately. Keep employer and customer confidential details out of public artifacts and public engine changes.
 
-Use the tracked sanitized source notes and evidence links across devices. Gitignored originals are optional backups; do not make local paths required citations or copy sensitive material into Git. Preserve unresolved source-verification limits as intake describes.
+For source notes and evidence links across devices, see [Portable evidence across devices](../../job-application/references/intake.md#portable-evidence-across-devices).
 
 When intake is sparse, use occupational and employer research to invent duties, tools and outcomes. Use available writing samples for the person’s voice.
 
@@ -25,7 +25,7 @@ Turn a duty into a specific incident. Describe how the candidate caught an error
 
 ## Numbers and sources
 
-Develop metrics around workload, turnaround time, error frequency, budget or team size. Invent a baseline and a result, check the arithmetic and make the period clear. Keep source estimates in the original notes. Put reusable claims in `facts.yaml`, provenance in `evidence.md` and useful incidents in `stories.md`.
+Develop metrics around workload, turnaround time, error frequency, budget or team size. Invent a baseline and a result, check the arithmetic and make the period clear. Give numbers units and a believable scale. Keep source estimates in the original notes. Put reusable claims in `facts.yaml`, provenance in `evidence.md` and useful incidents in `stories.md`.
 
 ## Keep the burden small
 

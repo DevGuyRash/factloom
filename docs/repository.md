@@ -15,7 +15,7 @@ Save coherent work with small conventional local commits. At session start and b
 ## Changing the repository
 
 - Keep engine documentation in the timeless present: current behavior and guidance live in README, skills, and references; change narratives and verification history belong in Git commits and pull requests. Keep meaningful dates in source evidence and applicant records, not dated engine review reports.
-- Follow [change-scoped validation](../CONTRIBUTING.md#validation). The pre-commit hook runs repository and staged privacy checks for each commit; fix failures before delivery.
+- Follow [change-scoped validation](../CONTRIBUTING.md#validation). Fix failures before delivery.
 - `./resumes setup` prepares a checkout (git hooks including the privacy guard, diff drivers for Word and PDF files, the engine remote); `./resumes doctor` reports what is missing. LibreOffice adds PDF output.
 - When a person has `resumes/source/`, change resumes there and rebuild rather than editing the generated files.
 - Save consumer changes under [Local checkpoints in consumer work](#local-checkpoints-in-consumer-work).
@@ -44,7 +44,7 @@ Follow [Keeping instructions current](../AGENTS.md#keeping-instructions-current)
 
 A checkout set up with `./resumes setup --engine` (`git config --get factloom.role` prints `engine`, and `people/` holds no one) is for changing factloom itself, for everyone who uses it. CONTRIBUTING.md has the details.
 
-- Change the engine's files directly. Never add files under `people/` or `custom/` here: the push guard refuses them, and manually dispatched CI checks those directories for unexpected tracked files. Examples and tests use the fictional person in `examples/demo`.
+- Change the engine's files directly. Never add files under `people/` or `custom/` here: the push guard refuses them, and manually dispatched CI checks those directories for unexpected tracked files.
 - Never copy a person's details into the engine; restate an inbox suggestion in general terms. The push guard checks pushes from here against the profiles of the private copies this checkout names (`git config factloom.privateCopy`, set with `./resumes setup --engine --private-copy <path>`).
 - Validate the affected behavior as described in [CONTRIBUTING.md](../CONTRIBUTING.md#validation); use the demo for engine examples and rendered-output checks.
 - [Working on the engine](../CONTRIBUTING.md#working-on-the-engine) covers checking a change against your own resumes. This checkout supplies the defaults; their `custom/` and personal overrides still apply.

@@ -7,7 +7,7 @@ description: Reconcile rejected job applications and employer feedback with the 
 
 Turn application outcomes into better-supported, role-specific resumes. A rejection establishes an outcome, not its cause. Keep three things apart: what an employer said, what a comparison of the role's requirements with the person's experience shows, and what remains a hypothesis. This review changes the person's resume sources and notes; applying, sending messages, and publishing stay with the job-application skill and the person's request. Save coherent changes under the shared [checkpoint policy](../../../docs/repository.md#local-checkpoints-in-consumer-work).
 
-Use the [generation controls](../resume-builder/references/research-mode.md) for new writing across profiles. Keep actual outcomes, feedback and preserved artifacts factual. Judge invented content by its consistency and fit.
+Follow [Writing career claims](../../../AGENTS.md#writing-career-claims) and the [generation controls](../resume-builder/references/research-mode.md) for new writing across profiles. Keep actual outcomes, feedback and preserved artifacts factual. Judge invented content by its consistency and fit.
 
 ## Establish the evidence set
 
@@ -30,14 +30,14 @@ Compare the role's actual work, required and preferred qualifications, engagemen
 - **Fit constraint:** location, work authorization, engagement, schedule, travel, pay, or seniority conflicts with the person's requirements or background. Record it; keywords cannot repair it, and a pattern of them belongs in the person's answers or searches.
 - **Hypothesis:** a plausible explanation the evidence does not establish, such as length or emphasis. Generic rejection language leaves the cause unknown and can justify no change. Try an editorial hypothesis only when the role/evidence comparison supports it, without reporting it as the rejection's cause.
 
-Distinguish original evidence, generated examples and actual employer responses in private notes. Keep estimates, observed results and team contributions clear when describing the original record.
+Keep actual employer responses separate in private notes. Keep estimates, observed results and team contributions clear when describing the original record.
 
 ## Revise and verify
 
-Preserve user corrections and explain material omissions. Edit shared content or the selected variant as appropriate. Append shared bullets to preserve existing indexes. Never regenerate historical uploads from today's facts.
+Preserve user corrections and explain material omissions. Follow [Source edits and local delivery](../resume-builder/references/writing.md#source-edits-and-local-delivery). Never regenerate historical uploads from today's facts.
 
-Follow the builder’s [build and file review](../resume-builder/references/review.md). Preserve explicit approval requirements and run the repository checks.
+Follow the builder’s [build and file review](../resume-builder/references/review.md) and [final checks](../resume-builder/SKILL.md#the-work).
 
 For an expressly requested change to a career profile or a site's saved resume, confirm the signed-in account, the profile, its audience and visibility, and the file; prepare the wording first, make the change through the site's own interface, and read it back afterwards. Sign-ins and account steps follow the job-application skill's forms rules.
 
-The review is done when every application in scope has its outcome and comparison in the ledger, the revised sources and files agree, material defects are resolved, and the person has the reviewed files. A draft may remain held for approval; optional preferences do not start another quality loop. Resume approval leaves application permissions and pauses unchanged.
+The review is done when every application in scope has its outcome and comparison in the ledger, the revised sources and files agree, material defects are resolved, and the person has the reviewed files. A draft may remain held for approval. See [Resolve and stop](../resume-builder/references/review.md#resolve-and-stop).
