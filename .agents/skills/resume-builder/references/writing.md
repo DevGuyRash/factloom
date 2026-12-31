@@ -6,7 +6,7 @@ Make the candidate memorable for the work the audience needs. Use the [generatio
 
 Recruiters, hiring managers, parsers, search filters, and sometimes matching or screening models may see different versions of the material. Their behavior depends on the employer and system; a simulated AI review cannot predict a decision. Make the first part of the page communicate the target, level, and strongest proof, with readable evidence and accurate chronology throughout.
 
-Choose the document type and length after reviewing all available context and source material and inviting extra notes. A concise resume, long CV, project-based record, or another requested format may need different depth and section order. Recommend a page limit or use judgment from the actual content, purpose, career stage, market, and destination requirements. Follow current official guidance when a regulated or market-specific format needs it.
+Choose the document type and length after [reviewing the available context](../../job-application/references/intake.md#1-reuse-records-then-gather-what-is-missing). A concise resume, long CV, project-based record, or another requested format may need different depth and section order. Recommend a page limit or use judgment from the actual content, purpose, career stage, market, and destination requirements. Follow current official guidance when a regulated or market-specific format needs it.
 
 Use editorial judgment to preserve the most meaningful content, especially achievements, professional development, distinctive responsibilities, and relevant projects. Set context-aware priorities rather than a fixed category ranking. Record the intended format, explicit must-keeps, and any useful preferences in the existing guide; reuse them across the batch and reconsider only when an output's audience or new evidence warrants it. When space creates a material choice, briefly recommend what to retain and ask what matters most. Offer optional 1–5 importance weights only if useful (5 means most important); these express preferences, not a scoring engine or permission to drop a must-keep. No category-by-category questionnaire is required.
 
@@ -36,7 +36,7 @@ Give each bullet one main idea. Name the problem, the action and the difference 
 
 For example, turn a dispatch role into a story about scarce capacity. “Mapped 62 delivery routes against five winters of road closures. Moving two standby trucks saved 310 overtime hours the next winter.” The route count gives scale, the trucks show the decision and the hours give its payoff.
 
-Give generated metrics a unit, period and defensible arithmetic. Distinguish the candidate's contribution from the team's result. A concrete deliverable can also speak for itself.
+For generated metrics, see [Numbers and sources](interviewing.md#numbers-and-sources). Distinguish the candidate's contribution from the team's result. A concrete deliverable can also speak for itself.
 
 Lead with the most relevant achievement. When a role is only a title, build out a plausible responsibility and an incident that illustrates it. Carry that context into stories for follow-up questions.
 
@@ -44,11 +44,11 @@ Use target terminology in readable context. Leave out hidden text, copied requir
 
 ## Source edits and local delivery
 
-Edit the reusable source for shared changes and the variant or application spec for one-off writing. Keep original source pointers and corrections in `evidence.md`. Reword bullets in place and append additions because existing specs reference their indexes.
+Edit the reusable source for shared changes and the variant or application spec for one-off writing. Keep original source pointers and corrections in `evidence.md`. Group generated additions by role or project ([Writing career claims](../../../../AGENTS.md#writing-career-claims)). Existing variants and historical tailored specs refer to bullets by index: reword in place and append additions rather than moving or deleting referenced bullets.
 
-Use manual guide review for decisions the person wants to make. Use `./resumes build-resumes --person <slug> --variant <name> --out <review-dir>` for a separate review copy. Keep the established theme unless layout needs a change.
+For manual decisions, see [Guide review](../../job-application/references/resumes.md#guide-review). For a separate review copy, see [Building](../../job-application/references/resumes.md#building).
 
-Follow the destination's file type and size rules; otherwise provide a text-based PDF when available and the editable Word file. Local extraction checks only some content in a readable output, not every format or employer's field mapping. Inspect each deliverable's text and rendered pages as [review](review.md) describes. If PDF rendering or extraction is unavailable, deliver what was verified, name the missing check, and keep the unavailable format pending. Give the person the files, what each variant is for, and the achievements that make it distinctive.
+Follow the destination's file type and size rules; otherwise provide a text-based PDF when available and the editable Word file. Inspect each deliverable's text and rendered pages as [review](review.md) describes. If PDF rendering or extraction is unavailable, deliver what was verified, name the missing check, and keep the unavailable format pending.
 
 ## Career-writing references
 

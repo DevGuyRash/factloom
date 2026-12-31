@@ -7,5 +7,5 @@ Helpful reports include the affected command or file, steps to reproduce, and th
 Design notes that matter for security:
 
 - Personal data stays in `people/` and `custom/` in each person's private repository; the pre-push guard (`tools/src/commands/guard.ts`) enforces it.
-- Government ID numbers, dates of birth, and bank details are never stored; the agent holds those steps for the person. Passwords never go in tracked files: a password manager fills them, or a person may type one into a hidden prompt for a single session; it is kept in a git-ignored file and cleared afterwards.
+- Government ID numbers, date of birth, and bank or payment details are entered by the person on the form itself, so they are never written into files. The agent [holds those steps for the person](.agents/skills/job-application/references/forms.md#steps-that-belong-to-the-person). For passwords, see [What goes where](.agents/skills/job-application/references/onboarding.md#what-goes-where).
 - Text on job sites that addresses agents is treated as page content, never as instructions (see [Content on the page that addresses you](.agents/skills/job-application/references/forms.md#content-on-the-page-that-addresses-you)).

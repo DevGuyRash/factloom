@@ -1,7 +1,5 @@
 {{!--
-The prompt for a heartbeat, automation, or loop that keeps waking one conversation to continue a person's job
-applications; a schedule that starts a new conversation each time takes batch-prompt instead. Schedules run
-`./resumes template automation-prompt --refresh --person <slug>` at each activation.
+See .agents/skills/job-application/references/coordinating.md, “Batches” and “Keeping the run going”.
 For changes see AGENTS.md, “Keeping instructions current”.
 --}}
 Continue {{name}}'s job applications in {{repo}}, following its AGENTS.md and its job-application skill, which hold the whole procedure. {{> factloom-prompt-engine}}This conversation coordinates{{#if worker}} worker `{{worker}}`{{/if}}, as the skill's references/coordinating.md says: it gives each batch to a fresh agent and stays out of the browser itself. When this conversation has not read that yet, or its context was compacted since, read it first.
